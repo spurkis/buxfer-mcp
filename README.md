@@ -108,7 +108,7 @@ Use this only on a machine without a keychain (for example a Linux server withou
 
 Both are stored in plain text, and the server logs a warning when it uses them. If a keychain becomes available later, the server copies `BUXFER_TOKEN` into it on start, and you can delete the line. The keychain always wins over the config. Changes to the config take effect only after restarting Claude Desktop.
 
-See [docs/private-api.md](docs/private-api.md) for how Buxfer's website API works, and [docs/design-signin.md](docs/design-signin.md) for the design.
+See [docs/private-api.md](docs/private-api.md) for how Buxfer's website API works, and [docs/design.md](docs/design.md) for the design.
 
 ### Updating
 

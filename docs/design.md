@@ -1,0 +1,162 @@
+# Buxfer MCP: design
+
+Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is in [private-api.md](private-api.md).
+
+## Scope
+
+The Buxfer MCP server covers typical bookkeeping workflow needs. The following table details what's in scope, and what the two Buxfer APIs can do.
+
+| In? | # | Capability | Today | Public API | Website API |
+| --- | --- | --- | --- | --- | --- |
+|  | 1. Transactions<br>fields:`amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, `memo`, `url`, `currency`, `isSplit`, `hasAttachment` |  |  |  |  |
+| ✅ | 1.1 | Create | `txSetTransaction` (public API) | ✅ `transaction_add` ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields ❌ the new id is not returned; Buxfer never matches transfers |
+| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` ❌ a split’s parent errors on `/apix/transaction` |
+| ✅ | 1.3 | Update | `txSetTransaction` with `transaction_id` (public API) | ✅ `transaction_edit` ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
+| ✅ | 1.3.1 | Bulk Update |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
+| ✅ | 1.4 | Delete |  | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
+| ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` ⚠️ no confirmation step (but restorable for 45 days) |
+| ✅ | 1.5 | Split |  | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
+| ✅ | 1.6 | Search: Text |  | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
+| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId`, `transactionType`, `status`, `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.8 | Upload (OFX, CSV) |  | ❓ `upload_statement` ⚠️ takes the statement’s text, not a file ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated ⚠️ CSV needs a column map, and can’t set `status` or account |
+|  | 2. Repeating Transactions (reminders)<br>fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode` |  |  |  |  |
+| ✅ | 2.1 | Create |  | ❌ | ✅ `/w/reminder/save`: all fields ❌ the form defaults to a live account, and the new id is not returned; the transaction Add form’s repeat fields drop `tagNames` |
+| ✅ | 2.2 | Read |  | ✅ `reminders` | ✅ `/apix/reminders` |
+| ✅ | 2.3 | Update |  | ❌ | ✅ `/w/reminder/save` with `reminderId`: all fields, for one date or all future ones (`editMode`) |
+| ✅ | 2.4 | Delete |  | ❌ | ✅ `/w/reminder/delete`: one date or all future ones ❌ can’t be undone |
+| ❌ | 2.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
+|  | 3. Rules<br>fields: `filters` (`filter`: `description`, `account`, `amount`, `date`, `transaction_type`; each with `matchType` and `value`), `actions` (`action`: `tag_add`, `type_edit`, `transfer_set_source`, `transfer_set_destination`; each with `value`) |  |  |  |  |
+| ✅ | 3.1 | Create |  | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; actions also include `description_edit`, `description_remove`, `status_edit`; optional `applyRule` (apply to past transactions) ❌ the new rule’s id is not returned |
+| ✅ | 3.2 | Read | `txRules` (website) | ❌ | ✅ `/apix/rules` |
+| ✅ | 3.3 | Update |  | ❌ | ✅ `/w/rule/add` with `id`: all fields, replaced as a whole; `applyRule` re-applies to past transactions |
+| ✅ | 3.4 | Delete |  | ❌ | ✅ `/w/rule/delete` with `id` ❌ can’t be undone; tags it already added stay |
+| ❌ | 3.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
+|  | 4. Tags<br>fields: `name` (full path), `relativeName`, `parentId` |  |  |  |  |
+| ✅ | 4.1 | Create |  | ❌ | ✅ `/w/tag/add` ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
+| ✅ | 4.2 | Read | `txTags` (public API) | ✅ `tags` | ✅ `/apix/tags` |
+| ✅ | 4.3 | Update |  | ❌ | ✅ `/w/tag/edit`: `name` and parent |
+| ✅ | 4.4 | Delete |  | ❌ | ✅ `/w/tag/delete` ❌ also removes the tag from its transactions and deletes its budgets |
+| ❌ | 4.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
+|  | 5. Budgets<br>fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, `available`, `forecast`), `isOverlimit` |  |  |  |  |
+| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` ❌ the new id is not returned |
+| ✅ | 5.2 | Read | `txBudgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
+| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones ❌ fails unless `isRolledOver` is sent |
+| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones ❌ can’t be undone |
+|  | 6. Sync Accounts |  |  |  |  |
+| ✅ | 6.1 | Start sync |  | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` ❌ takes minutes: start it and report progress rather than wait |
+| ✅ | 6.2 | Sync status | `txAccounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` ❌ `bank.status` doesn’t show which accounts failed |
+| ❌ | 6.3 | Sync login interactions | Out of scope: the person signs in to Buxfer to fix it | *Out of scope* | *Out of scope* |
+|  | 7. Download Data |  |  |  |  |
+| ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
+| ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
+
+**Out of scope:**
+
+- Creating, changing or deleting accounts.
+- Linking accounts to banks.
+- Fixing sync problems, such as a bank sign-in. The tool reports the problem and asks the person to sign in to Buxfer and fix it.
+- Everything under My Account (except Download, 7.1), Support, IOUs, Insights, Forecasts, Investments and Retirement.
+- Copying or printing transactions.
+- Favouriting accounts, tags, etc.
+
+## Why do we prefer the website API over public API?
+
+Because the public API only supports a small subset of actions users need. Linking source documents and splitting transactions are key to user’s reconciliation workflows, so the MCP server needs website writes to replace driving the UI. The website’s edit form posts every field at once, so there’s little point in splitting calls across Public and Website APIs. See above table for more details.
+
+## Principles
+
+1. **Users must give informed consent** before their data is accessed or changed.
+   1. **Use a read-only config option** to prevent destructive actions.
+   2. **Use MCP tool hints** (`readOnlyHint`, `destructiveHint`) to enable standard agent approvals.
+   3. **Change only what was asked**, to avoid unwanted side-effects.
+2. **User’s data is handled securely**, to minimise the risk of data loss or abuse.
+   1. **Never store a username or password.** No code in this repo reads them, nor writes them to the keychain, config, disk or logs. Instead, rely on Buxfer’s login behaviour and trusted 3rd party browser behaviour. Tests check every output for a planted password.
+   2. **Force HTTPS**, so all requests are encrypted.
+   3. **Credentials live in the OS keychain by default.** That means the website `session` and API `token`, on macOS, Windows and Linux via the `keyring` library.
+   4. **Credentials in environment variables is a fallback option**, and the server logs a warning whenever it uses one as plain-text is less secure. This includes the Claude config.
+   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched with standard tools rather than this project’s code: the shell reads the password at a hidden prompt, `curl` sends it to Buxfer’s `/api/login` over HTTPS, and the `keyring` command saves the token it returns. The password never reaches a file, the shell history, the process list, Claude or the server. The README gives one bash snippet for macOS and Linux (Windows via WSL), with a WARNING about what it does, and `python -m keyring set buxfer-mcp api-token` for anyone who already has a token.
+3. **The user experience is simple.**
+   1. **Avoid manual steps**, so users can get started without deep tech skills.
+   2. **Prefer browser-based sign-in**, for a familiar experience.
+   3. **Keep config options simple**.
+   4. **No command line or config** editing on the default path.
+4. **Optional extras are available.**
+   1. **Optional commands and config are well documented**, for people who need or prefer specific controls. The README gives exact commands.
+5. **The website API is the default,** and the public API is the fallback because it only supports a small subset of what users need.
+   - Each MCP tool’s answer says which API it used, to keep users and agents informed.
+
+## Safeguards for destructive actions
+
+- Writes are implemented as separate tools (e.g. `txSet…`).
+- **Read back after every write** and report any difference. A write counts as done only once its read-back matches.
+- **Fail closed.** If the MCP server's fields don’t match what the Buxfer server expects, the write stops with a clear error and nothing is saved. This avoids risk of data corruption if APIs change.
+- **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. They are set before splitting; to change them later, the server removes the splits, edits, and splits again.
+- **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
+- **Confirm bulk deletes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Deleted transactions can be restored for 45 days.
+- **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
+- **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
+- **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.
+
+## Write permissions
+
+Who allows a write, and how that is remembered, must not depend on what the model says in chat. There are four places a permission can live:
+
+| Where | How it’s granted | Remembered across sessions | Fit |
+| --- | --- | --- | --- |
+| Claude’s tool approval | The app asks before each tool call; the person picks Allow once or Always allow per tool | Yes, by the app, per tool | Good base. Needs reads and writes kept in separate tools (already so), and MCP tool hints (`readOnlyHint`, `destructiveHint`) set so writes always ask |
+| Server config | Settings in the config, documented with commands, e.g. writes off by default, an allowlist of accounts that may be written to | Yes, in the config | Good for hard limits the model can’t change, e.g. keep personal accounts read-only |
+| Chat | The person says yes in the conversation | No: the server is stateless between runs | Weak: the model relays the yes, so a prompt injection could fake it. Fine per write, not for lasting grants |
+| MCP elicitation | The server asks the person in the app’s own dialog (a form or a link), outside the model’s control | No: one answer per request | Strongest yes, so best for risky operations such as bulk deletes. Not available in Cowork or unattended runs |
+
+**Decisions:**
+
+1. **A write policy in the server config** chooses the approach for each kind of write. It is documented with command-line examples.
+2. **Hard limits live in the config**, where the model can’t change them: writes off by default, and an allowlist of accounts that writes may touch.
+3. **Single writes use the app’s tool approval.** Every write tool sets `destructiveHint`, so the app always asks, and reads set `readOnlyHint`.
+4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval and says so.
+5. **A yes in chat covers one write only**, and only when the calling skill asks for it. It is never remembered.
+6. **The server remembers nothing between runs.** Lasting grants live only in the app’s approvals and the config.
+
+## Sign-in and credentials
+
+How the principles above are built today. The website session is the main credential; the API token is the optional backup.
+
+### Credentials
+
+There are two independent credentials:
+
+| | API token | Website session |
+|---|---|---|
+| Used by | today's tools (public API) | `txRules`, transaction details (private API) |
+| Obtained by | `POST /api/login` with email and password | signing in on buxfer.com |
+| Stored in | OS keyring, else `BUXFER_TOKEN` | OS keyring, else `BUXFER_SESSION_COOKIE` |
+
+- **Keyring:** Python's `keyring` library (macOS Keychain, Windows Credential Manager, Linux Secret Service). Service name `buxfer-mcp`, entries `api-token` and `web-session`.
+- **Lookup order:** keyring first, then the environment variable. Using an environment variable logs a warning that it is stored in plain text.
+- **Token migration:** on start, if `BUXFER_TOKEN` is set and the keyring has no token, the server copies it into the keyring and logs that the config line can be removed. Nothing is written back to the config.
+- **The password is never stored or read by this server.** The sign-in window lets the person type into Buxfer's own page; the server reads only the resulting cookies.
+
+### Sign-in (`txSetSession`)
+
+A write tool by the connector naming standard: it creates or replaces the website session.
+
+1. The tool starts `buxfer_login.py` as a separate process (so the MCP stdio stream is never touched).
+2. That script uses Playwright to open a visible browser window (Playwright's Chromium if installed, since it has no auto-updater for macOS App Management to block; then the default browser if Chromium-based, found by `default_browser.py`; then Chrome; then Edge) on `https://www.buxfer.com/login`, in a fresh, temporary profile.
+3. The person signs in, including any captcha or MFA.
+4. The script polls `GET /apix/session` with the window's cookies until it returns a user id (up to 5 minutes), then saves the `buxfer.com` cookies as one `Cookie` header in the keyring and closes the window.
+5. The tool reports success, or the reason it stopped (closed window, timeout, Playwright missing).
+
+`clear=true` removes the stored session (sign out locally).
+
+### Graceful degradation
+
+- **No token, session present:** public-API tools return "No Buxfer API token…"; private-API tools work.
+- **Token, no session:** today's tools behave exactly as before. `txRules` and `txTransactions(details=true)` return "Not signed in to Buxfer's website. Ask Claude to sign in (txSetSession)." `txTransactions` without `details` is unchanged.
+- **Expired session:** the private API returns an error or HTML; the client raises `SessionExpired` and the tools give the same sign-in message.
+- **No `keyring` or no OS keyring backend:** environment variables only, as today.
+- **No `playwright`:** `txSetSession` explains how to install it; everything else works.
+
+### Read tools added with sign-in
+
+- `txRules(search="")`: all rules (`GET /apix/rules`), each with its filters and actions. `search` keeps rules whose filters or actions contain the text (case-insensitive), e.g. a supplier name or a tag.
+- `txTransactions(..., details=false)`: with `details=true`, each listed transaction is enriched from `GET /apix/transaction?id=` with memo, currency (when not the default), split flag and attachment flag. Capped at 50 lookups per call, 5 at a time.
