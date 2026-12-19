@@ -64,13 +64,13 @@ In Claude, ask to **"sign in to Buxfer"** (tool `txSetSession`):
 2. Sign in there yourself, including any captcha or verification step.
 3. The window closes and the website session is saved in your OS keychain. Claude's reply says which browser was used, and whether your API token (step 4) works.
 
-Your password is never read or stored by the server, and the session never passes through Claude. The website session is what the rules and transaction-detail tools use. When it expires, they ask you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
+Your password is never read or stored by the server, and the session never passes through Claude. Every read (accounts, transactions, search, tags, budgets, repeats, rules) uses the website session. When it expires, reads fall back to the API token if you saved one (step 4), and otherwise ask you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
 
 The window uses Playwright's Chromium if installed, otherwise your default browser if it is Chromium-based (Brave, Chrome, Edge, Vivaldi, Arc, Opera), then Chrome or Edge.
 
-### 4. Save your API token (once)
+### 4. Save your API token (optional, once)
 
-The other tools (accounts, transactions, budgets, tags, adding and editing transactions) use Buxfer's public API, which needs an API token. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain:
+Adding and editing transactions still use Buxfer's public API, which needs an API token; it is also the reads' backup when the website session has expired. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain:
 
 ```bash
 .venv/bin/python - <<'PY'
@@ -164,7 +164,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **Server not showing up** | Restart Claude Desktop. Check `claude_desktop_config.json` syntax. Verify the `command` and `args` paths are absolute and correct. |
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
-| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`txSetSession`). Only rules and transaction details need this. |
+| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`txSetSession`). Reads need it; without it they use the API token, if saved. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |
 | **macOS: "python3 was prevented from modifying apps"** | An installed browser tried to update itself during sign-in; nothing was changed. Install Playwright's Chromium to avoid it. |

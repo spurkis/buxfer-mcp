@@ -149,8 +149,8 @@ def test_fetch_rules_pages_until_total():
 
 RULES = [
     {"id": 10, "data": {
-        "filters": [{"filter": "description", "matchType": "phrase", "value": "City Hydro", "valueForDisplay": "City Hydro"},
-                    {"filter": "account", "matchType": "equal", "value": 5, "valueForDisplay": "Home Checking"}],
+        "filters": [{"filter": "description", "matchType": "phrase", "value": "Acme Power", "valueForDisplay": "Acme Power"},
+                    {"filter": "account", "matchType": "equal", "value": 5, "valueForDisplay": "Everyday Chequing"}],
         "actions": [{"action": "tag_add", "value": [{"id": 1, "name": "Home / Utilities / Electricity"}],
                      "valueForDisplay": "Home / Utilities / Electricity"}]}},
     {"id": 11, "data": {
@@ -161,9 +161,9 @@ RULES = [
 
 def test_tx_rules_formats_and_searches():
     with patch.object(buxfer_apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(buxfer_server.tx_rules(search="hydro"))
+        out = run(buxfer_server.tx_rules(search="acme"))
     assert "1 of 2" in out
-    assert 'description phrase "City Hydro" AND account equal "Home Checking"' in out
+    assert 'description phrase "Acme Power" AND account equal "Everyday Chequing"' in out
     assert 'tag_add "Home / Utilities / Electricity"' in out
     assert "Gas Co" not in out
 
@@ -183,15 +183,15 @@ def test_tx_rules_without_session_says_how_to_sign_in():
 # === token but no session: today's tools unchanged, details degrade ===
 
 LISTING = {"response": {"numTransactions": 1, "transactions": [
-    {"id": 7, "description": "City Hydro MSP", "date": "2026-11-05", "type": "expense",
-     "amount": 113, "accountName": "Home Checking", "tags": "Home / Utilities / Electricity"}]}}
+    {"id": 7, "description": "Acme Power Co", "date": "2026-11-05", "type": "expense",
+     "amount": 113, "accountName": "Everyday Chequing", "tags": "Home / Utilities / Electricity"}]}}
 
 
 def test_transactions_work_without_session():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
         out = run(buxfer_server.tx_transactions())
-    assert "City Hydro MSP" in out
+    assert "Acme Power Co" in out
     assert "txSetSession" not in out
 
 
@@ -199,7 +199,7 @@ def test_transaction_details_without_session_still_list():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
         out = run(buxfer_server.tx_transactions(details=True))
-    assert "City Hydro MSP" in out
+    assert "Acme Power Co" in out
     assert "txSetSession" in out
 
 
@@ -218,7 +218,7 @@ def test_transaction_details_partial_failure():
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(buxfer_apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
         out = run(buxfer_server.tx_transactions(details=True))
-    assert "City Hydro MSP" in out
+    assert "Acme Power Co" in out
     assert "Details unavailable for 1" in out
 
 

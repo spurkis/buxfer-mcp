@@ -91,6 +91,8 @@ The search box and the advanced search both load the transaction list, and `/api
 - `keywords` searches `description` and `memo`, ignoring case. `keywords-matchType` is `contains_text` (any word matches, the default), `phrase`, `exact_match` (the whole field), `starts_with` (behaves like a word prefix) or `regexp` (a `*` wildcard per word).
 - Filters: `accountId`, `tagId` (or `tags`), `transactionType` (3 expense, 4 income, ...), `status` (0 cleared, 1 pending), `startDate` and `endDate` (`YYYY-MM-DD`), and `amount` with `amount-matchType` (`equal`, `gt`, `gte`, `lt`, `lte`, on the absolute amount).
 - A keyword search also returns transactions beyond the 30-day forecast window.
+- `tagId=0` returns untagged transactions. `status` also takes `reconciled` (or `2`).
+- Pages are always 10: `listSize`, `pageSize`, `numItems`, `limit`, `count`, `perPage` and `rows` are all ignored (2026-12-19).
 - **Unknown parameters are ignored, not refused** (for example `tagName`): the request returns the unfiltered list. A tool must check its own parameter names.
 
 ## Uploading a statement (website)

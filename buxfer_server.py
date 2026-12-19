@@ -2,14 +2,17 @@
 """
 Simple Buxfer MCP Server - Manage your Buxfer transactions and accounts
 """
+import asyncio
+import calendar
+import datetime
 import json
+import logging
 import os
 import sys
-import asyncio
-import logging
-import json
+
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 import buxfer_apix
 import credentials
@@ -25,6 +28,9 @@ logger = logging.getLogger("buxfer-server")
 
 # Initialize MCP server - NO PROMPT PARAMETER!
 mcp = MCPServer("buxfer")
+
+# Reads never change Buxfer, so apps can run them without asking.
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
 # Configuration
 BUXFER_API_BASE = "https://www.buxfer.com/api"
@@ -149,7 +155,7 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
     """Make a request to the Buxfer API."""
     token = credentials.get_token()  # read on every call: keyring changes apply at once
     if not token:
-        raise ValueError("No Buxfer API token: save one in the OS keyring (service 'buxfer-mcp', entry 'api-token') or set BUXFER_TOKEN")
+        raise ValueError("No Buxfer API token: ask Claude to sign in to Buxfer's website with txSetSession, or save a token in the OS keyring (service 'buxfer-mcp', entry 'api-token')")
     
     url = f"{BUXFER_API_BASE}/{endpoint}"
     
@@ -285,8 +291,7 @@ async def tx_set_transaction(transaction_id: str = "", description: str = "", am
         logger.error(f"Error setting transaction: {e}")
         return f"❌ Error: {str(e)}"
 
-@mcp.tool(name="txAccounts")
-async def tx_accounts() -> str:
+async def public_tx_accounts() -> str:
     """Get all Buxfer accounts with their current balances, IDs, banks, and last sync times."""
     logger.info("Fetching accounts list")
     
@@ -364,9 +369,8 @@ async def fetch_all_transactions(params):
 
     return transactions, num_total, total_pages > MAX_AUTO_PAGES
 
-@mcp.tool(name="txTransactions")
-async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, page: str = "1", raw: bool = False, details: bool = False) -> str:
-    """Get transactions from Buxfer with optional filters: account_id, account_name, tag_name, start_date (YYYY-MM-DD), end_date (YYYY-MM-DD), month (e.g. 'jan 2024'), status (pending/cleared/reconciled), transaction_type (e.g. expense/income/transfer), untagged (true to show only transactions with no tags), page number for pagination. When transaction_type or untagged is set, all pages in the date range are fetched and filtered (scope with a date range for best results). Set raw to true to get the unmodified Buxfer JSON with every field. Set details to true to add each transaction's memo, currency, split and attachment flags (needs a Buxfer website session from txSetSession; first 50 transactions only); with raw, they are added under a "details" key."""
+async def public_tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, page: str = "1", raw: bool = False, details: bool = False) -> str:
+    """Transactions from the public API (100 a page); details adds website fields for the first 50."""
     logger.info("Fetching transactions")
 
     try:
@@ -484,8 +488,7 @@ async def tx_transactions(account_id: str = "", account_name: str = "", tag_name
         logger.error(f"Error listing transactions: {e}")
         return f"❌ Error: {str(e)}"
 
-@mcp.tool(name="txBudgets")
-async def tx_budgets() -> str:
+async def public_tx_budgets() -> str:
     """Get all Buxfer budgets with their limits, remaining amounts, periods, and associated tags."""
     logger.info("Fetching budgets list")
 
@@ -521,8 +524,7 @@ async def tx_budgets() -> str:
         logger.error(f"Error listing budgets: {e}")
         return f"❌ Error: {str(e)}"
 
-@mcp.tool(name="txTags")
-async def tx_tags() -> str:
+async def public_tx_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
 
@@ -553,6 +555,296 @@ async def tx_tags() -> str:
         logger.error(f"Error listing tags: {e}")
         return f"❌ Error: {str(e)}"
 
+# === READS: website first, public API as the fallback ===
+
+FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes from the public API "
+                 "(fewer fields). Ask Claude to sign in again with txSetSession.\n\n")
+
+def with_source(text, source):
+    """Say which API answered (design principle 5), except on errors and raw JSON."""
+    if text.startswith(("❌", "🔒")) or text.lstrip().startswith("{"):
+        return text
+    return f"{text.rstrip()}\n\n_Source: Buxfer {source}_"
+
+async def website_or_public(website, public):
+    """Run the website read when signed in; otherwise, or if the session has expired, the public one.
+
+    website and public are zero-argument coroutine functions returning the tool's text."""
+    if credentials.get_session():
+        try:
+            return with_source(await website(), "website")
+        except buxfer_apix.SessionError as e:
+            if not credentials.get_token():
+                return f"🔒 {e}"
+            logger.info("Website session expired; using the public API")
+            return with_source(FALLBACK_NOTE + await public(), "public API")
+        except Exception as e:
+            logger.error(f"Website read failed: {e}")
+            return f"❌ Error: {str(e)}"
+    if not credentials.get_token():
+        return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+    return with_source(await public(), "public API")
+
+def amount_of(value):
+    """The number inside a budget amount ({amountType, amount}) or a plain value."""
+    return value.get("amount") if isinstance(value, dict) else value
+
+def format_web_account(a):
+    bank = (a.get("bank") or {}).get("name") or "N/A"
+    text = f"• {a.get('name', 'Unknown')} ({bank})\n"
+    text += f"  ID: {a.get('id', 'N/A')} | Type: {a.get('typeName', 'N/A')}\n"
+    text += f"  Balance: {fmt_amount(a.get('balance', 0))}"
+    if a.get("currency"):
+        text += f" {a['currency']}"
+    if a.get("canSync"):
+        text += f"\n  Last Synced: {a.get('lastSynced') or 'Never'}"
+    if a.get("status") and a.get("status") != "active":
+        text += f"\n  Status: {a['status']}"
+    return text
+
+async def web_accounts():
+    accounts = await buxfer_apix.fetch_items("accounts")
+    if not accounts:
+        return "ℹ️ No accounts found"
+    # No grand total: accounts may be in different currencies
+    return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
+            "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
+
+@mcp.tool(name="txAccounts", annotations=READ_ONLY)
+async def tx_accounts() -> str:
+    """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
+    logger.info("Fetching accounts list")
+    return await website_or_public(web_accounts, public_tx_accounts)
+
+def format_tag(tag):
+    text = f"• {tag.get('name', 'Unknown')}\n  ID: {tag.get('id', 'N/A')}"
+    parent_id = tag.get("parentId")
+    if parent_id and parent_id != -1:
+        text += f" | Parent ID: {parent_id}"
+    return text
+
+async def web_tags():
+    tags = await buxfer_apix.fetch_items("tags")
+    if not tags:
+        return "ℹ️ No tags found"
+    return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
+
+@mcp.tool(name="txTags", annotations=READ_ONLY)
+async def tx_tags() -> str:
+    """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
+    logger.info("Fetching tags list")
+    return await website_or_public(web_tags, public_tx_tags)
+
+def format_web_budget(b):
+    amounts = b.get("amounts") or {}
+    text = f"• {b.get('displayName') or b.get('name', 'Unknown')}\n"
+    text += f"  Tag ID: {b.get('id', 'N/A')}\n"
+    text += (f"  Budgeted: {fmt_amount(amount_of(amounts.get('budgeted')))}"
+             f" | Spent: {fmt_amount(amount_of(amounts.get('activity')))}"
+             f" | Available: {fmt_amount(amount_of(amounts.get('available')))}")
+    if b.get("isOverlimit"):
+        text += "\n  ⚠️ Over budget"
+    return text
+
+async def web_budgets():
+    budgeted, _ = await buxfer_apix.fetch_budgets()
+    if not budgeted:
+        return "ℹ️ No budgets found"
+    return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
+            + "\n\n".join(format_web_budget(b) for b in budgeted))
+
+@mcp.tool(name="txBudgets", annotations=READ_ONLY)
+async def tx_budgets() -> str:
+    """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available."""
+    logger.info("Fetching budgets list")
+    return await website_or_public(web_budgets, public_tx_budgets)
+
+def format_repeat(r):
+    unit = r.get("periodUnit") or ""
+    size = r.get("periodSize") or 1
+    every = f"every {size} {unit}s" if size != 1 else f"every {unit}"
+    text = f"• {r.get('description') or r.get('name', 'Unknown')}\n"
+    text += f"  ID: {r.get('id', 'N/A')} | Type: {r.get('type', 'N/A')} | Amount: {fmt_amount(r.get('amount', 0))}\n"
+    account = (r.get("account") or {}).get("name")
+    text += f"  Account: {account or r.get('accountId', 'N/A')}\n"
+    text += f"  Repeats {every} from {r.get('startDate', '?')}"
+    if r.get("stopDate"):
+        text += f" until {r['stopDate']}"
+    if r.get("nextExecution"):
+        text += f" | Next: {r['nextExecution']}"
+    tags = ", ".join(t.get("name", "") for t in r.get("tags") or [] if isinstance(t, dict))
+    if tags:
+        text += f"\n  Tags: {tags}"
+    return text
+
+@mcp.tool(name="txRepeats", annotations=READ_ONLY)
+async def tx_repeats(search: str = "") -> str:
+    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from txSetSession."""
+    logger.info("Fetching repeating transactions")
+    try:
+        repeats = await buxfer_apix.fetch_items("reminders")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except Exception as e:
+        logger.error(f"Error listing repeats: {e}")
+        return f"❌ Error: {str(e)}"
+    total = len(repeats)
+    if search:
+        needle = search.lower()
+        repeats = [r for r in repeats if needle in format_repeat(r).lower()]
+    if not repeats:
+        return f"ℹ️ No repeating transactions found{' matching ' + repr(search) if search else ''} ({total} in total)"
+    heading = f"🔁 **Buxfer Repeating Transactions** ({len(repeats)} of {total})\n\n"
+    return heading + "\n\n".join(format_repeat(r) for r in repeats)
+
+# --- transactions ---
+
+MATCH_TYPES = {"any": "contains_text", "contains": "contains_text", "contains_text": "contains_text",
+               "phrase": "phrase", "exact": "exact_match", "exact_match": "exact_match",
+               "starts_with": "starts_with", "wildcard": "regexp", "regexp": "regexp"}
+AMOUNT_MATCHES = {"=": "equal", "equal": "equal", ">": "gt", "gt": "gt", ">=": "gte", "gte": "gte",
+                  "<": "lt", "lt": "lt", "<=": "lte", "lte": "lte"}
+DEFAULT_LIMIT, MAX_LIMIT = 50, 500
+
+def month_range(text, today=None):
+    """'jan 2024', 'January', '2024-01' -> (first day, last day) as YYYY-MM-DD; ValueError if unreadable."""
+    today = today or datetime.date.today()
+    text = text.strip()
+    for fmt in ("%b %Y", "%B %Y", "%Y-%m", "%b", "%B"):
+        try:
+            d = datetime.datetime.strptime(text.title(), fmt)
+        except ValueError:
+            continue
+        year = d.year if "%Y" in fmt else today.year
+        last = calendar.monthrange(year, d.month)[1]
+        return f"{year}-{d.month:02d}-01", f"{year}-{d.month:02d}-{last:02d}"
+    raise ValueError(f"Couldn't read month '{text}': use e.g. 'jan 2024' or '2024-01'")
+
+def find_by_name(items, name, kind, keys=("name",)):
+    """The id of the item whose name (any of keys) matches, ignoring case; ValueError otherwise."""
+    wanted = name.strip().lower()
+    matches = [i for i in items if any(str(i.get(k) or "").lower() == wanted for k in keys)]
+    ids = {m.get("id") for m in matches}
+    if len(ids) == 1:
+        return matches[0].get("id")
+    if not ids:
+        raise ValueError(f"No {kind} named '{name}' (see tx{kind.title()}s)")
+    raise ValueError(f"More than one {kind} is named '{name}': give the full name or the id")
+
+def web_txn(t):
+    """A website-API transaction in the public API's shape, for format_transaction."""
+    try:
+        amount = abs(float(t.get("totalAmount", t.get("amount", 0))))
+    except (TypeError, ValueError):
+        amount = t.get("amount", 0)
+    out = {
+        "id": t.get("id"), "description": t.get("description"), "date": t.get("date"),
+        "type": t.get("transactionType"), "amount": amount, "status": t.get("status"),
+        "tags": ", ".join(t.get("tagNames") or []),
+        "accountName": (t.get("account") or {}).get("name", "Unknown"),
+    }
+    for side in ("fromAccount", "toAccount"):
+        if t.get(side):
+            out[side] = t[side]
+    return out
+
+async def web_transactions(f):
+    """Website listing for the filters f (a dict of tx_transactions' arguments)."""
+    params = {}
+    if f["account_id"]:
+        params["accountId"] = f["account_id"]
+    elif f["account_name"]:
+        params["accountId"] = find_by_name(await buxfer_apix.fetch_items("accounts"), f["account_name"], "account")
+    if f["untagged"]:
+        if f["tag_name"]:
+            return "❌ Error: Use tag_name or untagged, not both"
+        params["tagId"] = 0
+    elif f["tag_name"]:
+        params["tagId"] = find_by_name(await buxfer_apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
+    start, end = f["start_date"], f["end_date"]
+    if f["month"] and not (start or end):
+        start, end = month_range(f["month"])
+    if start:
+        params["startDate"] = start
+    if end:
+        params["endDate"] = end
+    if f["status"]:
+        params["status"] = f["status"].lower()
+    type_filter = ""
+    if f["transaction_type"]:
+        code = buxfer_apix.TYPE_CODES.get(f["transaction_type"].lower())
+        if code:
+            params["transactionType"] = code
+        else:
+            type_filter = f["transaction_type"].lower()  # filtered here, after fetching
+    if f["keywords"]:
+        match = MATCH_TYPES.get((f["match_type"] or "any").lower())
+        if not match:
+            return f"❌ Error: match_type must be one of {', '.join(sorted(set(MATCH_TYPES)))}"
+        params["keywords"] = f["keywords"]
+        params["keywords-matchType"] = match
+    if f["amount"]:
+        match = AMOUNT_MATCHES.get((f["amount_match"] or "=").lower())
+        if not match:
+            return "❌ Error: amount_match must be one of =, >, >=, <, <="
+        params["amount"] = f["amount"]
+        params["amount-matchType"] = match
+
+    try:
+        limit = int(f["limit"] or DEFAULT_LIMIT)
+        page = max(1, int(f["page"] or 1))
+    except ValueError:
+        return "❌ Error: limit and page must be whole numbers"
+    limit = min(MAX_LIMIT, max(1, limit))
+    page_span = -(-limit // buxfer_apix.PAGE_SIZE) * buxfer_apix.PAGE_SIZE  # whole website pages
+    items, more = await buxfer_apix.fetch_transactions(params, limit, start=(page - 1) * page_span + 1)
+
+    if not f["include_forecast"]:
+        items = [t for t in items if not t.get("isForecastTransaction")]
+    if type_filter:
+        items = [t for t in items if str(t.get("transactionType", "")).lower() == type_filter]
+    if not items:
+        return "ℹ️ No transactions found matching your criteria" + (
+            f" on page {page}" if page > 1 else "")
+
+    if f["raw"]:
+        return json.dumps({"page": page, "returned": len(items), "more": more, "transactions": items},
+                          indent=2, ensure_ascii=False)
+
+    text = f"📋 **Buxfer Transactions** (page {page}, {len(items)} shown)\n\n"
+    filters = [f"{k}={v}" for k, v in params.items()]
+    if filters:
+        text += f"**Filters:** {', '.join(filters)}\n\n"
+    if type_filter:
+        text += f"ℹ️ Type '{type_filter}' was filtered after fetching, so a page can hold fewer than {limit}.\n\n"
+    text += "\n\n".join(format_transaction(web_txn(t), t) for t in items)
+    if more:
+        text += f"\n\n**More transactions match:** ask for page={page + 1}"
+    return text
+
+WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast")
+
+@mcp.tool(name="txTransactions", annotations=READ_ONLY)
+async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False) -> str:
+    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. Uses the Buxfer website session (txSetSession); without one, falls back to the public API, which has no keyword, amount or forecast filters and no memo unless details=true."""
+    logger.info("Fetching transactions")
+    f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
+             end_date=end_date, month=month, status=status, transaction_type=transaction_type,
+             untagged=untagged, keywords=keywords, match_type=match_type, amount=amount,
+             amount_match=amount_match, include_forecast=include_forecast, limit=limit, page=page, raw=raw)
+
+    async def website():
+        return await web_transactions(f)
+
+    async def public():
+        used = [k for k in WEB_ONLY_FILTERS if f[k]]
+        if used:
+            return f"🔒 {', '.join(used)} need Buxfer's website. {buxfer_apix.SIGN_IN_MESSAGE}"
+        return await public_tx_transactions(account_id, account_name, tag_name, start_date, end_date, month,
+                                            status, transaction_type, untagged, page, raw, details)
+
+    return await website_or_public(website, public)
+
 # === WEBSITE SESSION (website API) ===
 
 def format_rule(rule):
@@ -579,7 +871,7 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
-@mcp.tool(name="txRules")
+@mcp.tool(name="txRules", annotations=READ_ONLY)
 async def tx_rules(search: str = "") -> str:
     """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from txSetSession."""
     logger.info("Fetching rules")
