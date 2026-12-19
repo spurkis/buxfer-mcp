@@ -188,7 +188,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 ## Technical Details
 
 -   **Language**: Python 3.11+
--   **Framework**: FastMCP
+-   **Framework**: MCP Python SDK 2.x (`MCPServer`)
 -   **Transport**: stdio
 -   **APIs**: Buxfer's public API v1 (token), and Buxfer's website API for rules and transaction details (website session, read-only)
 -   **Credentials**: `keyring`
