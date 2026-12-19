@@ -102,6 +102,7 @@ Because the public API only supports a small subset of actions users need. Linki
 - **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
 - **Confirm bulk deletes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Deleted transactions can be restored for 45 days.
 - **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
+- **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.
 

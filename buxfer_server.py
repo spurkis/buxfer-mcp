@@ -16,6 +16,7 @@ from mcp.types import ToolAnnotations
 
 import buxfer_apix
 import credentials
+import write_policy
 from version import USER_AGENT, __version__
 
 # Configure logging to stderr
@@ -208,10 +209,8 @@ def format_saved_transaction(txn, heading, fallback_id="N/A"):
 
     return response_text
 
-@mcp.tool(name="txSetTransaction")
-async def tx_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass are changed (leave others empty to keep them; account_name is not accepted, use account_id). Without it, a new transaction is made: description, amount and account_id or account_name are required, transaction_type defaults to expense (expense/income/transfer/loan/etc) and status to cleared (cleared/pending). For a transfer between two accounts, pass both from_account_id and to_account_id instead of account_id/account_name; account_id/account_name alone also works, leaving the other side unset. Date is YYYY-MM-DD."""
-    logger.info(f"Setting transaction: {transaction_id or description}")
+async def public_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
+    """Create or change a transaction with the public API (no memo, url or reconciled status)."""
 
     try:
         if (from_account_id or to_account_id) and (account_id or account_name):
@@ -844,6 +843,242 @@ async def tx_transactions(account_id: str = "", account_name: str = "", tag_name
                                             status, transaction_type, untagged, page, raw, details)
 
     return await website_or_public(website, public)
+
+# === WRITES: transactions on the website, public API as the fallback ===
+
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
+
+STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
+STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
+MEMO_MAX = 1000
+# Fields the add/edit form must carry, or the write stops (fail closed: the website may have changed).
+FORM_FIELDS = ("transType", "description", "amount", "accountId", "fromAccountId", "toAccountId",
+               "tagNames", "date", "memo", "url", "status")
+
+def web_date(iso):
+    """YYYY-MM-DD -> the form's '15 Jun 2025'; ValueError outside 1980-2999 (Buxfer drops or refuses those)."""
+    d = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
+    if not 1980 <= d.year <= 2999:
+        raise ValueError(f"Date {iso} is outside what Buxfer keeps (1980 to 2999)")
+    return d.strftime("%d %b %Y")
+
+def check_amount(amount):
+    try:
+        value = float(str(amount).replace(",", ""))
+    except ValueError:
+        raise ValueError(f"Amount '{amount}' isn't a number") from None
+    if value <= 0:
+        raise ValueError("Amount must be more than 0 (the type sets the direction)")
+    return f"{value:.2f}"
+
+async def check_tags(tags):
+    """Comma-separated full tag names -> the same, after checking every tag exists (no accidental new tags)."""
+    names = [t.strip() for t in tags.split(",") if t.strip()]
+    if not names:
+        return ""
+    known = {t.get("name", "").lower(): t.get("name") for t in await buxfer_apix.fetch_items("tags")}
+    missing = [n for n in names if n.lower() not in known]
+    if missing:
+        raise ValueError(f"No tag named {', '.join(repr(m) for m in missing)} (see txTags; give full names such as 'Parent / Child')")
+    return ",".join(known[n.lower()] for n in names)
+
+def place_accounts(fields, ttype, account_id, from_id, to_id):
+    """Put the account ids where the form expects them for this type."""
+    if ttype == "transfer":
+        fields["fromAccountId"], fields["toAccountId"] = from_id or account_id or "", to_id or ""
+        fields["accountId"] = fields["fromAccountId"] or fields["toAccountId"]
+    elif ttype in ("income", "refund"):
+        fields["accountId"] = fields["toAccountId"] = account_id
+        fields["fromAccountId"] = ""
+    else:
+        fields["accountId"] = fields["fromAccountId"] = account_id
+        fields["toAccountId"] = ""
+
+def txn_accounts(t):
+    """Account ids a website transaction touches."""
+    ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}
+    return {i for i in ids if i}
+
+def compare(wanted, got):
+    """Lines for each requested field that didn't read back as asked."""
+    diffs = []
+    for field, want in wanted.items():
+        have = got.get(field)
+        if field == "amount":
+            try:
+                same = abs(float(have) - float(want)) < 0.005
+            except (TypeError, ValueError):
+                same = False
+        elif field == "tags":
+            same = sorted(x.lower() for x in have or []) == sorted(x.strip().lower() for x in want.split(",") if x.strip())
+        else:
+            same = str(have or "") == str(want or "")
+        if not same:
+            diffs.append(f"⚠️ {field}: asked for {want!r}, Buxfer has {have!r}")
+    return diffs
+
+def readback(t, url):
+    """The fields we compare, from a website transaction (and its edit form's url)."""
+    return {"description": t.get("description"), "amount": abs(float(t.get("totalAmount", t.get("amount", 0)) or 0)),
+            "date": t.get("date"), "type": t.get("transactionType"), "status": t.get("status"),
+            "memo": t.get("memo") or "", "url": url, "tags": t.get("tagNames") or []}
+
+async def read_url(transaction_id):
+    _, _, fields = await buxfer_apix.get_form("/transaction/edit", {"id": transaction_id})
+    return fields.get("url", "")
+
+async def website_set_transaction(a):
+    """Create or change a transaction on the website. a: the tool's arguments."""
+    tid = a["transaction_id"]
+    wanted = {}
+    if a["description"]:
+        wanted["description"] = a["description"]
+    if a["amount"]:
+        wanted["amount"] = check_amount(a["amount"])
+    if a["date"]:
+        web_date(a["date"])
+        wanted["date"] = a["date"]
+    if a["transaction_type"]:
+        if a["transaction_type"].lower() not in buxfer_apix.TYPE_CODES:
+            return f"❌ Error: transaction_type must be one of {', '.join(buxfer_apix.TYPE_CODES)}"
+        wanted["type"] = a["transaction_type"].lower()
+    if a["status"]:
+        if a["status"].lower() not in STATUS_CODES:
+            return "❌ Error: status must be cleared, pending or reconciled"
+        wanted["status"] = a["status"].lower()
+    if a["memo"]:
+        if len(a["memo"]) > MEMO_MAX:
+            return f"❌ Error: memo is {len(a['memo'])} characters; Buxfer keeps at most {MEMO_MAX}"
+        wanted["memo"] = a["memo"]
+    if a["url"]:
+        wanted["url"] = a["url"]
+    if a["tags"]:
+        wanted["tags"] = await check_tags(a["tags"])
+
+    account_id = a["account_id"]
+    if a["account_name"]:
+        if tid:
+            return "❌ Error: account_name only applies when creating; pass account_id to move a transaction"
+        account_id = str(find_by_name(await buxfer_apix.fetch_items("accounts"), a["account_name"], "account"))
+
+    if tid:
+        before = await buxfer_apix.fetch_transaction(tid)
+        ttype = wanted.get("type") or before.get("transactionType")
+        if ttype not in buxfer_apix.TYPE_CODES:
+            return f"❌ Error: this server can't edit '{ttype}' transactions yet"
+        if before.get("isSplit") or before.get("canEdit") is False:
+            return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
+        new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
+        write_policy.check(txn_accounts(before) | new_accounts)
+        if not wanted and not new_accounts:
+            return "❌ Error: Provide at least one field to change"
+        token, action, fields = await buxfer_apix.get_form("/transaction/edit", {"id": tid})
+        if str(fields.get("parentTid")) != str(tid):
+            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
+    else:
+        ttype = wanted.get("type", "expense")
+        if not wanted.get("description"):
+            return "❌ Error: Description is required"
+        if not wanted.get("amount"):
+            return "❌ Error: Amount is required"
+        if ttype == "transfer":
+            if not (a["from_account_id"] or a["to_account_id"] or account_id):
+                return "❌ Error: A transfer needs from_account_id and/or to_account_id"
+        elif not account_id or a["from_account_id"] or a["to_account_id"]:
+            return "❌ Error: Give account_id or account_name (from_account_id/to_account_id are only for transfers)"
+        accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
+        write_policy.check(accounts)
+        query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
+                 "startDate": wanted.get("date") or datetime.date.today().isoformat()}
+        query["endDate"] = query["startDate"]
+        existing = {t.get("id") for t in (await buxfer_apix.fetch_transactions(query, 200))[0]}
+        token, action, fields = await buxfer_apix.get_form(
+            "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
+
+    missing = [f for f in FORM_FIELDS if f not in fields]
+    if missing:
+        raise buxfer_apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
+    if "periodUnit" in fields:
+        fields["periodUnit"] = "never"  # any other value makes a repeating transaction
+
+    fields["transType"] = str(buxfer_apix.TYPE_CODES[ttype])
+    if wanted.get("type") or account_id or a["from_account_id"] or a["to_account_id"]:
+        if tid and not (account_id or a["from_account_id"] or a["to_account_id"]):
+            account_id = fields.get("accountId") or fields.get("fromAccountId") or fields.get("toAccountId")
+        place_accounts(fields, ttype, account_id, a["from_account_id"], a["to_account_id"])
+    for field, form_field in (("description", "description"), ("amount", "amount"), ("memo", "memo"),
+                              ("url", "url"), ("tags", "tagNames")):
+        if field in wanted:
+            fields[form_field] = wanted[field]
+    if "status" in wanted:
+        fields["status"] = STATUS_CODES[wanted["status"]]
+    # Always send the full date: the form shows this year's dates without a year
+    fields["date"] = web_date(wanted.get("date") or (before.get("date") if tid else datetime.date.today().isoformat()))
+
+    await buxfer_apix.post_form(action, token, fields)
+
+    if tid:
+        after = await buxfer_apix.fetch_transaction(tid)
+        heading = "✅ Transaction updated (website)"
+        status_line = f"Status: {before.get('status')} → {after.get('status')}"
+    else:
+        found, _ = await buxfer_apix.fetch_transactions(query, 200)
+        new = [t for t in found if t.get("id") not in existing
+               and t.get("description") == wanted["description"]]
+        if len(new) != 1:
+            return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
+                    f"({len(new)} matches). Look in {query['startDate']} for '{wanted['description']}'.")
+        after = await buxfer_apix.fetch_transaction(new[0]["id"])
+        heading = "✅ Transaction added (website)"
+        status_line = f"Status: {after.get('status')}"
+    url = await read_url(after.get("id")) if ("url" in wanted or not tid) else None
+    got = readback(after, url)
+    diffs = compare(wanted, got)
+    text = f"{heading}\n\n{format_transaction(web_txn(after), after)}\n  {status_line}"
+    if url:
+        text += f"\n  URL: {url}"
+    if diffs:
+        text += "\n\n" + "\n".join(diffs)
+    return text
+
+@mcp.tool(name="txSetTransaction", annotations=WRITE)
+async def tx_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
+    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
+    logger.info(f"Setting transaction: {transaction_id or description}")
+    a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
+             account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
+             status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
+    try:
+        if credentials.get_session():
+            try:
+                return with_source(await website_set_transaction(a), "website")
+            except buxfer_apix.SessionError as e:
+                if not credentials.get_token():
+                    return f"🔒 {e}"
+                note = FALLBACK_NOTE
+        elif credentials.get_token():
+            note = ""
+        else:
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        # Public API fallback: fewer fields
+        if memo or url or status.lower() == "reconciled":
+            return f"🔒 memo, url and reconciled status need Buxfer's website. {buxfer_apix.SIGN_IN_MESSAGE}"
+        accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
+        if transaction_id:
+            accounts |= {"unknown"}  # the public API can't say which account it's in
+        if account_name:
+            accounts |= {"by-name"}
+        write_policy.check(accounts)
+        return with_source(note + await public_set_transaction(
+            transaction_id, description, amount, account_id, account_name, date, tags, transaction_type,
+            status, from_account_id, to_account_id), "public API")
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error setting transaction: {e}")
+        return f"❌ Error: {str(e)}"
 
 # === WEBSITE SESSION (website API) ===
 
