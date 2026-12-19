@@ -3,6 +3,8 @@
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
+import asyncio
+
 import httpx
 
 import credentials
@@ -11,9 +13,15 @@ from version import USER_AGENT
 APIX_BASE = "https://www.buxfer.com/apix"
 
 SIGN_IN_MESSAGE = (
-    "Not signed in to Buxfer's website (needed for rules and transaction details). "
+    "Not signed in to Buxfer's website. "
     "Ask Claude to sign in with txSetSession."
 )
+
+PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
+PAGE_DELAY = 0.5    # seconds between transaction pages: a respectful client, not a burst of requests
+
+# transactionType codes the website's filters and forms use
+TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
 
 
 class SessionError(Exception):
@@ -79,3 +87,33 @@ async def fetch_rules(max_pages=20):
 
 async def fetch_transaction(transaction_id):
     return await apix_get("transaction", {"id": transaction_id})
+
+
+async def fetch_items(path, params=None):
+    """A list that the website returns whole in one page (accounts, tags, reminders)."""
+    data = await apix_get(path, {"navStart": 1, **(params or {})})
+    return data.get("items", []) or []
+
+
+async def fetch_budgets():
+    """The current period's budgets: (budgetedItems, otherItems)."""
+    data = await apix_get("budgets")
+    return data.get("budgetedItems", []) or [], data.get("otherItems", []) or []
+
+
+async def fetch_transactions(params, limit, start=1):
+    """Up to limit transactions from navStart=start, 10 per request, one request at a time.
+
+    Returns (items, more): more is True when Buxfer may have further matches.
+    The website gives no overall total."""
+    items, nav = [], start
+    while True:
+        page = await apix_get("transactions", {**params, "navStart": nav})
+        batch = page.get("items", []) or []
+        items.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            return items[:limit], len(items) > limit
+        if len(items) >= limit:
+            return items[:limit], True
+        nav += len(batch)
+        await asyncio.sleep(PAGE_DELAY)

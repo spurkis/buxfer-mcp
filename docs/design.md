@@ -10,14 +10,14 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 | --- | --- | --- | --- | --- | --- |
 |  | 1. Transactions<br>fields:`amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, `memo`, `url`, `currency`, `isSplit`, `hasAttachment` |  |  |  |  |
 | ✅ | 1.1 | Create | `txSetTransaction` (public API) | ✅ `transaction_add` ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields ❌ the new id is not returned; Buxfer never matches transfers |
-| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` ❌ a split’s parent errors on `/apix/transaction` |
+| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` ❌ a split’s parent errors on `/apix/transaction` ⚠️ 10 per request, with no page-size option and no total |
 | ✅ | 1.3 | Update | `txSetTransaction` with `transaction_id` (public API) | ✅ `transaction_edit` ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
 | ✅ | 1.3.1 | Bulk Update |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
 | ✅ | 1.4 | Delete |  | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
 | ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` ⚠️ no confirmation step (but restorable for 45 days) |
 | ✅ | 1.5 | Split |  | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
 | ✅ | 1.6 | Search: Text |  | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
-| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId`, `transactionType`, `status`, `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
 | ✅ | 1.8 | Upload (OFX, CSV) |  | ❓ `upload_statement` ⚠️ takes the statement’s text, not a file ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated ⚠️ CSV needs a column map, and can’t set `status` or account |
 |  | 2. Repeating Transactions (reminders)<br>fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode` |  |  |  |  |
 | ✅ | 2.1 | Create |  | ❌ | ✅ `/w/reminder/save`: all fields ❌ the form defaults to a live account, and the new id is not returned; the transaction Add form’s repeat fields drop `tagNames` |
@@ -85,6 +85,14 @@ Because the public API only supports a small subset of actions users need. Linki
 5. **The website API is the default,** and the public API is the fallback because it only supports a small subset of what users need.
    - Each MCP tool’s answer says which API it used, to keep users and agents informed.
 
+## Reads
+
+**Decisions:**
+
+1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
+2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a half-second pause, so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
+3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
+
 ## Safeguards for destructive actions
 
 - Writes are implemented as separate tools (e.g. `txSet…`).
@@ -127,7 +135,7 @@ There are two independent credentials:
 
 | | API token | Website session |
 |---|---|---|
-| Used by | today's tools (public API) | `txRules`, transaction details (website API) |
+| Used by | reads without a valid session; today's writes (public API) | every read when signed in (website API) |
 | Obtained by | `POST /api/login` with email and password | signing in on buxfer.com |
 | Stored in | OS keyring, else `BUXFER_TOKEN` | OS keyring, else `BUXFER_SESSION_COOKIE` |
 
@@ -150,13 +158,17 @@ A write tool by the connector naming standard: it creates or replaces the websit
 
 ### Graceful degradation
 
-- **No token, session present:** public-API tools return "No Buxfer API token…"; website-API tools work.
-- **Token, no session:** today's tools behave exactly as before. `txRules` and `txTransactions(details=true)` return "Not signed in to Buxfer's website. Ask Claude to sign in (txSetSession)." `txTransactions` without `details` is unchanged.
-- **Expired session:** the website API returns an error or HTML; the client raises `SessionExpired` and the tools give the same sign-in message.
-- **No `keyring` or no OS keyring backend:** environment variables only, as today.
+- **Session:** reads use the website API.
+- **No session (or expired), token saved:** reads use the public API and say so. Website-only filters (`keywords`, `amount`, `include_forecast`) and `txRules`/`txRepeats` ask the person to sign in.
+- **Neither:** tools ask the person to sign in with `txSetSession`.
+- **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `txSetSession` explains how to install it; everything else works.
 
-### Read tools added with sign-in
+### Read tools
 
-- `txRules(search="")`: all rules (`GET /apix/rules`), each with its filters and actions. `search` keeps rules whose filters or actions contain the text (case-insensitive), e.g. a supplier name or a tag.
-- `txTransactions(..., details=false)`: with `details=true`, each listed transaction is enriched from `GET /apix/transaction?id=` with memo, currency (when not the default), split flag and attachment flag. Capped at 50 lookups per call, 5 at a time.
+All set `readOnlyHint`.
+
+- `txAccounts`, `txTags`, `txBudgets`: one website request each (`/apix/accounts`, `/apix/tags`, `/apix/budgets`).
+- `txRepeats(search="")`: repeating transactions (`/apix/reminders`). Website only.
+- `txRules(search="")`: all rules (`/apix/rules`). Website only.
+- `txTransactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). On the public API, `details=true` adds those fields for the first 50.
