@@ -80,6 +80,9 @@ Both are the transaction list's check boxes and action buttons, and both post to
 - Names: at most 100 characters (the part under the parent; "Tag name can not be longer than 100 characters"). A comma or a double quote is refused with a clear message. ASCII punctuation is accepted.
 - **A slash is accepted inside a name**: `A/B` or even `A / B` becomes one tag, not a nested pair, although `tagNames` on a transaction reads ` / ` as nesting. A write tool should refuse `/` in a name.
 - **Emoji cut the name**: the name is stored only up to the first 4-byte character (emoji), so everything after it is lost; accented and CJK characters are kept. A write tool should refuse such characters rather than let the name be cut.
+- Edit: `GET /tag/edit?id=` returns a form with `id`, `newName` (the part under the parent) and `parentTagName`; `POST /w/tag/edit?__mode=async` renames it. Changing `parentTagName` moves it (sent, not yet checked).
+- Delete: `GET /tag/delete?id=` (confirm), then `POST /w/tag/delete?__mode=async` with `id`. Buxfer warns that this also removes the tag from its transactions and **deletes the tag's budgets**.
+- Both replies are a whole page, not a status; read `/apix/tags` afterwards to check.
 
 ## Searching transactions (website)
 
@@ -110,6 +113,32 @@ The search box and the advanced search both load the transaction list, and `/api
 - Edit: `GET /rule/edit?id=` returns the same form with `id`; posting it to `/w/rule/add` replaces the rule as a whole.
 - Delete: `GET /rule/delete?id=` (confirm), then `POST /w/rule/delete?__mode=async` with `id`. It can't be undone, and tags the rule already added stay.
 - The Rules page also has a Delete All button. A tool must never call it.
+
+## Repeating transactions (website)
+
+- Read: `/apix/reminders` returns every repeat in one page: `id`, `name`/`description`, `startDate`, `stopDate`, `nextExecution`, `periodUnit` (`day`, `week`, `month`, `year`), `periodSize`, `type`/`transactionType`, `amount`, `accountId` (with `account`), `tags`, `editMode`, `dueDateDescription`, `numDaysForDueDate`.
+- Create: `GET /reminder/add?__mode=async`, then `POST /w/reminder/save?__mode=async` with `description`, `startDate`, `periodUnit`, `periodSize`, `customPeriodUnit`, `stopDate` (optional), `amount` (optional), `transactionType` (3 expense, 4 income, 6 transfer, 9 refund), `accountId` (or `fromAccountId` and `toAccountId`), `tagNames`, `isAlertEnabled` and `copyTransaction`. No memo or URL.
+  - `periodUnit` posts as `0` day, `1` week, `2` month, `3` year, `fortnight` (stored as every 2 weeks), `custom` (with `customPeriodUnit` and `periodSize`) or `never`.
+  - **The form defaults to a live account**, so a tool must always send `accountId`. The new id is not returned: compare `/apix/reminders` before and after.
+- The transaction Add form takes the same repeat fields (`periodUnit`, `periodSize`, `stopDate`); a future-dated add then creates only a repeat, **and its `tagNames` were dropped**. Use the repeat form instead.
+- Edit: `GET /reminder/edit?id=&eventDate=&editMode=` (`event` for one date, `schedule_future` for this and later ones) returns the filled form with `reminderId`, `eventId`, `eventDate` and `editMode`; post it to `/w/reminder/save`. Amount, account, tags, period and description all change.
+- Delete: `GET /reminder/delete?id=` (confirm), then `POST /w/reminder/delete?__mode=async` with `id`, `editMode` and `eventDate`. `event` skips one date (the start moves on); `schedule_future` from the first date deletes it. It can't be undone.
+- Replies are a whole page, not a status: re-read `/apix/reminders` to check.
+
+## Budgets (website)
+
+- Read: `/apix/budgets` returns `budgetedItems` and `otherItems`; each has `id` (the **tag** id), `topLevelId`, `name`, `displayName` and `amounts` (`activity`, `budgeted`, `available`, `forecast`). The budget's own id is only in the details panel.
+- Create: a five-step wizard at `/budget/add` (`inputType` expense or income, `tagName`, `periodUnit` 2 month, `fortnight`, 1 week, 3 year or `never` for once, `budgetedAmount`, optional `accountId`); the last step posts all of them with `startDate` and `isRolledOver` to `POST /w/budget/save?__mode=async`. The new budget id is not returned.
+- Details: `GET /budget/edit?tagId=` lists the tag's budgets with links that carry the budget `id`, `eventId` and `eventDate`.
+- Edit: `GET /budget/edit?id=&eventId=&eventDate=&editMode=schedule_future` returns the form (`budgetId`, `eventDate`, `originalPeriodUnit`, `editMode`, `tagId`, `inputType`, `budgetedAmount`, `accountId`, `startDate`, `periodUnit`, `periodSize`, `customPeriodUnit`, `stopDate`); post it to `/w/budget/save`. **`isRolledOver` (`on` or `off`) is required**: without it the save fails with a generic error.
+- Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budgets.
+
+## Sync (website)
+
+- Sync All: `POST /w/sync/all/start?__mode=async`, then `POST /w/sync/all/continue`. Progress: `GET /sync/all/progress` returns `progress` with `status`, `numSyncableAccounts`, `numSyncingAccounts`, `numSyncedAccounts`, `numFailedAccounts`, `numChallengeErrors` and `numTransactions`.
+- Failed accounts: `GET /sync/all/info?syncStatus=4` lists them with the error, for example "This account requires a manual action to sync. Please sync individually." The person has to sign in to the bank in Buxfer; a tool can only list them.
+- `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`).
+- `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of about 20 accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
 
 ## Gotcha: Buxfer does not match transfers
 
