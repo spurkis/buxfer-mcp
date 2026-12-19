@@ -1,6 +1,6 @@
 # Buxfer MCP: design
 
-Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is in [private-api.md](private-api.md).
+Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is in [website-api.md](website-api.md).
 
 ## Scope
 
@@ -127,7 +127,7 @@ There are two independent credentials:
 
 | | API token | Website session |
 |---|---|---|
-| Used by | today's tools (public API) | `txRules`, transaction details (private API) |
+| Used by | today's tools (public API) | `txRules`, transaction details (website API) |
 | Obtained by | `POST /api/login` with email and password | signing in on buxfer.com |
 | Stored in | OS keyring, else `BUXFER_TOKEN` | OS keyring, else `BUXFER_SESSION_COOKIE` |
 
@@ -150,9 +150,9 @@ A write tool by the connector naming standard: it creates or replaces the websit
 
 ### Graceful degradation
 
-- **No token, session present:** public-API tools return "No Buxfer API token…"; private-API tools work.
+- **No token, session present:** public-API tools return "No Buxfer API token…"; website-API tools work.
 - **Token, no session:** today's tools behave exactly as before. `txRules` and `txTransactions(details=true)` return "Not signed in to Buxfer's website. Ask Claude to sign in (txSetSession)." `txTransactions` without `details` is unchanged.
-- **Expired session:** the private API returns an error or HTML; the client raises `SessionExpired` and the tools give the same sign-in message.
+- **Expired session:** the website API returns an error or HTML; the client raises `SessionExpired` and the tools give the same sign-in message.
 - **No `keyring` or no OS keyring backend:** environment variables only, as today.
 - **No `playwright`:** `txSetSession` explains how to install it; everything else works.
 

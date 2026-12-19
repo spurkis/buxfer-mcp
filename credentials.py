@@ -2,7 +2,7 @@
 
 Two independent credentials:
 - API token (public API), keyring entry "api-token", env BUXFER_TOKEN
-- website session cookie header (private API), keyring entry "web-session",
+- website session cookie header (website API), keyring entry "web-session",
   env BUXFER_SESSION_COOKIE
 
 The password is never stored or read here.

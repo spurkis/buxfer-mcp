@@ -1,10 +1,10 @@
-# Buxfer private web API (`/apix`)
+# Buxfer website API (`/apix`, `/w/...`)
 
 Observed 2026-12-17 from Buxfer's own web app while signed in, using GET requests only. Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
 
 ## Two APIs
 
-| | Public API | Private web API |
+| | Public API | Website API |
 |---|---|---|
 | Base | `https://www.buxfer.com/api/<command>` | `https://www.buxfer.com/apix/<resource>` |
 | Docs | [buxfer.com/help/api](https://www.buxfer.com/help/api) | none |

@@ -1,4 +1,4 @@
-"""Read-only client for Buxfer's private web API (/apix). See docs/private-api.md.
+"""Read-only client for Buxfer's website API (/apix). See docs/website-api.md.
 
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
