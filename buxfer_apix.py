@@ -18,7 +18,7 @@ SIGN_IN_MESSAGE = (
 )
 
 PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
-PAGE_DELAY = 0.25   # seconds between transaction pages, to stay at a browser-like pace
+PAGE_DELAY = 0.5    # seconds between transaction pages: a respectful client, not a burst of requests
 
 # transactionType codes the website's filters and forms use
 TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}

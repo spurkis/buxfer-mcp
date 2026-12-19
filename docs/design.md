@@ -90,7 +90,7 @@ Because the public API only supports a small subset of actions users need. Linki
 **Decisions:**
 
 1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
-2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time. A call returns up to 50 by default and 500 at most, and says when more match.
+2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a half-second pause, so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
 
 ## Safeguards for destructive actions
