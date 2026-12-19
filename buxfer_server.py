@@ -67,7 +67,7 @@ def format_account(account):
     return f"• {account.get('name', 'Unknown')} ({account.get('bank', 'N/A')})\n  ID: {account.get('id', 'N/A')}\n  Balance: {fmt_amount(balance)}\n  Last Synced: {last_synced}"
 
 def format_transaction(txn, detail=None):
-    """Format a single transaction for display; detail is its private-API record, if fetched."""
+    """Format a single transaction for display; detail is its website-API record, if fetched."""
     txn_type = txn.get("type", "unknown")
     status = txn.get("status", "")
     tags = txn.get("tags", "")
@@ -93,7 +93,7 @@ def format_transaction(txn, detail=None):
     return result
 
 def format_detail(detail):
-    """Extra lines from the private API: memo, currency, split and attachment flags."""
+    """Extra lines from the website API: memo, currency, split and attachment flags."""
     lines = ""
     if detail.get("memo"):
         lines += f"\n  Memo: {detail['memo']}"
@@ -108,10 +108,10 @@ def format_detail(detail):
         lines += f"\n  Flags: {', '.join(flags)}"
     return lines
 
-MAX_DETAILS = 50  # private-API lookups per txTransactions call
+MAX_DETAILS = 50  # website-API lookups per txTransactions call
 
 async def fetch_details(transactions):
-    """Fetch private-API details for up to MAX_DETAILS transactions.
+    """Fetch website-API details for up to MAX_DETAILS transactions.
 
     Returns (details_by_id, note). Never raises: without a website session the
     note explains how to sign in and the listing carries on without details.
@@ -321,7 +321,7 @@ RAW_DETAIL_SKIP = {"account", "fromAccount", "toAccount", "accessControl", "requ
 def format_raw_transactions(transactions, num_total, truncated=False, details=None, details_note=""):
     """Render transactions exactly as Buxfer returned them, with every field.
 
-    details maps transaction id to its private-API record; when given, it is added
+    details maps transaction id to its website-API record; when given, it is added
     under a "details" key (minus account objects and page metadata)."""
     shown = transactions[:MAX_DISPLAY]
     if details:
@@ -553,7 +553,7 @@ async def tx_tags() -> str:
         logger.error(f"Error listing tags: {e}")
         return f"❌ Error: {str(e)}"
 
-# === WEBSITE SESSION (private API) ===
+# === WEBSITE SESSION (website API) ===
 
 def format_rule(rule):
     """Format one rule from /apix/rules: its filters (all must match) and actions."""

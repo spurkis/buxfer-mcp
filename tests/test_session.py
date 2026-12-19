@@ -1,4 +1,4 @@
-"""Tests for the keyring credentials, the private-API client and the tools that use them."""
+"""Tests for the keyring credentials, the website-API client and the tools that use them."""
 import asyncio
 import json
 import os
@@ -80,7 +80,7 @@ def test_session_set_and_clear():
         assert kr.store == {}
 
 
-# === private-API client ===
+# === website-API client ===
 
 def _client_returning(response):
     client = AsyncMock()

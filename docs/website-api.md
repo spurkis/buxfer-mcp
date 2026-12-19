@@ -1,10 +1,10 @@
-# Buxfer private web API (`/apix`)
+# Buxfer website API (`/apix`, `/w/...`)
 
 Observed 2026-12-17 from Buxfer's own web app while signed in, using GET requests only. Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
 
 ## Two APIs
 
-| | Public API | Private web API |
+| | Public API | Website API |
 |---|---|---|
 | Base | `https://www.buxfer.com/api/<command>` | `https://www.buxfer.com/apix/<resource>` |
 | Docs | [buxfer.com/help/api](https://www.buxfer.com/help/api) | none |
@@ -155,5 +155,5 @@ Most duplicates arrive from synced bank imports. The risky write is setting both
 ## Options for the MCP server without storing a password
 
 1. **Browser-side reads (no secrets).** A skill runs the GET calls above inside a browser where the owner is already signed in, and saves the results (for example a rules export). The MCP server stays on the public API.
-2. **Session cookie in the OS keyring (chosen).** The owner signs in on Buxfer's own page, and only the resulting session cookie is saved to the OS keyring, where the server reads it. Nothing goes in the Claude config file. It stops working when the session expires (lifetime unknown); `GET /apix/session` tells the server when to ask for a fresh one. See [design-signin.md](design-signin.md).
+2. **Session cookie in the OS keyring (chosen).** The owner signs in on Buxfer's own page, and only the resulting session cookie is saved to the OS keyring, where the server reads it. Nothing goes in the Claude config file. It stops working when the session expires (lifetime unknown); `GET /apix/session` tells the server when to ask for a fresh one. See [design.md](design.md).
 3. **Password in a keyring or config:** rejected; the server never handles the password.
