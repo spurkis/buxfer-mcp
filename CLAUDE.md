@@ -7,7 +7,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 
 ### Technology Stack
 - **Language**: Python 3.11
-- **Framework**: FastMCP (MCP SDK)
+- **Framework**: MCP Python SDK 2.x (`MCPServer`, formerly FastMCP)
 - **HTTP Client**: httpx (async)
 - **Execution**: Run directly via Python (no Docker required)
 - **Transport**: stdio (standard input/output)
@@ -363,7 +363,7 @@ pip install -r requirements.txt
 
 ### Documentation
 - Buxfer API: https://www.buxfer.com/help/api/
-- FastMCP: https://github.com/modelcontextprotocol/python-sdk
+- MCP Python SDK: https://github.com/modelcontextprotocol/python-sdk
 - Python: https://docs.python.org/3/
 
 ### Community
@@ -376,4 +376,4 @@ pip install -r requirements.txt
 **Last Updated**: 2024  
 **Compatibility**: Claude Desktop with MCP support  
 **Python Version**: 3.11+  
-**MCP Version**: 1.2.0+
+**MCP Version**: Python SDK 2.4.0 (`requirements.txt`)

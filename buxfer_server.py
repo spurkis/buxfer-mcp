@@ -9,7 +9,7 @@ import asyncio
 import logging
 import json
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 import buxfer_apix
 import credentials
@@ -24,7 +24,7 @@ logging.basicConfig(
 logger = logging.getLogger("buxfer-server")
 
 # Initialize MCP server - NO PROMPT PARAMETER!
-mcp = FastMCP("buxfer")
+mcp = MCPServer("buxfer")
 
 # Configuration
 BUXFER_API_BASE = "https://www.buxfer.com/api"

@@ -100,19 +100,25 @@ def test_launch_reports_every_reason():
 
 
 def test_mac_finds_app_when_spotlight_misses(tmp_path, monkeypatch):
-    """Spotlight's search is case-sensitive by default; fall back to the Applications folder."""
+    """Spotlight's search is case-sensitive by default; fall back to the Applications folder.
+
+    Only the test's own folder is searched, so browsers installed on the machine
+    running the tests can't change the result."""
     home = tmp_path / "home"
     home.mkdir()
     prefs = home / "Library/Preferences/com.apple.LaunchServices"
     prefs.mkdir(parents=True)
+    # LaunchServices stores the bundle id in lower case; the app declares it in mixed case.
     (prefs / "com.apple.launchservices.secure.plist").write_bytes(plistlib.dumps(
-        {"LSHandlers": [{"LSHandlerURLScheme": "https", "LSHandlerRoleAll": "com.brave.browser"}]}))
-    app = home / "Applications/Brave Browser.app"
+        {"LSHandlers": [{"LSHandlerURLScheme": "https", "LSHandlerRoleAll": "org.chromium.chromium"}]}))
+    apps = home / "Applications"
+    app = apps / "Chromium.app"
     (app / "Contents/MacOS").mkdir(parents=True)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(
-        {"CFBundleExecutable": "Brave Browser", "CFBundleIdentifier": "com.brave.Browser"}))
-    (app / "Contents/MacOS/Brave Browser").write_text("")
+        {"CFBundleExecutable": "Chromium", "CFBundleIdentifier": "org.chromium.Chromium"}))
+    (app / "Contents/MacOS/Chromium").write_text("")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(default_browser, "MAC_APP_FOLDERS", (str(apps),))
     with patch.object(default_browser.sys, "platform", "darwin"), \
          patch.object(default_browser, "_run", return_value=""):
-        assert default_browser.chromium_default_browser() == str(app / "Contents/MacOS/Brave Browser")
+        assert default_browser.chromium_default_browser() == str(app / "Contents/MacOS/Chromium")

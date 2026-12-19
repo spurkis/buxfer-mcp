@@ -20,6 +20,9 @@ CHROMIUM_MAC_BUNDLES = {
 CHROMIUM_WIN_PROGIDS = ("chromehtml", "bravehtml", "msedgehtm", "vivaldihtm", "operastable")
 CHROMIUM_LINUX_NAMES = ("chrome", "chromium", "brave", "microsoft-edge", "vivaldi", "opera")
 
+# Where macOS apps live, searched in order when Spotlight misses (tests replace this).
+MAC_APP_FOLDERS = ("/Applications", "~/Applications")
+
 
 def _run(cmd):
     try:
@@ -67,7 +70,8 @@ def _mac_executable(bundle_id):
         exe = _mac_app_executable(app)
         if exe:
             return exe
-    for folder in ("/Applications", os.path.expanduser("~/Applications")):
+    for folder in MAC_APP_FOLDERS:
+        folder = os.path.expanduser(folder)
         try:
             names = os.listdir(folder)
         except Exception:

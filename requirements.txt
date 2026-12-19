@@ -1,4 +1,4 @@
-mcp[cli]==1.27.2
+mcp[cli]==2.4.0
 httpx==0.28.1
 keyring==25.7.0
 # Only for txSetSession (the Buxfer website sign-in window)
