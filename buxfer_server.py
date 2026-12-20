@@ -11,8 +11,9 @@ import os
 import sys
 
 import httpx
-from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import ClientCapabilities, ElicitationCapability, Icon, ToolAnnotations
+from pydantic import BaseModel, Field
 
 import buxfer_apix
 import credentials
@@ -28,7 +29,28 @@ logging.basicConfig(
 logger = logging.getLogger("buxfer-server")
 
 # Initialize MCP server - NO PROMPT PARAMETER!
-mcp = MCPServer("buxfer")
+def server_icons():
+    """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
+    import base64
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    icons = []
+    for name, mime, sizes in (("icon.svg", "image/svg+xml", ["any"]), ("icon.png", "image/png", ["128x128"])):
+        try:
+            with open(os.path.join(here, name), "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        except OSError:
+            continue
+        icons.append(Icon(src=f"data:{mime};base64,{data}", mime_type=mime, sizes=sizes))
+    return icons or None
+
+mcp = MCPServer(
+    "buxfer",
+    icons=server_icons(),
+    title="Buxfer",
+    description="Read and update your Buxfer accounts, transactions, tags, budgets, rules and repeats.",
+    website_url="https://github.com/spurkis/buxfer-mcp",
+    version=__version__,
+)
 
 # Reads never change Buxfer, so apps can run them without asking.
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
@@ -609,7 +631,7 @@ async def web_accounts():
     return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
             "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
 
-@mcp.tool(name="txAccounts", annotations=READ_ONLY)
+@mcp.tool(name="txAccounts", title="List accounts", annotations=READ_ONLY)
 async def tx_accounts() -> str:
     """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
     logger.info("Fetching accounts list")
@@ -628,7 +650,7 @@ async def web_tags():
         return "ℹ️ No tags found"
     return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
 
-@mcp.tool(name="txTags", annotations=READ_ONLY)
+@mcp.tool(name="txTags", title="List tags", annotations=READ_ONLY)
 async def tx_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
@@ -652,7 +674,7 @@ async def web_budgets():
     return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
             + "\n\n".join(format_web_budget(b) for b in budgeted))
 
-@mcp.tool(name="txBudgets", annotations=READ_ONLY)
+@mcp.tool(name="txBudgets", title="List budgets", annotations=READ_ONLY)
 async def tx_budgets() -> str:
     """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available."""
     logger.info("Fetching budgets list")
@@ -676,7 +698,7 @@ def format_repeat(r):
         text += f"\n  Tags: {tags}"
     return text
 
-@mcp.tool(name="txRepeats", annotations=READ_ONLY)
+@mcp.tool(name="txRepeats", title="List repeating transactions", annotations=READ_ONLY)
 async def tx_repeats(search: str = "") -> str:
     """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from txSetSession."""
     logger.info("Fetching repeating transactions")
@@ -704,7 +726,6 @@ MATCH_TYPES = {"any": "contains_text", "contains": "contains_text", "contains_te
 AMOUNT_MATCHES = {"=": "equal", "equal": "equal", ">": "gt", "gt": "gt", ">=": "gte", "gte": "gte",
                   "<": "lt", "lt": "lt", "<=": "lte", "lte": "lte"}
 DEFAULT_LIMIT, MAX_LIMIT = 50, 500
-SUMMARY_LIMIT, SUMMARY_MAX = 500, 2000  # summaries count more, but every 10 is one paced request
 
 def month_range(text, today=None):
     """'jan 2024', 'January', '2024-01' -> (first day, last day) as YYYY-MM-DD; ValueError if unreadable."""
@@ -748,8 +769,8 @@ def web_txn(t):
             out[side] = t[side]
     return out
 
-async def web_transactions(f):
-    """Website listing for the filters f (a dict of tx_transactions' arguments)."""
+async def web_params(f):
+    """Website filter parameters for tx_transactions' arguments f: (params, type_filter). ValueError if invalid."""
     params = {}
     if f["account_id"]:
         params["accountId"] = f["account_id"]
@@ -757,7 +778,7 @@ async def web_transactions(f):
         params["accountId"] = find_by_name(await buxfer_apix.fetch_items("accounts"), f["account_name"], "account")
     if f["untagged"]:
         if f["tag_name"]:
-            return "❌ Error: Use tag_name or untagged, not both"
+            raise ValueError("Use tag_name or untagged, not both")
         params["tagId"] = 0
     elif f["tag_name"]:
         params["tagId"] = find_by_name(await buxfer_apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
@@ -780,23 +801,34 @@ async def web_transactions(f):
     if f["keywords"]:
         match = MATCH_TYPES.get((f["match_type"] or "any").lower())
         if not match:
-            return f"❌ Error: match_type must be one of {', '.join(sorted(set(MATCH_TYPES)))}"
+            raise ValueError(f"match_type must be one of {', '.join(sorted(set(MATCH_TYPES)))}")
         params["keywords"] = f["keywords"]
         params["keywords-matchType"] = match
     if f["amount"]:
         match = AMOUNT_MATCHES.get((f["amount_match"] or "=").lower())
         if not match:
-            return "❌ Error: amount_match must be one of =, >, >=, <, <="
+            raise ValueError("amount_match must be one of =, >, >=, <, <=")
         params["amount"] = f["amount"]
         params["amount-matchType"] = match
+    return params, type_filter
 
-    summary = f.get("summary")
+async def web_transactions(f):
+    """Website listing for the filters f (a dict of tx_transactions' arguments)."""
     try:
-        limit = int(f["limit"] or (SUMMARY_LIMIT if summary else DEFAULT_LIMIT))
-        page = 1 if summary else max(1, int(f["page"] or 1))
+        params, type_filter = await web_params(f)
+    except ValueError as e:
+        return f"❌ Error: {e}"
+    if f.get("summary"):
+        if type_filter:
+            return f"❌ Error: summary can't filter by type '{type_filter}' (only expense, income, transfer, refund)"
+        return await web_summary(params, f.get("by_account"))
+
+    try:
+        limit = int(f["limit"] or DEFAULT_LIMIT)
+        page = max(1, int(f["page"] or 1))
     except ValueError:
         return "❌ Error: limit and page must be whole numbers"
-    limit = min(SUMMARY_MAX if summary else MAX_LIMIT, max(1, limit))
+    limit = min(MAX_LIMIT, max(1, limit))
     page_span = -(-limit // buxfer_apix.PAGE_SIZE) * buxfer_apix.PAGE_SIZE  # whole website pages
     items, more = await buxfer_apix.fetch_transactions(params, limit, start=(page - 1) * page_span + 1)
 
@@ -804,8 +836,6 @@ async def web_transactions(f):
         items = [t for t in items if not t.get("isForecastTransaction")]
     if type_filter:
         items = [t for t in items if str(t.get("transactionType", "")).lower() == type_filter]
-    if summary:
-        return summarise(items, more, params, limit)
     if not items:
         return "ℹ️ No transactions found matching your criteria" + (
             f" on page {page}" if page > 1 else "")
@@ -825,47 +855,58 @@ async def web_transactions(f):
         text += f"\n\n**More transactions match:** ask for page={page + 1}"
     return text
 
-def summarise(items, more, params, limit):
-    """Counts of the listed transactions by account and status."""
-    statuses = ("pending", "cleared", "reconciled")
-    counts = {}
-    for t in items:
-        account = (t.get("account") or t.get("fromAccount") or t.get("toAccount") or {}).get("name") or "Unknown"
-        status = str(t.get("status") or "unknown").lower()
-        row = counts.setdefault(account, {})
-        row[status] = row.get(status, 0) + 1
-    if not counts:
-        return "ℹ️ No transactions found matching your criteria"
-    extra = sorted({k for row in counts.values() for k in row} - set(statuses))
-    cols = list(statuses) + extra
-    text = f"📊 **Buxfer Transactions summary** ({'at least ' if more else ''}{len(items)} counted)\n\n"
+STATUSES = ("pending", "cleared", "reconciled")
+
+async def web_summary(params, by_account=False):
+    """Counts by status (and by account when asked), from the totals on Buxfer's list pages."""
+    statuses = [params["status"]] if params.get("status") else list(STATUSES)
+    base = {k: v for k, v in params.items() if k != "status"}
+    totals = {}
+    for n, st in enumerate(statuses):
+        if n:
+            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+        totals[st] = await buxfer_apix.fetch_total({**base, "status": st})
+    rows = {}
+    if by_account:
+        accounts = await buxfer_apix.fetch_items("accounts")
+        names = {str(a.get("id")): a.get("name") for a in accounts}
+        given = [i.strip() for i in str(base.get("accountId") or "").split(",") if i.strip()]
+        ids = given or list(names)
+        for st in statuses:
+            if not totals[st]:
+                continue
+            for aid in ids:
+                await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+                count = await buxfer_apix.fetch_total({**base, "accountId": aid, "status": st})
+                if count:
+                    rows.setdefault(names.get(aid, aid), {})[st] = count
+    text = "📊 **Buxfer Transactions summary**\n\n"
     filters = [f"{k}={v}" for k, v in params.items()]
     if filters:
         text += f"**Filters:** {', '.join(filters)}\n\n"
-    text += "| Account | " + " | ".join(c.title() for c in cols) + " | Total |\n"
-    text += "|---" * (len(cols) + 2) + "|\n"
-    for account in sorted(counts, key=str.lower):
-        row = counts[account]
-        text += f"| {account} | " + " | ".join(str(row.get(c, 0)) for c in cols) + f" | {sum(row.values())} |\n"
-    totals = [sum(r.get(c, 0) for r in counts.values()) for c in cols]
-    text += "| **All** | " + " | ".join(str(n) for n in totals) + f" | {len(items)} |\n"
-    text += "\nTransfers between two accounts count once, under the account Buxfer lists first."
-    if more:
-        text += (f"\n\n⚠️ Stopped after {limit} transactions, so these are partial counts. "
-                 f"Narrow the filters (e.g. a date range or account), or raise limit (max {SUMMARY_MAX}).")
+    text += "| Account | " + " | ".join(st.title() for st in statuses) + " | Total |\n"
+    text += "|---" * (len(statuses) + 2) + "|\n"
+    for name in sorted(rows, key=str.lower):
+        row = rows[name]
+        text += f"| {name} | " + " | ".join(f"{row.get(st, 0):,}" for st in statuses) + f" | {sum(row.values()):,} |\n"
+    text += "| **All** | " + " | ".join(f"{totals[st]:,}" for st in statuses) + f" | {sum(totals.values()):,} |\n"
+    if rows:
+        text += "\nA transfer between two accounts counts under each account, but once in All."
+    elif not by_account:
+        text += "\nAdd by_account=true for a row per account."
     return text
 
 WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
 
-@mcp.tool(name="txTransactions", annotations=READ_ONLY)
-async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False) -> str:
-    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by account and status instead of the list (e.g. how many need reconciling), counting up to limit transactions (default 500, max 2000; narrow with dates for more). Uses the Buxfer website session (txSetSession); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
+@mcp.tool(name="txTransactions", title="Find transactions", annotations=READ_ONLY)
+async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
+    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (txSetSession); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
              untagged=untagged, keywords=keywords, match_type=match_type, amount=amount,
              amount_match=amount_match, include_forecast=include_forecast, limit=limit, page=page, raw=raw,
-             summary=summary)
+             summary=summary, by_account=by_account)
 
     async def website():
         return await web_transactions(f)
@@ -1090,7 +1131,7 @@ async def website_set_transaction(a):
         text += "\n\n" + "\n".join(diffs)
     return text
 
-@mcp.tool(name="txSetTransaction", annotations=WRITE)
+@mcp.tool(name="txSetTransaction", title="Add or edit a transaction", annotations=WRITE)
 async def tx_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
     """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
     logger.info(f"Setting transaction: {transaction_id or description}")
@@ -1130,6 +1171,125 @@ async def tx_set_transaction(transaction_id: str = "", description: str = "", am
         logger.error(f"Error setting transaction: {e}")
         return f"❌ Error: {str(e)}"
 
+# === DELETE: transactions on the website ===
+
+DELETE_MAX = 50     # per call
+WRITE_DELAY = 1.0 / 2   # 0.5 s between write requests (2 a second, one at a time): a respectful Buxfer client
+
+class ConfirmDelete(BaseModel):
+    confirm: bool = Field(description="Delete these transactions? Buxfer can restore them for 45 days.")
+
+def parse_ids(text):
+    ids = [i.strip() for i in str(text).split(",") if i.strip()]
+    bad = [i for i in ids if not i.isdigit()]
+    if bad:
+        raise ValueError(f"'{bad[0]}' isn't a transaction id (a number from txTransactions)")
+    return list(dict.fromkeys(ids))
+
+def delete_line(t):
+    w = web_txn(t)
+    account = w.get("accountName")
+    if w.get("fromAccount") or w.get("toAccount"):
+        account = f"{(w.get('fromAccount') or {}).get('name', '')} --> {(w.get('toAccount') or {}).get('name', '')}"
+    return f"• {w['id']}: {w.get('date')} {w.get('description')} | {w.get('type')} {w.get('amount')} | {account} | {w.get('status')}"
+
+async def confirm_bulk(ctx, lines):
+    """Ask the person in the app's own dialog (MCP elicitation). Returns (go_ahead, note)."""
+    session = ctx.request_context.session if ctx else None
+    if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
+        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this delete relied on "
+                      "its tool approval alone.\n\n")
+    result = await ctx.elicit(f"Delete these {len(lines)} Buxfer transactions?\n" + "\n".join(lines), ConfirmDelete)
+    if result.action == "accept" and result.data.confirm:
+        return True, ""
+    return False, ""
+
+async def website_delete_transactions(ids, ctx):
+    found, problems = [], []
+    for n, tid in enumerate(ids):
+        if n:
+            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+        try:
+            t = await buxfer_apix.fetch_transaction(tid)
+        except buxfer_apix.SessionError:
+            raise
+        except ValueError:
+            problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
+            continue
+        if t.get("isSplit") or t.get("canEdit") is False:
+            problems.append(f"{tid}: part of a split, which this server can't delete yet")
+        else:
+            found.append(t)
+    if problems:
+        return "❌ Nothing was deleted:\n" + "\n".join(f"• {p}" for p in problems)
+
+    accounts = set()
+    for t in found:
+        accounts |= txn_accounts(t)
+    await check_policy(accounts)
+
+    lines = [delete_line(t) for t in found]
+    note = ""
+    if len(found) > 1:
+        go, note = await confirm_bulk(ctx, lines)
+        if not go:
+            return "🛑 Not confirmed, so nothing was deleted."
+
+    deleted, failed = [], []
+    for n, t in enumerate(found):
+        tid = str(t.get("id"))
+        if n:
+            await asyncio.sleep(WRITE_DELAY)
+        try:
+            token, action, fields = await buxfer_apix.get_form("/transaction/delete", {"id": tid})
+            if str(fields.get("id")) != tid or str(fields.get("tid", tid)) != tid:
+                raise buxfer_apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
+            await buxfer_apix.post_form(action, token, fields)
+            await asyncio.sleep(WRITE_DELAY)
+            try:
+                await buxfer_apix.get_form("/transaction/edit", {"id": tid})
+                raise buxfer_apix.BuxferError("Buxfer still shows it after the delete")
+            except buxfer_apix.BuxferError as e:
+                if "deleted" not in str(e).lower():
+                    raise
+            deleted.append(lines[n])
+        except buxfer_apix.BuxferError as e:
+            failed.append(f"{lines[n]}\n  ❌ {e}")
+            break  # stop at the first surprise: the website may have changed
+
+    text = note
+    if deleted:
+        text += f"🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} (Buxfer can restore them for 45 days):\n" + "\n".join(deleted)
+    if failed:
+        text += ("\n\n" if deleted else "") + "Stopped at:\n" + "\n".join(failed)
+        left = len(found) - len(deleted) - len(failed)
+        if left:
+            text += f"\n\n{left} more were not tried."
+    return text
+
+@mcp.tool(name="txDeleteTransactions", title="Delete transactions", annotations=WRITE)
+async def tx_delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
+    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from txTransactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (txSetSession)."""
+    logger.info("Deleting transactions")
+    try:
+        ids = parse_ids(transaction_ids)
+        if not ids:
+            return "❌ Error: Give at least one transaction id"
+        if len(ids) > DELETE_MAX:
+            return f"❌ Error: At most {DELETE_MAX} transactions per call"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_delete_transactions(ids, ctx), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error deleting transactions: {e}")
+        return f"❌ Error: {str(e)}"
+
 # === WEBSITE SESSION (website API) ===
 
 def format_rule(rule):
@@ -1156,7 +1316,7 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
-@mcp.tool(name="txRules", annotations=READ_ONLY)
+@mcp.tool(name="txRules", title="List rules", annotations=READ_ONLY)
 async def tx_rules(search: str = "") -> str:
     """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from txSetSession."""
     logger.info("Fetching rules")
@@ -1198,7 +1358,10 @@ async def run_login_script():
     except (IndexError, ValueError):
         return False, f"The sign-in helper stopped unexpectedly (exit code {proc.returncode})."
 
-@mcp.tool(name="txSetSession")
+# Signs in: changes only the local keyring, never Buxfer data.
+SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
+@mcp.tool(name="txSetSession", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def tx_set_session(clear: bool = False) -> str:
     """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
     if clear:

@@ -49,15 +49,28 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 |  | 7. Download Data |  |  |  |  |
 | ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
+|  | 8. Membership (My Account > Settings > Membership, read only)<br>fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id |  |  |  |  |
+| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` ⚠️ HTML only (no JSON route found), so read by scraping that page |
+| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment ⚠️ HTML only |
+| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page ❌ no PDF from Buxfer, so the server prints one with a local Chromium browser (HTML if there is none) and saves it where the tool call says (see Files) |
+| ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
 
 - Creating, changing or deleting accounts.
 - Linking accounts to banks.
 - Fixing sync problems, such as a bank sign-in. The tool reports the problem and asks the person to sign in to Buxfer and fix it.
-- Everything under My Account (except Download, 7.1), Support, IOUs, Insights, Forecasts, Investments and Retirement.
+- Everything under My Account (except Download, 7.1, and reading Membership, 8), Support, IOUs, Insights, Forecasts, Investments and Retirement.
 - Copying or printing transactions.
 - Favouriting accounts, tags, etc.
+
+## Files
+
+Some tools produce files: a membership invoice (8.3) and a transactions download (7.1).
+
+1. **Saved as PDF (or the export's own format) on the computer the server runs on.** Buxfer serves invoices as HTML, so the server prints the PDF with a Chromium-type browser that sign-in already finds (Playwright's own, Chrome, Edge or Brave), with no new library. With no such browser it saves the HTML and says so, so the agent can convert it another way.
+2. **The caller chooses where.** The tool takes a folder or file path, agreed between the person and the agent (e.g. a skill's Google Drive folder, `~/Downloads`, a Windows Desktop). With no path it uses the Downloads folder. The answer gives the full path saved, so the agent can move or upload it next.
+3. **Never overwrite.** An existing file with the same name gets a numbered name instead.
 
 ## Why do we prefer the website API over public API?
 
@@ -90,9 +103,9 @@ Because the public API only supports a small subset of actions users need. Linki
 **Decisions:**
 
 1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
-2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a half-second pause, so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
+2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a 0.1 s pause (writes: 0.5 s), so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
-4. **Counts come from listing.** The website gives no totals, so `summary=true` pages through the matches (up to 2,000, paced like any list) and returns counts by account and status, saying when they are partial.
+4. **Counts come from the list page's total.** `/apix` gives no totals, but the website's own list page (`/a/transactions`, HTML) shows "1 - 100 of N". `summary=true` reads only that N, one request per status (and per account with `by_account=true`), and scrapes no rows. Listings stay on `/apix` JSON.
 
 ## Safeguards for destructive actions
 
@@ -102,6 +115,7 @@ Because the public API only supports a small subset of actions users need. Linki
 - **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. They are set before splitting; to change them later, the server removes the splits, edits, and splits again.
 - **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
 - **Confirm bulk deletes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Deleted transactions can be restored for 45 days.
+- **Check everything before deleting.** `txDeleteTransactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
 - **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.

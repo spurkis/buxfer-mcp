@@ -133,7 +133,28 @@ def test_set_transaction_key_decides_endpoint():
 
 def test_tool_names_follow_connector_standard():
     names = {t.name for t in run(buxfer_server.mcp.list_tools())}
-    assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession"}
+    assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession", "txDeleteTransactions"}
+
+
+def test_every_tool_has_hints():
+    """Reads say readOnlyHint; Buxfer writes say destructiveHint, so the app asks before each one."""
+    for t in run(buxfer_server.mcp.list_tools()):
+        a = t.annotations
+        assert a is not None, t.name
+        if t.name in ("txSetTransaction", "txDeleteTransactions"):
+            assert a.read_only_hint is False and a.destructive_hint is True, t.name
+        elif t.name == "txSetSession":
+            assert a.read_only_hint is False and a.destructive_hint is False
+        else:
+            assert a.read_only_hint is True, t.name
+        assert t.title, t.name
+
+
+def test_server_identifies_itself():
+    m = buxfer_server.mcp
+    assert m.title == "Buxfer" and m.website_url.endswith("/buxfer-mcp") and m.version
+    assert [i.mime_type for i in m.icons] == ["image/svg+xml", "image/png"]
+    assert all(i.src.startswith(f"data:{i.mime_type};base64,") for i in m.icons)
 
 
 # === txAccounts ===
