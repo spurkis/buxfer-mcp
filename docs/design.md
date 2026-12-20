@@ -92,6 +92,7 @@ Because the public API only supports a small subset of actions users need. Linki
 1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
 2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a half-second pause, so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
+4. **Counts come from listing.** The website gives no totals, so `summary=true` pages through the matches (up to 2,000, paced like any list) and returns counts by account and status, saying when they are partial.
 
 ## Safeguards for destructive actions
 
@@ -160,7 +161,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** reads use the website API.
-- **No session (or expired), token saved:** reads use the public API and say so. Website-only filters (`keywords`, `amount`, `include_forecast`) and `txRules`/`txRepeats` ask the person to sign in.
+- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`, `summary`) and `txRules`/`txRepeats` ask the person to sign in.
 - **Neither:** tools ask the person to sign in with `txSetSession`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `txSetSession` explains how to install it; everything else works.
