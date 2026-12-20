@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" alt="Buxfer MCP icon" width="96" align="right">
+
 # Buxfer MCP Server
 
 A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.com/) transactions and accounts. This server allows Claude to interact with your financial data securely, enabling you to add transactions, check balances, and analyze spending using natural language.
@@ -225,4 +227,4 @@ Once installed, you can interact with your Buxfer data using natural language in
 
 This project is for personal use. Use at your own discretion.
 
-The server icon includes the Model Context Protocol logo (MIT License); see `assets/NOTICE.md`.
+The server icon includes the Model Context Protocol logo (MIT License); see `assets/NOTICE.md`. `assets/social-preview.png` is the repo's GitHub social preview image.
