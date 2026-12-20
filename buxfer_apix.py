@@ -248,3 +248,14 @@ async def post_form(action, token, fields):
     if body.get("status") != "OK":
         raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
     return str(body.get("mesg") or "")
+
+
+async def post_for_form(path, token, data):
+    """POST that answers with a dialog (e.g. the bulk-edit form): (authToken, action, fields)."""
+    body = await _site_request("POST", path, data={**data, "__authToken": token})
+    if body.get("status") != "OK":
+        raise BuxferError(str(body.get("mesg") or f"Buxfer {path} returned an error").strip())
+    action, fields = parse_form(body.get("html"))
+    if not action:
+        raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    return body.get("authToken") or token, action, fields

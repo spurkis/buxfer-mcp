@@ -818,6 +818,8 @@ async def web_transactions(f):
         params, type_filter = await web_params(f)
     except ValueError as e:
         return f"❌ Error: {e}"
+    if "," in str(params.get("accountId", "")) and not f.get("summary"):
+        return "❌ Error: account_id takes one account when listing (several only with summary=true)"
     if f.get("summary"):
         if type_filter:
             return f"❌ Error: summary can't filter by type '{type_filter}' (only expense, income, transfer, refund)"
@@ -1173,11 +1175,14 @@ async def tx_set_transaction(transaction_id: str = "", description: str = "", am
 
 # === DELETE: transactions on the website ===
 
-DELETE_MAX = 50     # per call
+DELETE_MAX = BULK_MAX = 50     # per call
 WRITE_DELAY = 1.0 / 2   # 0.5 s between write requests (2 a second, one at a time): a respectful Buxfer client
 
 class ConfirmDelete(BaseModel):
     confirm: bool = Field(description="Delete these transactions? Buxfer can restore them for 45 days.")
+
+class ConfirmChange(BaseModel):
+    confirm: bool = Field(description="Change these transactions?")
 
 def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]
@@ -1193,13 +1198,14 @@ def delete_line(t):
         account = f"{(w.get('fromAccount') or {}).get('name', '')} --> {(w.get('toAccount') or {}).get('name', '')}"
     return f"• {w['id']}: {w.get('date')} {w.get('description')} | {w.get('type')} {w.get('amount')} | {account} | {w.get('status')}"
 
-async def confirm_bulk(ctx, lines):
+async def confirm_bulk(ctx, lines, verb="Delete"):
     """Ask the person in the app's own dialog (MCP elicitation). Returns (go_ahead, note)."""
     session = ctx.request_context.session if ctx else None
     if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
-        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this delete relied on "
+        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
                       "its tool approval alone.\n\n")
-    result = await ctx.elicit(f"Delete these {len(lines)} Buxfer transactions?\n" + "\n".join(lines), ConfirmDelete)
+    result = await ctx.elicit(f"{verb} these {len(lines)} Buxfer transactions?\n" + "\n".join(lines),
+                              ConfirmDelete if verb == "Delete" else ConfirmChange)
     if result.action == "accept" and result.data.confirm:
         return True, ""
     return False, ""
@@ -1217,7 +1223,7 @@ async def website_delete_transactions(ids, ctx):
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:
-            problems.append(f"{tid}: part of a split, which this server can't delete yet")
+            problems.append(f"{tid}: part of a split (remove it with txDeleteSplits first)")
         else:
             found.append(t)
     if problems:
@@ -1288,6 +1294,334 @@ async def tx_delete_transactions(transaction_ids: str, ctx: Context = None) -> s
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error deleting transactions: {e}")
+        return f"❌ Error: {str(e)}"
+
+# === BULK EDIT: several transactions at once, on the website ===
+
+BULK_FIELDS = ("description", "amount", "date", "memo", "url", "status", "tagsToAdd", "tagsToRemove",
+               "bulkSelectedTids", "actionName", "hasProvidedEditInputs")
+
+async def check_writable(ids):
+    """Read every transaction first: (found, problems). Split transactions can't be bulk-edited or deleted."""
+    found, problems = [], []
+    for n, tid in enumerate(ids):
+        if n:
+            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+        try:
+            t = await buxfer_apix.fetch_transaction(tid)
+        except buxfer_apix.SessionError:
+            raise
+        except ValueError:
+            problems.append(f"{tid}: not found (or the top of a split)")
+            continue
+        if t.get("isSplit") or t.get("canEdit") is False:
+            problems.append(f"{tid}: part of a split")
+        else:
+            found.append(t)
+    return found, problems
+
+def tag_set(t):
+    return {x.lower() for x in t.get("tagNames") or []}
+
+async def website_bulk_edit(ids, a, ctx):
+    wanted = {}
+    if a["description"]:
+        wanted["description"] = a["description"]
+    if a["amount"]:
+        wanted["amount"] = check_amount(a["amount"])
+    if a["date"]:
+        web_date(a["date"])
+        wanted["date"] = a["date"]
+    if a["status"]:
+        if a["status"].lower() not in STATUS_CODES:
+            return "❌ Error: status must be cleared, pending or reconciled"
+        wanted["status"] = a["status"].lower()
+    if a["memo"]:
+        if len(a["memo"]) > MEMO_MAX:
+            return f"❌ Error: memo is {len(a['memo'])} characters; Buxfer keeps at most {MEMO_MAX}"
+        wanted["memo"] = a["memo"]
+    if a["url"]:
+        wanted["url"] = a["url"]
+    add = await check_tags(a["tags_to_add"]) if a["tags_to_add"] else ""
+    remove = await check_tags(a["tags_to_remove"]) if a["tags_to_remove"] else ""
+    add_set = {x.lower() for x in add.split(",") if x}
+    remove_set = {x.lower() for x in remove.split(",") if x}
+    if add_set & remove_set:
+        return "❌ Error: a tag can't be both added and removed"
+    if not wanted and not add and not remove:
+        return "❌ Error: Provide at least one field to change"
+
+    found, problems = await check_writable(ids)
+    if problems:
+        return "❌ Nothing was changed:\n" + "\n".join(f"• {p}: this server can't bulk-edit it" for p in problems)
+    accounts = set()
+    for t in found:
+        accounts |= txn_accounts(t)
+    await check_policy(accounts)
+
+    lines = [delete_line(t) for t in found]
+    note = ""
+    if len(found) > 1:
+        go, note = await confirm_bulk(ctx, lines, "Change")
+        if not go:
+            return "🛑 Not confirmed, so nothing was changed."
+
+    token, _, _ = await buxfer_apix.get_form("/transaction/edit", {"id": ids[0]})
+    tids = ",".join(ids)
+    token, action, fields = await buxfer_apix.post_for_form("/w/transaction/bulk/action", token, {
+        "select-all": "off", "isReconcileMode": "false", "hasSelectedAllInView": "false",
+        "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "bulk-edit",  # Buxfer errors when blank
+        "filterParams": json.dumps({"amountType": "paid"}), "actionName": "edit"})
+    missing = [f for f in BULK_FIELDS if f not in fields]
+    if missing:
+        raise buxfer_apix.BuxferError(f"Buxfer's bulk-edit form is missing {', '.join(missing)}; nothing was changed")
+    if fields["bulkSelectedTids"] != tids or fields["actionName"] != "edit":
+        raise buxfer_apix.BuxferError("Buxfer's bulk-edit form is for other transactions; nothing was changed")
+    fields = {k: v for k, v in fields.items() if k}
+    for field in ("description", "amount", "memo", "url"):
+        if field in wanted:
+            fields[field] = wanted[field]
+    if "date" in wanted:
+        fields["date"] = web_date(wanted["date"])
+    if "status" in wanted:
+        fields["status"] = STATUS_CODES[wanted["status"]]
+    fields["tagsToAdd"], fields["tagsToRemove"] = add, remove
+    await buxfer_apix.post_form(action, token, fields)
+
+    out, bad = [], 0
+    for n, t in enumerate(found):
+        await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+        after = await buxfer_apix.fetch_transaction(str(t.get("id")))
+        url = await read_url(after.get("id")) if "url" in wanted else None
+        diffs = compare(wanted, readback(after, url))
+        tags = tag_set(after)
+        diffs += [f"⚠️ tag {x!r} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
+        diffs += [f"⚠️ tag {x!r} is still there" for x in remove.split(",") if x and x.lower() in tags]
+        if diffs:
+            bad += 1
+        status = f" | status {t.get('status')} → {after.get('status')}"
+        out.append(delete_line(after) + status + "".join(f"\n  {d}" for d in diffs))
+    head = f"✅ Changed {len(found)} transaction{'s' if len(found) != 1 else ''}"
+    if bad:
+        head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"
+    return f"{note}{head} (website):\n" + "\n".join(out)
+
+@mcp.tool(name="txSetTransactions", title="Edit several transactions", annotations=WRITE)
+async def tx_set_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
+    """Change several Buxfer transactions at once (comma-separated ids from txTransactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog where the app supports it. Each is read back afterwards. Needs the Buxfer website session (txSetSession)."""
+    logger.info("Bulk-editing transactions")
+    a = dict(description=description, amount=amount, date=date, status=status, memo=memo, url=url,
+             tags_to_add=tags_to_add, tags_to_remove=tags_to_remove)
+    try:
+        ids = parse_ids(transaction_ids)
+        if not ids:
+            return "❌ Error: Give at least one transaction id"
+        if len(ids) > BULK_MAX:
+            return f"❌ Error: At most {BULK_MAX} transactions per call"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_bulk_edit(ids, a, ctx), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error bulk-editing transactions: {e}")
+        return f"❌ Error: {str(e)}"
+
+# === SPLIT: one transaction into pieces, on the website ===
+
+SPLIT_ROWS = 50   # the split form's rows
+SPLIT_TYPES = {"expense": "3:-", "income": "4:+", "refund": "9:+"}
+SPLIT_TYPE_NAMES = {"3:-": "expense", "4:+": "income", "9:+": "refund", "6:-": "transfer out", "6:+": "transfer in"}
+
+class SplitPiece(BaseModel):
+    amount: str = Field(description="More than 0; the type sets the direction")
+    description: str = Field(default="", description="Defaults to the transaction's description")
+    tags: str = Field(default="", description="Comma-separated full names of existing tags")
+    transaction_type: str = Field(default="", description="expense, income or refund; defaults to the transaction's type")
+
+def signed(type_code, amount):
+    return float(amount) * (-1 if type_code.endswith("-") else 1)
+
+def split_rows(fields):
+    """The pieces a split form already holds: [(type, amount, description, tags, piece id)].
+    Buxfer names each piece's own id parentTid-N."""
+    rows = []
+    for i in range(SPLIT_ROWS):
+        amount = str(fields.get(f"transaction-{i}-amount", "")).strip()
+        if amount:
+            rows.append((fields.get(f"transaction-{i}-type", ""), amount, fields.get(f"desc-{i}", ""),
+                         fields.get(f"tags-{i}", ""), fields.get(f"parentTid-{i}", "")))
+    return rows
+
+def split_line(type_code, amount, description, tags, piece_id=""):
+    sign = "-" if type_code.endswith("-") else "+"
+    head = f"• {piece_id}: " if piece_id else "• "
+    return f"{head}{sign}{float(amount):,.2f} {description} | {SPLIT_TYPE_NAMES.get(type_code, type_code)}" + (f" | {tags}" if tags else "")
+
+async def get_split_form(tid):
+    """The split form of tid, or of the split that tid is a piece of; fields["tid"] is the split transaction."""
+    token, action, fields = await buxfer_apix.get_form("/transaction/split", {"tid": tid})
+    piece_ids = {str(r[4]) for r in split_rows(fields)}
+    if action != "/w/transaction/split" or str(tid) not in {str(fields.get("tid"))} | piece_ids:
+        raise buxfer_apix.BuxferError("Buxfer's split form is for a different transaction; nothing was changed")
+    for f in ("transaction-type", "transaction-amount", "description", "date-0", "transaction-0-amount",
+              "transaction-0-type", "desc-0", "tags-0"):
+        if f not in fields:
+            raise buxfer_apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
+    return token, action, fields
+
+async def split_accounts(fields):
+    """Accounts of the transaction in a split form. A split transaction can't be read on /apix/transaction,
+    but its pieces can, and they share its account."""
+    try:
+        return txn_accounts(await buxfer_apix.fetch_transaction(str(fields["tid"])))
+    except buxfer_apix.SessionError:
+        raise
+    except ValueError:
+        ids = set()
+        for row in split_rows(fields):
+            if row[4]:
+                await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+                ids |= txn_accounts(await buxfer_apix.fetch_transaction(str(row[4])))
+        if not ids:
+            raise buxfer_apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
+        return ids
+
+async def website_set_split(tid, pieces):
+    if not 2 <= len(pieces) <= SPLIT_ROWS:
+        return f"❌ Error: Give 2 to {SPLIT_ROWS} pieces"
+    token, action, fields = await get_split_form(tid)
+    top = str(fields["tid"])
+    await check_policy(await split_accounts(fields))
+    before = split_rows(fields)
+    top_type, top_amount = fields["transaction-type"], fields["transaction-amount"]
+    if top_type not in SPLIT_TYPE_NAMES or top_type.startswith("6:"):
+        return f"❌ Error: this server can only split expenses, income and refunds (this is {SPLIT_TYPE_NAMES.get(top_type, top_type)})"
+    rows = []
+    for n, p in enumerate(pieces, 1):
+        code = SPLIT_TYPES.get(p.transaction_type.lower()) if p.transaction_type else top_type
+        if not code:
+            return f"❌ Error: piece {n}: transaction_type must be expense, income or refund"
+        try:
+            amount = check_amount(p.amount)
+        except ValueError as e:
+            return f"❌ Error: piece {n}: {e}"
+        tags = await check_tags(p.tags) if p.tags else ""
+        rows.append((code, amount, p.description or fields["description"], tags))
+    total = sum(signed(c, a) for c, a, _, _ in rows)
+    want = signed(top_type, top_amount)
+    if abs(total - want) >= 0.005:
+        return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
+                "(expenses count as negative). Nothing was changed.")
+
+    note = ""
+    if len(rows) < len(before):
+        # Buxfer ignores a blank row that holds an existing piece, so it can't drop single pieces:
+        # remove the split, then split again
+        statuses = {fields.get(f"status-{i}", "0") for i in range(len(before))}
+        await remove_split(top)
+        await asyncio.sleep(WRITE_DELAY)
+        try:
+            token, action, fields = await get_split_form(top)
+        except buxfer_apix.BuxferError as e:
+            raise buxfer_apix.BuxferError(f"The old split was removed, so the transaction is whole again, but splitting it again failed: {e}")
+        if split_rows(fields):
+            raise buxfer_apix.BuxferError("Buxfer still shows the old pieces after removing the split; nothing more was changed")
+        note = ("\n\nℹ️ Buxfer can't drop single pieces, so the old split was removed and made again: "
+                "the pieces have new ids" + (", and start as cleared." if statuses - {"0"} else "."))
+    # Row N with a parentTid-N changes that existing piece; its status-N is kept
+    for i in range(SPLIT_ROWS):
+        fields[f"transaction-{i}-amount"] = fields[f"desc-{i}"] = fields[f"tags-{i}"] = ""
+        fields[f"transaction-{i}-type"] = top_type
+    for i, (code, amount, desc, tags) in enumerate(rows):
+        fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"] = code, amount
+        fields[f"desc-{i}"], fields[f"tags-{i}"] = desc, tags
+    await buxfer_apix.post_form(action, token, fields)
+
+    await asyncio.sleep(WRITE_DELAY)
+    _, _, after = await get_split_form(top)
+    now = split_rows(after)
+    got = [(c, f"{float(a):.2f}", d, ",".join(sorted(x.strip().lower() for x in t.split(",") if x.strip())))
+           for c, a, d, t, _ in now]
+    asked = [(c, a, d, ",".join(sorted(x.lower() for x in t.split(",") if x))) for c, a, d, t in rows]
+    head = "✅ Split changed" if before else "✅ Transaction split"
+    text = f"{head} (website): {top} {fields['description']}, {want:,.2f}\n" + "\n".join(split_line(*r) for r in now)
+    if before:
+        text += "\n\nWas:\n" + "\n".join(split_line(*r) for r in before)
+    text += note
+    if sorted(got) != sorted(asked):
+        text += "\n\n⚠️ Buxfer's split doesn't read back as asked. Asked for:\n" + "\n".join(split_line(*r) for r in rows)
+    return text
+
+@mcp.tool(name="txSetSplit", title="Split a transaction", annotations=WRITE)
+async def tx_set_split(transaction_id: str, pieces: list[SplitPiece]) -> str:
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+    logger.info(f"Splitting transaction {transaction_id}")
+    try:
+        tid = parse_ids(transaction_id)
+        if len(tid) != 1:
+            return "❌ Error: Give one transaction id"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_set_split(tid[0], pieces), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error splitting transaction: {e}")
+        return f"❌ Error: {str(e)}"
+
+async def remove_split(tid):
+    token, action, form = await buxfer_apix.get_form("/split/remove", {"tid": tid})
+    if action != "/w/split/remove" or str(form.get("tid")) != str(tid):
+        raise buxfer_apix.BuxferError("Buxfer's remove-splits form is for a different transaction; nothing was changed")
+    await buxfer_apix.post_form(action, token, form)
+
+async def website_delete_split(tid):
+    _, _, fields = await get_split_form(tid)
+    tid = str(fields["tid"])
+    before = split_rows(fields)
+    if not before:
+        return "ℹ️ This transaction isn't split, so nothing was changed."
+    await check_policy(await split_accounts(fields))
+    await remove_split(tid)
+    await asyncio.sleep(WRITE_DELAY)
+    try:
+        after = await buxfer_apix.fetch_transaction(tid)
+    except ValueError:
+        return "⚠️ Buxfer accepted the change, but the transaction still reads as split."
+    text = (f"✅ Splits removed (website): the transaction is whole again\n\n{format_transaction(web_txn(after), after)}"
+            "\n\nRemoved pieces:\n" + "\n".join(split_line(*r) for r in before))
+    if after.get("isSplit"):
+        text += "\n\n⚠️ Buxfer still marks it as split."
+    return text
+
+@mcp.tool(name="txDeleteSplits", title="Remove splits", annotations=WRITE)
+async def tx_delete_splits(transaction_id: str) -> str:
+    """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with txSetTransaction, and it can be split again with txSetSplit. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+    logger.info(f"Removing splits of {transaction_id}")
+    try:
+        tid = parse_ids(transaction_id)
+        if len(tid) != 1:
+            return "❌ Error: Give one transaction id"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_delete_split(tid[0]), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error removing splits: {e}")
         return f"❌ Error: {str(e)}"
 
 # === WEBSITE SESSION (website API) ===
