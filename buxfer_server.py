@@ -29,7 +29,13 @@ logging.basicConfig(
 logger = logging.getLogger("buxfer-server")
 
 # Initialize MCP server - NO PROMPT PARAMETER!
-mcp = MCPServer("buxfer")
+mcp = MCPServer(
+    "buxfer",
+    title="Buxfer",
+    description="Read and update your Buxfer accounts, transactions, tags, budgets, rules and repeats.",
+    website_url="https://github.com/spurkis/buxfer-mcp",
+    version=__version__,
+)
 
 # Reads never change Buxfer, so apps can run them without asking.
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
@@ -610,7 +616,7 @@ async def web_accounts():
     return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
             "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
 
-@mcp.tool(name="txAccounts", annotations=READ_ONLY)
+@mcp.tool(name="txAccounts", title="List accounts", annotations=READ_ONLY)
 async def tx_accounts() -> str:
     """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
     logger.info("Fetching accounts list")
@@ -629,7 +635,7 @@ async def web_tags():
         return "ℹ️ No tags found"
     return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
 
-@mcp.tool(name="txTags", annotations=READ_ONLY)
+@mcp.tool(name="txTags", title="List tags", annotations=READ_ONLY)
 async def tx_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
@@ -653,7 +659,7 @@ async def web_budgets():
     return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
             + "\n\n".join(format_web_budget(b) for b in budgeted))
 
-@mcp.tool(name="txBudgets", annotations=READ_ONLY)
+@mcp.tool(name="txBudgets", title="List budgets", annotations=READ_ONLY)
 async def tx_budgets() -> str:
     """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available."""
     logger.info("Fetching budgets list")
@@ -677,7 +683,7 @@ def format_repeat(r):
         text += f"\n  Tags: {tags}"
     return text
 
-@mcp.tool(name="txRepeats", annotations=READ_ONLY)
+@mcp.tool(name="txRepeats", title="List repeating transactions", annotations=READ_ONLY)
 async def tx_repeats(search: str = "") -> str:
     """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from txSetSession."""
     logger.info("Fetching repeating transactions")
@@ -877,7 +883,7 @@ async def web_summary(params, by_account=False):
 
 WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
 
-@mcp.tool(name="txTransactions", annotations=READ_ONLY)
+@mcp.tool(name="txTransactions", title="Find transactions", annotations=READ_ONLY)
 async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
     """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (txSetSession); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
     logger.info("Fetching transactions")
@@ -1110,7 +1116,7 @@ async def website_set_transaction(a):
         text += "\n\n" + "\n".join(diffs)
     return text
 
-@mcp.tool(name="txSetTransaction", annotations=WRITE)
+@mcp.tool(name="txSetTransaction", title="Add or edit a transaction", annotations=WRITE)
 async def tx_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
     """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
     logger.info(f"Setting transaction: {transaction_id or description}")
@@ -1246,7 +1252,7 @@ async def website_delete_transactions(ids, ctx):
             text += f"\n\n{left} more were not tried."
     return text
 
-@mcp.tool(name="txDeleteTransactions", annotations=WRITE)
+@mcp.tool(name="txDeleteTransactions", title="Delete transactions", annotations=WRITE)
 async def tx_delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
     """Delete Buxfer transactions by id (comma-separated, up to 50; ids from txTransactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (txSetSession)."""
     logger.info("Deleting transactions")
@@ -1295,7 +1301,7 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
-@mcp.tool(name="txRules", annotations=READ_ONLY)
+@mcp.tool(name="txRules", title="List rules", annotations=READ_ONLY)
 async def tx_rules(search: str = "") -> str:
     """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from txSetSession."""
     logger.info("Fetching rules")
@@ -1340,7 +1346,7 @@ async def run_login_script():
 # Signs in: changes only the local keyring, never Buxfer data.
 SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 
-@mcp.tool(name="txSetSession", annotations=SIGN_IN)
+@mcp.tool(name="txSetSession", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def tx_set_session(clear: bool = False) -> str:
     """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
     if clear:

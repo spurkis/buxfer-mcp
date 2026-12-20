@@ -147,6 +147,12 @@ def test_every_tool_has_hints():
             assert a.read_only_hint is False and a.destructive_hint is False
         else:
             assert a.read_only_hint is True, t.name
+        assert t.title, t.name
+
+
+def test_server_identifies_itself():
+    m = buxfer_server.mcp
+    assert m.title == "Buxfer" and m.website_url.endswith("/buxfer-mcp") and m.version
 
 
 # === txAccounts ===
