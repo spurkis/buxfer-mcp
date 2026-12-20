@@ -35,19 +35,35 @@ def split_form(tid, rows=(), top_type="3:-", amount="10"):
     for i in range(buxfer_server.SPLIT_ROWS):
         f.update({f"date-{i}": "19 Dec", f"transaction-{i}-type": top_type, f"transaction-{i}-amount": "",
                   f"desc-{i}": "", f"tags-{i}": ""})
-    for i, (code, amt, desc, tags) in enumerate(rows):
-        f.update({f"transaction-{i}-type": code, f"transaction-{i}-amount": amt, f"desc-{i}": desc, f"tags-{i}": tags})
+    for i, (code, amt, desc, tags, pid) in enumerate(rows):
+        f.update({f"transaction-{i}-type": code, f"transaction-{i}-amount": amt, f"desc-{i}": desc, f"tags-{i}": tags,
+                  f"parentTid-{i}": pid, f"status-{i}": "0"})
     return f
 
 
 class Site:
     """Fake website: transactions by id, the bulk-edit dialog, the split form; records every post."""
 
-    def __init__(self, txns, apply=True, bulk_tids=None, splits=None, edit_accounts=None):
+    def __init__(self, txns, apply=True, bulk_tids=None, splits=None, piece_account=11):
         self.txns = {str(t["id"]): t for t in txns}
         self.posts, self.apply, self.bulk_tids = [], apply, bulk_tids
-        self.splits = splits or {}          # tid -> rows
-        self.edit_accounts = edit_accounts or {}
+        self.splits = {}                    # tid -> rows (type, amount, desc, tags, piece id)
+        self.piece_account, self.next_id = piece_account, 100
+        for tid, rows in (splits or {}).items():
+            self.splits[tid] = [self.piece(*r) for r in rows]
+
+    def piece(self, code, amt, desc, tags, pid=""):
+        if not pid:
+            self.next_id += 1
+            pid = str(self.next_id)
+        self.txns[pid] = txn(pid, account=self.piece_account, canEdit=False)
+        return (code, amt, desc, tags, pid)
+
+    def top_of(self, tid):
+        for top, rows in self.splits.items():
+            if tid == top or tid in {r[4] for r in rows}:
+                return top
+        return tid
 
     async def fetch_transaction(self, tid):
         if tid in self.splits or tid not in self.txns:
@@ -60,9 +76,9 @@ class Site:
     async def get_form(self, path, params=None):
         if path == "/transaction/edit":
             tid = str(params["id"])
-            return "tok", "/w/transaction/add", {"parentTid": tid, "url": "", **self.edit_accounts.get(tid, {})}
+            return "tok", "/w/transaction/add", {"parentTid": tid, "url": ""}
         if path == "/transaction/split":
-            tid = str(params["tid"])
+            tid = self.top_of(str(params["tid"]))
             t = self.txns.get(tid, {})
             return "tok", "/w/transaction/split", split_form(tid, self.splits.get(tid, ()), amount=str(t.get("totalAmount", 10)))
         if path == "/split/remove":
@@ -91,8 +107,8 @@ class Site:
                 t["tagNames"] = tags + [x for x in fields["tagsToAdd"].split(",") if x]
         elif action == "/w/transaction/split":
             tid = fields["tid"]
-            self.splits[tid] = [(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
-                                 fields[f"desc-{i}"], fields[f"tags-{i}"])
+            self.splits[tid] = [self.piece(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
+                                           fields[f"desc-{i}"], fields[f"tags-{i}"], fields.get(f"parentTid-{i}", ""))
                                 for i in range(buxfer_server.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
         elif action == "/w/split/remove":
             self.splits.pop(fields["tid"], None)
@@ -227,17 +243,22 @@ def test_split_refuses_bad_pieces(pieces, message):
 
 
 def test_changing_a_split_shows_what_it_was():
-    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
-                edit_accounts={"7": {"accountId": "11"}})
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     out = site.call(buxfer_server.tx_set_split, "7", [P(amount="7"), P(amount="3")])
-    assert out.startswith("✅ Split changed") and "Was:\n• -5.00 A" in out
-    assert site.posts[0][1]["transaction-1-amount"] == "3.00" and site.posts[0][1]["desc-1"] == "Txn 7"
+    assert out.startswith("✅ Split changed") and "Was:\n• 101: -5.00 A" in out and "• 101: -7.00 Txn 7" in out
+    posted = site.posts[0][1]
+    assert posted["transaction-1-amount"] == "3.00" and posted["desc-1"] == "Txn 7" and posted["parentTid-1"] == "102"
 
 
-def test_split_policy_uses_the_edit_form_for_a_split_top(monkeypatch):
+def test_split_accepts_a_piece_id():
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
+    out = site.call(buxfer_server.tx_set_split, "102", [P(amount="7"), P(amount="3")])
+    assert out.startswith("✅ Split changed (website): 7 Txn 7") and site.posts[0][1]["tid"] == "7"
+
+
+def test_split_policy_uses_the_pieces_account(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
-    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
-                edit_accounts={"7": {"accountId": "12"}})
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=12)
     out = site.call(buxfer_server.tx_set_split, "7", [P(amount="7"), P(amount="3")])
     assert out.startswith("🔒") and site.posts == []
 
@@ -265,11 +286,16 @@ def test_split_warns_when_it_does_not_read_back():
 # === txDeleteSplits ===
 
 def test_delete_splits_removes_and_reads_back():
-    site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]},
-                edit_accounts={"7": {"accountId": "11"}})
+    site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]})
     out = site.call(buxfer_server.tx_delete_splits, "7")
     assert site.posts == [("/w/split/remove", {"tid": "7"})]
-    assert out.startswith("✅ Splits removed") and "Removed pieces:\n• -6.00 A | expense | Sample" in out
+    assert out.startswith("✅ Splits removed") and "Removed pieces:\n• 101: -6.00 A | expense | Sample" in out
+
+
+def test_delete_splits_accepts_a_piece_id():
+    site = Site([txn(7)], splits={"7": [("3:-", "6", "A", ""), ("3:-", "4", "B", "")]})
+    out = site.call(buxfer_server.tx_delete_splits, "101")
+    assert site.posts == [("/w/split/remove", {"tid": "7"})] and out.startswith("✅ Splits removed")
 
 
 def test_delete_splits_on_a_whole_transaction_does_nothing():
@@ -280,16 +306,17 @@ def test_delete_splits_on_a_whole_transaction_does_nothing():
 
 def test_delete_splits_checks_the_policy(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "12")
-    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
-                edit_accounts={"7": {"accountId": "11"}})
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=11)
     out = site.call(buxfer_server.tx_delete_splits, "7")
     assert out.startswith("🔒") and site.posts == []
 
 
-def test_split_top_with_no_account_on_its_edit_form_is_refused():
+def test_split_with_unreadable_pieces_is_refused():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
+    for pid in ("101", "102"):
+        del site.txns[pid]
     out = site.call(buxfer_server.tx_delete_splits, "7")
-    assert "Couldn't tell which account" in out and site.posts == []
+    assert out.startswith("❌") and site.posts == []
 
 
 # === txTransactions: one account per list ===
