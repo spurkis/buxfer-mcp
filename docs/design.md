@@ -52,7 +52,7 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 |  | 8. Membership (My Account > Settings > Membership, read only)<br>fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id |  |  |  |  |
 | ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` ⚠️ HTML only (no JSON route found), so read by scraping that page |
 | ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment ⚠️ HTML only |
-| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page ❌ no PDF from Buxfer; ❓ save as HTML, or render a PDF locally |
+| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page ❌ no PDF from Buxfer, so the server renders one locally and saves it where the tool call says (see Files) |
 | ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
@@ -63,6 +63,14 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 - Everything under My Account (except Download, 7.1, and reading Membership, 8), Support, IOUs, Insights, Forecasts, Investments and Retirement.
 - Copying or printing transactions.
 - Favouriting accounts, tags, etc.
+
+## Files
+
+Some tools produce files: a membership invoice (8.3) and a transactions download (7.1).
+
+1. **Saved as PDF (or the export's own format) on the computer the server runs on.** Buxfer serves invoices as HTML, so the server renders the PDF itself with the Playwright browser it already uses for sign-in.
+2. **The caller chooses where.** The tool takes a folder or file path, agreed between the person and the agent (e.g. a skill's Google Drive folder, `~/Downloads`, a Windows Desktop). With no path it uses the Downloads folder. The answer gives the full path saved, so the agent can move or upload it next.
+3. **Never overwrite.** An existing file with the same name gets a numbered name instead.
 
 ## Why do we prefer the website API over public API?
 
