@@ -136,6 +136,19 @@ def test_tool_names_follow_connector_standard():
     assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession", "txDeleteTransactions"}
 
 
+def test_every_tool_has_hints():
+    """Reads say readOnlyHint; Buxfer writes say destructiveHint, so the app asks before each one."""
+    for t in run(buxfer_server.mcp.list_tools()):
+        a = t.annotations
+        assert a is not None, t.name
+        if t.name in ("txSetTransaction", "txDeleteTransactions"):
+            assert a.read_only_hint is False and a.destructive_hint is True, t.name
+        elif t.name == "txSetSession":
+            assert a.read_only_hint is False and a.destructive_hint is False
+        else:
+            assert a.read_only_hint is True, t.name
+
+
 # === txAccounts ===
 
 def test_tx_accounts_string_balance():

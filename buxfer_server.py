@@ -1337,7 +1337,10 @@ async def run_login_script():
     except (IndexError, ValueError):
         return False, f"The sign-in helper stopped unexpectedly (exit code {proc.returncode})."
 
-@mcp.tool(name="txSetSession")
+# Signs in: changes only the local keyring, never Buxfer data.
+SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
+@mcp.tool(name="txSetSession", annotations=SIGN_IN)
 async def tx_set_session(clear: bool = False) -> str:
     """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
     if clear:
