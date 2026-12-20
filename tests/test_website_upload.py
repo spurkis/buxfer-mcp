@@ -1,4 +1,4 @@
-"""txSetStatement: statement upload into one account on the website."""
+"""txUpload: statement upload into one account on the website."""
 import asyncio
 import os
 import sys
@@ -65,7 +65,7 @@ class Site:
         for p in ps:
             p.start()
         try:
-            return run(buxfer_server.tx_set_statement(**kwargs))
+            return run(buxfer_server.tx_upload(**kwargs))
         finally:
             for p in reversed(ps):
                 p.stop()

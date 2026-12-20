@@ -1723,8 +1723,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with txTransactions."
     return text
 
-@mcp.tool(name="txSetStatement", title="Upload a statement", annotations=WRITE)
-async def tx_set_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
+@mcp.tool(name="txUpload", title="Upload a statement", annotations=WRITE)
+async def tx_upload(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
     """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
     logger.info("Uploading a statement")
     try:
