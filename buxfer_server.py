@@ -11,8 +11,9 @@ import os
 import sys
 
 import httpx
-from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import ClientCapabilities, ElicitationCapability, ToolAnnotations
+from pydantic import BaseModel, Field
 
 import buxfer_apix
 import credentials
@@ -1128,6 +1129,125 @@ async def tx_set_transaction(transaction_id: str = "", description: str = "", am
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error setting transaction: {e}")
+        return f"❌ Error: {str(e)}"
+
+# === DELETE: transactions on the website ===
+
+DELETE_MAX = 50     # per call
+WRITE_DELAY = 1.0   # seconds between write requests: a respectful Buxfer client
+
+class ConfirmDelete(BaseModel):
+    confirm: bool = Field(description="Delete these transactions? Buxfer can restore them for 45 days.")
+
+def parse_ids(text):
+    ids = [i.strip() for i in str(text).split(",") if i.strip()]
+    bad = [i for i in ids if not i.isdigit()]
+    if bad:
+        raise ValueError(f"'{bad[0]}' isn't a transaction id (a number from txTransactions)")
+    return list(dict.fromkeys(ids))
+
+def delete_line(t):
+    w = web_txn(t)
+    account = w.get("accountName")
+    if w.get("fromAccount") or w.get("toAccount"):
+        account = f"{(w.get('fromAccount') or {}).get('name', '')} --> {(w.get('toAccount') or {}).get('name', '')}"
+    return f"• {w['id']}: {w.get('date')} {w.get('description')} | {w.get('type')} {w.get('amount')} | {account} | {w.get('status')}"
+
+async def confirm_bulk(ctx, lines):
+    """Ask the person in the app's own dialog (MCP elicitation). Returns (go_ahead, note)."""
+    session = ctx.request_context.session if ctx else None
+    if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
+        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this delete relied on "
+                      "its tool approval alone.\n\n")
+    result = await ctx.elicit(f"Delete these {len(lines)} Buxfer transactions?\n" + "\n".join(lines), ConfirmDelete)
+    if result.action == "accept" and result.data.confirm:
+        return True, ""
+    return False, ""
+
+async def website_delete_transactions(ids, ctx):
+    found, problems = [], []
+    for n, tid in enumerate(ids):
+        if n:
+            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+        try:
+            t = await buxfer_apix.fetch_transaction(tid)
+        except buxfer_apix.SessionError:
+            raise
+        except ValueError:
+            problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
+            continue
+        if t.get("isSplit") or t.get("canEdit") is False:
+            problems.append(f"{tid}: part of a split, which this server can't delete yet")
+        else:
+            found.append(t)
+    if problems:
+        return "❌ Nothing was deleted:\n" + "\n".join(f"• {p}" for p in problems)
+
+    accounts = set()
+    for t in found:
+        accounts |= txn_accounts(t)
+    await check_policy(accounts)
+
+    lines = [delete_line(t) for t in found]
+    note = ""
+    if len(found) > 1:
+        go, note = await confirm_bulk(ctx, lines)
+        if not go:
+            return "🛑 Not confirmed, so nothing was deleted."
+
+    deleted, failed = [], []
+    for n, t in enumerate(found):
+        tid = str(t.get("id"))
+        if n:
+            await asyncio.sleep(WRITE_DELAY)
+        try:
+            token, action, fields = await buxfer_apix.get_form("/transaction/delete", {"id": tid})
+            if str(fields.get("id")) != tid or str(fields.get("tid", tid)) != tid:
+                raise buxfer_apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
+            await buxfer_apix.post_form(action, token, fields)
+            await asyncio.sleep(WRITE_DELAY)
+            try:
+                await buxfer_apix.get_form("/transaction/edit", {"id": tid})
+                raise buxfer_apix.BuxferError("Buxfer still shows it after the delete")
+            except buxfer_apix.BuxferError as e:
+                if "deleted" not in str(e).lower():
+                    raise
+            deleted.append(lines[n])
+        except buxfer_apix.BuxferError as e:
+            failed.append(f"{lines[n]}\n  ❌ {e}")
+            break  # stop at the first surprise: the website may have changed
+
+    text = note
+    if deleted:
+        text += f"🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} (Buxfer can restore them for 45 days):\n" + "\n".join(deleted)
+    if failed:
+        text += ("\n\n" if deleted else "") + "Stopped at:\n" + "\n".join(failed)
+        left = len(found) - len(deleted) - len(failed)
+        if left:
+            text += f"\n\n{left} more were not tried."
+    return text
+
+@mcp.tool(name="txDeleteTransactions", annotations=WRITE)
+async def tx_delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
+    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from txTransactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (txSetSession)."""
+    logger.info("Deleting transactions")
+    try:
+        ids = parse_ids(transaction_ids)
+        if not ids:
+            return "❌ Error: Give at least one transaction id"
+        if len(ids) > DELETE_MAX:
+            return f"❌ Error: At most {DELETE_MAX} transactions per call"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_delete_transactions(ids, ctx), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error deleting transactions: {e}")
         return f"❌ Error: {str(e)}"
 
 # === WEBSITE SESSION (website API) ===

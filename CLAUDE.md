@@ -1,7 +1,7 @@
 # BUXFER MCP SERVER - CLAUDE INTEGRATION GUIDE
 
 ## Overview
-This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through eight tools: txSetTransaction, txAccounts, txTransactions, txBudgets, txTags, txRules, txRepeats and txSetSession. Tool names follow the admin repo's connector standard (`docs/connector-tool-names.md`): a read is `tx` + a plural noun, and a write is one create-or-change `txSet<Thing>` where the key decides. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `txSetTransaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). Delete, bulk and split writes are still to come; update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
+This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through nine tools: txSetTransaction, txDeleteTransactions, txAccounts, txTransactions, txBudgets, txTags, txRules, txRepeats and txSetSession. Tool names follow the admin repo's connector standard (`docs/connector-tool-names.md`): a read is `tx` + a plural noun, and a write is one create-or-change `txSet<Thing>` where the key decides, and a delete is `txDelete` + a plural noun. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `txSetTransaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `txDeleteTransactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. Bulk edit and split writes are still to come; update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
 
 ## Architecture
 
@@ -219,8 +219,8 @@ All tools return formatted strings with:
 - Rate limiting may apply (not documented)
 
 ### Server Limitations
-- Read-only except txSetTransaction (create and edit)
-- No transaction deletion in current version
+- Read-only except txSetTransaction (create and edit) and txDeleteTransactions
+- Split transactions can't be edited or deleted yet
 - Repeating transactions (reminders) are read-only (`txRepeats`)
 - No loan/group/contact management
 
