@@ -1,4 +1,5 @@
-"""Keep tests away from the real keyring: on a signed-in machine it holds a live Buxfer session."""
+"""Keep tests away from the real keyring and write policy: on a signed-in machine they hold a live
+Buxfer session and the person's write settings."""
 import os
 import sys
 
@@ -13,3 +14,12 @@ import credentials
 def no_real_credentials(monkeypatch):
     monkeypatch.setattr(credentials, "keyring", None)
     monkeypatch.delenv("BUXFER_SESSION_COOKIE", raising=False)
+    monkeypatch.delenv("BUXFER_WRITES", raising=False)  # writes off
+    monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS", raising=False)
+
+
+@pytest.fixture
+def allow_writes(monkeypatch):
+    """Writes on, to every account."""
+    monkeypatch.setenv("BUXFER_WRITES", "on")
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")

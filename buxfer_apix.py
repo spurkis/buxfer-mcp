@@ -4,13 +4,15 @@ Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
 import asyncio
+from html.parser import HTMLParser
 
 import httpx
 
 import credentials
 from version import USER_AGENT
 
-APIX_BASE = "https://www.buxfer.com/apix"
+SITE = "https://www.buxfer.com"
+APIX_BASE = f"{SITE}/apix"
 
 SIGN_IN_MESSAGE = (
     "Not signed in to Buxfer's website. "
@@ -117,3 +119,111 @@ async def fetch_transactions(params, limit, start=1):
             return items[:limit], True
         nav += len(batch)
         await asyncio.sleep(PAGE_DELAY)
+
+
+
+# === Website forms (writes). See docs/website-api.md, "Adding a transaction". ===
+
+class BuxferError(ValueError):
+    """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
+
+
+class _FormParser(HTMLParser):
+    """Collect the first form's action and field values, as a browser would submit them."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._forms += 1
+            if self._forms == 1:
+                self.action = a.get("action")
+            return
+        if self._forms > 1:
+            return
+        name = a.get("name")
+        if tag == "input" and name:
+            kind = (a.get("type") or "text").lower()
+            if kind in ("checkbox", "radio"):
+                if "checked" in a:
+                    self.fields[name] = a.get("value", "on")
+            elif kind not in ("submit", "button", "image", "file"):
+                self.fields[name] = a.get("value", "")
+        elif tag == "textarea" and name:
+            self._textarea = name
+            self.fields[name] = ""
+        elif tag == "select" and name:
+            self._select = name
+            self.fields.setdefault(name, "")
+        elif tag == "option" and self._select:
+            if "selected" in a or not self.fields.get(self._select):
+                self.fields[self._select] = a.get("value", "")
+
+    def handle_endtag(self, tag):
+        if tag == "textarea":
+            self._textarea = None
+        elif tag == "select":
+            self._select = None
+
+    def handle_data(self, data):
+        if self._textarea:
+            self.fields[self._textarea] += data
+
+
+def parse_form(html):
+    """(action, fields) of the first form in html."""
+    p = _FormParser()
+    p.feed(html or "")
+    return p.action, p.fields
+
+
+def _site_headers(cookie):
+    return {"cookie": cookie, "x-requested-with": "XMLHttpRequest", "user-agent": USER_AGENT,
+            "accept": "application/json, text/javascript, */*"}
+
+
+async def _site_request(method, path, params=None, data=None):
+    cookie = credentials.get_session()
+    if not cookie:
+        raise SessionError(SIGN_IN_MESSAGE)
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            r = await client.request(method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
+                                     data=data, headers=_site_headers(cookie))
+    except httpx.HTTPError as e:
+        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
+    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
+        raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+    try:
+        body = r.json()
+    except ValueError:
+        raise BuxferError(f"Buxfer {path} didn't answer with data (HTTP {r.status_code}); nothing was changed "
+                          "by this step. The website may have changed or the session expired.") from None
+    if not isinstance(body, dict):
+        raise BuxferError(f"Buxfer {path} gave an unexpected answer")
+    return body
+
+
+async def get_form(path, params=None):
+    """GET a website dialog: (authToken, action, fields). Raises BuxferError if it holds no form."""
+    body = await _site_request("GET", path, params)
+    if body.get("status") != "OK":
+        msg = str(body.get("mesg") or "").strip()
+        if "log in" in msg.lower() or "login" in msg.lower():
+            raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
+        raise BuxferError(msg or f"Buxfer {path} returned an error")
+    action, fields = parse_form(body.get("html"))
+    if not action or not body.get("authToken"):
+        raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    return body["authToken"], action, fields
+
+
+async def post_form(action, token, fields):
+    """POST a website form. Returns Buxfer's message; raises BuxferError when it refuses."""
+    body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    if body.get("status") != "OK":
+        raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
+    return str(body.get("mesg") or "")

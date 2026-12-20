@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("allow_writes")
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 

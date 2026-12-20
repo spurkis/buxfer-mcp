@@ -5,7 +5,8 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 ## Features
 
 - **Add Transactions**: Record expenses, income, transfers, and loans.
-- **Edit Transactions**: Update the description, amount, account, date, tags, type, or status of an existing transaction.
+- **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
+- **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
 - **List Accounts**: View all your Buxfer accounts with current balances and sync status.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status).
 - **List Budgets & Tags**: View your budgets and transaction tags.
@@ -110,6 +111,28 @@ Both are stored in plain text, and the server logs a warning when it uses them. 
 
 See [docs/website-api.md](docs/website-api.md) for how Buxfer's website API works, and [docs/design.md](docs/design.md) for the design.
 
+### 5. Allow writes (optional)
+
+Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, add an `env` block to the server's entry in the Claude Desktop config (step 2):
+
+```json
+"buxfer": {
+  "command": "...",
+  "args": ["..."],
+  "env": {
+    "BUXFER_WRITES": "on",
+    "BUXFER_WRITE_ACCOUNTS": "Everyday Chequing, Loan *, 1234567"
+  }
+}
+```
+
+| Variable | Values | Default |
+| --- | --- | --- |
+| `BUXFER_WRITES` | `on` allows writes; anything else keeps them off | off |
+| `BUXFER_WRITE_ACCOUNTS` | the accounts writes may change, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account | every account |
+
+Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
+
 ### Updating
 
 ```bash
@@ -142,6 +165,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Update transaction 12345 to type income"
 -   "Add the tag 'travel' to transaction 12345"
 -   "Mark transaction 12345 as cleared"
+-   "Set the memo of transaction 12345 to the receipt link"
 
 ### Rules and Details
 
@@ -165,6 +189,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
 | **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`txSetSession`). Reads need it; without it they use the API token, if saved. |
+| **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |
 | **macOS: "python3 was prevented from modifying apps"** | An installed browser tried to update itself during sign-in; nothing was changed. Install Playwright's Chromium to avoid it. |
