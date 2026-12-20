@@ -6,53 +6,90 @@ Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is i
 
 The Buxfer MCP server covers typical bookkeeping workflow needs. The following table details what's in scope, and what the two Buxfer APIs can do.
 
-| In? | # | Capability | Today | Public API | Website API |
-| --- | --- | --- | --- | --- | --- |
-|  | 1. Transactions<br>fields:`amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, `memo`, `url`, `currency`, `isSplit`, `hasAttachment` |  |  |  |  |
-| ✅ | 1.1 | Create | `txSetTransaction` (public API) | ✅ `transaction_add` ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields ❌ the new id is not returned; Buxfer never matches transfers |
-| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` ❌ a split’s parent errors on `/apix/transaction` ⚠️ 10 per request, with no page-size option and no total |
-| ✅ | 1.3 | Update | `txSetTransaction` with `transaction_id` (public API) | ✅ `transaction_edit` ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
+### 1. Transactions
+Fields: `amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, `memo`, `url`, `currency`, `isSplit`, `hasAttachment`
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 1.1 | Create | `txSetTransaction` (public API) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; Buxfer never matches transfers |
+| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 per request, with no page-size option and no total |
+| ✅ | 1.3 | Update | `txSetTransaction` with `transaction_id` (public API) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
 | ✅ | 1.3.1 | Bulk Update | `txSetTransactions` (website) | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
 | ✅ | 1.4 | Delete | `txDeleteTransactions` (website) | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
-| ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` ⚠️ no confirmation step (but restorable for 45 days) |
-| ✅ | 1.5 | Split | `txSetSplit`, `txDeleteSplits` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
+| ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` <br> ⚠️ no confirmation step (but restorable for 45 days) |
+| ✅ | 1.5 | Split | `txSetSplit`, `txDeleteSplits` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove <br> ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
 | ✅ | 1.6 | Search: Text |  | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
-| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
-| ✅ | 1.8 | Upload (OFX, CSV) |  | ❓ `upload_statement` ⚠️ takes the statement’s text, not a file ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated ⚠️ CSV needs a column map, and can’t set `status` or account |
-|  | 2. Repeating Transactions (reminders)<br>fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode` |  |  |  |  |
-| ✅ | 2.1 | Create |  | ❌ | ✅ `/w/reminder/save`: all fields ❌ the form defaults to a live account, and the new id is not returned; the transaction Add form’s repeat fields drop `tagNames` |
+| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.8 | Upload (OFX, CSV) |  | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
+
+### 2. Repeating Transactions (reminders)
+Fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode`
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 2.1 | Create |  | ❌ | ✅ `/w/reminder/save`: all fields <br> ❌ the form defaults to a live account, and the new id is not returned; the transaction Add form’s repeat fields drop `tagNames` |
 | ✅ | 2.2 | Read |  | ✅ `reminders` | ✅ `/apix/reminders` |
 | ✅ | 2.3 | Update |  | ❌ | ✅ `/w/reminder/save` with `reminderId`: all fields, for one date or all future ones (`editMode`) |
-| ✅ | 2.4 | Delete |  | ❌ | ✅ `/w/reminder/delete`: one date or all future ones ❌ can’t be undone |
+| ✅ | 2.4 | Delete |  | ❌ | ✅ `/w/reminder/delete`: one date or all future ones <br> ❌ can’t be undone |
 | ❌ | 2.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
-|  | 3. Rules<br>fields: `filters` (`filter`: `description`, `account`, `amount`, `date`, `transaction_type`; each with `matchType` and `value`), `actions` (`action`: `tag_add`, `type_edit`, `transfer_set_source`, `transfer_set_destination`; each with `value`) |  |  |  |  |
-| ✅ | 3.1 | Create |  | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; actions also include `description_edit`, `description_remove`, `status_edit`; optional `applyRule` (apply to past transactions) ❌ the new rule’s id is not returned |
+
+### 3. Rules
+Fields: fields: `filters` (`filter`: `description`, `account`, `amount`, `date`, `transaction_type`; each with `matchType` and `value`), `actions` (`action`: `tag_add`, `type_edit`, `transfer_set_source`, `transfer_set_destination`; each with `value`)
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 3.1 | Create |  | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; actions also include `description_edit`, `description_remove`, `status_edit`; optional `applyRule` (apply to past transactions) <br> ❌ the new rule’s id is not returned |
 | ✅ | 3.2 | Read | `txRules` (website) | ❌ | ✅ `/apix/rules` |
 | ✅ | 3.3 | Update |  | ❌ | ✅ `/w/rule/add` with `id`: all fields, replaced as a whole; `applyRule` re-applies to past transactions |
-| ✅ | 3.4 | Delete |  | ❌ | ✅ `/w/rule/delete` with `id` ❌ can’t be undone; tags it already added stay |
+| ✅ | 3.4 | Delete |  | ❌ | ✅ `/w/rule/delete` with `id` <br> ❌ can’t be undone; tags it already added stay |
 | ❌ | 3.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
-|  | 4. Tags<br>fields: `name` (full path), `relativeName`, `parentId` |  |  |  |  |
-| ✅ | 4.1 | Create |  | ❌ | ✅ `/w/tag/add` ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
+
+### 4. Tags
+Fields: fields: `name` (full path), `relativeName`, `parentId`
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 4.1 | Create |  | ❌ | ✅ `/w/tag/add` <br> ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
 | ✅ | 4.2 | Read | `txTags` (public API) | ✅ `tags` | ✅ `/apix/tags` |
 | ✅ | 4.3 | Update |  | ❌ | ✅ `/w/tag/edit`: `name` and parent |
-| ✅ | 4.4 | Delete |  | ❌ | ✅ `/w/tag/delete` ❌ also removes the tag from its transactions and deletes its budgets |
+| ✅ | 4.4 | Delete |  | ❌ | ✅ `/w/tag/delete` <br> ❌ also removes the tag from its transactions and deletes its budgets |
 | ❌ | 4.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
-|  | 5. Budgets<br>fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, `available`, `forecast`), `isOverlimit` |  |  |  |  |
-| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` ❌ the new id is not returned |
+
+### 5. Budgets
+Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, `available`, `forecast`), `isOverlimit`
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ the new id is not returned |
 | ✅ | 5.2 | Read | `txBudgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
-| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones ❌ fails unless `isRolledOver` is sent |
-| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones ❌ can’t be undone |
-|  | 6. Sync Accounts |  |  |  |  |
-| ✅ | 6.1 | Start sync |  | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` ❌ takes minutes: start it and report progress rather than wait |
-| ✅ | 6.2 | Sync status | `txAccounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` ❌ `bank.status` doesn’t show which accounts failed |
+| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent |
+| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones <br> ❌ can’t be undone |
+
+### 6. Sync Accounts
+Fields: *n/a*
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 6.1 | Start sync |  | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` <br> ❌ takes minutes: start it and report progress rather than wait |
+| ✅ | 6.2 | Sync status | `txAccounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` <br> ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` <br> ❌ `bank.status` doesn’t show which accounts failed |
 | ❌ | 6.3 | Sync login interactions | Out of scope: the person signs in to Buxfer to fix it | *Out of scope* | *Out of scope* |
-|  | 7. Download Data |  |  |  |  |
+
+### 7. Download Data
+Fields: *n/a*
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
-|  | 8. Membership (My Account > Settings > Membership, read only)<br>fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id |  |  |  |  |
-| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` ⚠️ HTML only (no JSON route found), so read by scraping that page |
-| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment ⚠️ HTML only |
-| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page ❌ no PDF from Buxfer, so the server prints one with a local Chromium browser (HTML if there is none) and saves it where the tool call says (see Files) |
+
+### 8. Membership (My Account > Settings > Membership, *read only*)
+Fields: fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id
+
+| In? |  #  | Capability | Today | Public API | Website API |
+| --- | --- | ---------- | ----- | ---------- | ----------- |
+| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page <br> ⚠️ no PDF available |
 | ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
@@ -60,7 +97,8 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 - Creating, changing or deleting accounts.
 - Linking accounts to banks.
 - Fixing sync problems, such as a bank sign-in. The tool reports the problem and asks the person to sign in to Buxfer and fix it.
-- Everything under My Account (except Download, 7.1, and reading Membership, 8), Support, IOUs, Insights, Forecasts, Investments and Retirement.
+- Everything under My Account (except Download, 7.1, and reading Membership, 8).
+- Support, IOUs, Insights, Forecasts, Investments and Retirement.
 - Copying or printing transactions.
 - Favouriting accounts, tags, etc.
 
