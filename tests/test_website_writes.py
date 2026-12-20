@@ -48,14 +48,38 @@ def test_policy_allowlist(policy):
         write_policy.check({"1", "3"})
 
 
-def test_policy_no_accounts(policy):
+def test_policy_accounts_default_to_all(policy):
     policy("on")
-    with pytest.raises(write_policy.PolicyError, match="account 1 aren't allowed"):
-        write_policy.check({"1"})
+    write_policy.check({"1", "unknown"})
 
 
-def test_policy_all_accounts(policy):
-    policy("on", "all")
+def test_policy_names_and_patterns(policy):
+    policy("on", "12, Everyday Chequing, loan *")
+    assert write_policy.needs_names()
+    write_policy.check({"12": None, "5": "everyday chequing", "6": "Loan Cabin", "7": "LOAN Home"})
+    with pytest.raises(write_policy.PolicyError, match=r"8 \(Everyday Chequing 2\)"):
+        write_policy.check({"8": "Everyday Chequing 2"})
+    with pytest.raises(write_policy.PolicyError, match="9 \\(Home Loan\\)"):
+        write_policy.check({"9": "Home Loan"})
+    with pytest.raises(write_policy.PolicyError, match="account 10 aren't"):
+        write_policy.check({"10": None})
+
+
+def test_policy_pattern_is_not_a_regex(policy):
+    policy("on", "a.c*")
+    write_policy.check({"1": "A.C 1"})
+    with pytest.raises(write_policy.PolicyError):
+        write_policy.check({"2": "abc"})
+
+
+def test_policy_ids_only_need_no_names(policy):
+    policy("on", "11,12")
+    assert not write_policy.needs_names()
+
+
+@pytest.mark.parametrize("accounts", ["all", "*", "ALL", " , "])
+def test_policy_all_accounts(policy, accounts):
+    policy("on", accounts)
     write_policy.check({"99", "unknown"})
 
 
@@ -257,3 +281,36 @@ def test_write_tool_is_marked_destructive():
     tools = {t.name: t for t in run(buxfer_server.mcp.list_tools())}
     hints = tools["txSetTransaction"].annotations
     assert hints.destructive_hint and not hints.read_only_hint
+
+
+def test_policy_by_account_name_pattern(policy):
+    """A name pattern is checked against the account names the website lists."""
+    items = {"accounts": [{"id": 11, "name": "Loan Cabin"}, {"id": 12, "name": "Everyday"}],
+             "tags": [{"id": 1, "name": "Groceries"}]}
+
+    def run_with(pattern):
+        policy("on", pattern)
+        site = FakeSite(web_txn(), web_txn(memo="m"))
+        ps = site.patches()[:-1] + [patch.object(
+            buxfer_apix, "fetch_items", AsyncMock(side_effect=lambda path, *a, **k: items[path]))]
+        for p in ps:
+            p.start()
+        try:
+            return site, run(buxfer_server.tx_set_transaction(transaction_id="7", memo="m"))
+        finally:
+            for p in reversed(ps):
+                p.stop()
+
+    site, out = run_with("loan *")
+    assert out.startswith("✅") and site.posted["memo"] == "m"
+    site, out = run_with("Everyday")
+    assert "11 (Loan Cabin) aren't allowed" in out and site.posted is None
+
+
+def test_public_fallback_checks_account_name(policy):
+    policy("on", "Loan *")
+    with patch.object(buxfer_server, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
+         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
+        assert "✅ ok" in run(buxfer_server.tx_set_transaction(description="d", amount="1", account_name="loan home"))
+        out = run(buxfer_server.tx_set_transaction(description="d", amount="1", account_name="Everyday"))
+    assert "'Everyday' aren't allowed" in out

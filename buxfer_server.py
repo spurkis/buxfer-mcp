@@ -894,6 +894,18 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
+async def check_policy(ids, public=False):
+    """write_policy.check with account names looked up, when the policy names accounts."""
+    names = {}
+    if write_policy.needs_names():
+        if public:
+            result = await make_buxfer_request("GET", "accounts")
+            items = (result.get("response") or {}).get("accounts") or []
+        else:
+            items = await buxfer_apix.fetch_items("accounts")
+        names = {str(i.get("id")): i.get("name") for i in items}
+    write_policy.check({str(i): names.get(str(i)) for i in ids})
+
 def txn_accounts(t):
     """Account ids a website transaction touches."""
     ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}
@@ -969,7 +981,7 @@ async def website_set_transaction(a):
         if before.get("isSplit") or before.get("canEdit") is False:
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
-        write_policy.check(txn_accounts(before) | new_accounts)
+        await check_policy(txn_accounts(before) | new_accounts)
         if not wanted and not new_accounts:
             return "❌ Error: Provide at least one field to change"
         token, action, fields = await buxfer_apix.get_form("/transaction/edit", {"id": tid})
@@ -987,7 +999,7 @@ async def website_set_transaction(a):
         elif not account_id or a["from_account_id"] or a["to_account_id"]:
             return "❌ Error: Give account_id or account_name (from_account_id/to_account_id are only for transfers)"
         accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
-        write_policy.check(accounts)
+        await check_policy(accounts)
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
@@ -1068,9 +1080,10 @@ async def tx_set_transaction(transaction_id: str = "", description: str = "", am
         accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
         if transaction_id:
             accounts |= {"unknown"}  # the public API can't say which account it's in
-        if account_name:
-            accounts |= {"by-name"}
-        write_policy.check(accounts)
+        await check_policy(accounts, public=True)
+        if account_name and not write_policy.is_allowed("", account_name):
+            raise write_policy.PolicyError(
+                f"Writes to account '{account_name}' aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
         return with_source(note + await public_set_transaction(
             transaction_id, description, amount, account_id, account_name, date, tags, transaction_type,
             status, from_account_id, to_account_id), "public API")

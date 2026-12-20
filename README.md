@@ -113,7 +113,7 @@ See [docs/website-api.md](docs/website-api.md) for how Buxfer's website API work
 
 ### 5. Allow writes (optional)
 
-Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, add an `env` block to the server's entry in the Claude Desktop config (step 2), listing the accounts it may change (ids from "show my Buxfer accounts"):
+Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, add an `env` block to the server's entry in the Claude Desktop config (step 2):
 
 ```json
 "buxfer": {
@@ -121,7 +121,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
   "args": ["..."],
   "env": {
     "BUXFER_WRITES": "on",
-    "BUXFER_WRITE_ACCOUNTS": "1234567,2345678"
+    "BUXFER_WRITE_ACCOUNTS": "Everyday Chequing, Loan *, 1234567"
   }
 }
 ```
@@ -129,9 +129,9 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | Variable | Values | Default |
 | --- | --- | --- |
 | `BUXFER_WRITES` | `on` allows writes; anything else keeps them off | off |
-| `BUXFER_WRITE_ACCOUNTS` | comma-separated account ids, or `all` | none |
+| `BUXFER_WRITE_ACCOUNTS` | the accounts writes may change, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account | every account |
 
-Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive.
+Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
 
 ### Updating
 

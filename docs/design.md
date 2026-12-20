@@ -120,7 +120,7 @@ Who allows a write, and how that is remembered, must not depend on what the mode
 **Decisions:**
 
 1. **A write policy in the server config** chooses the approach for each kind of write. It is documented in the README.
-2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default (`BUXFER_WRITES`), and an allowlist of accounts that writes may touch (`BUXFER_WRITE_ACCOUNTS`). They apply after restarting Claude.
+2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default (`BUXFER_WRITES`), and the accounts that writes may touch (`BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids; every account when unset, so turning writes on is one setting). They apply after restarting Claude.
 3. **Single writes use the app’s tool approval.** Every write tool sets `destructiveHint`, so the app always asks, and reads set `readOnlyHint`.
 4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval and says so.
 5. **A yes in chat covers one write only**, and only when the calling skill asks for it. It is never remembered.
