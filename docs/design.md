@@ -49,13 +49,18 @@ The Buxfer MCP server covers typical bookkeeping workflow needs. The following t
 |  | 7. Download Data |  |  |  |  |
 | ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
+|  | 8. Membership (My Account > Settings > Membership, read only)<br>fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id |  |  |  |  |
+| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` ⚠️ HTML only (no JSON route found), so read by scraping that page |
+| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment ⚠️ HTML only |
+| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page ❌ no PDF from Buxfer; ❓ save as HTML, or render a PDF locally |
+| ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
 
 - Creating, changing or deleting accounts.
 - Linking accounts to banks.
 - Fixing sync problems, such as a bank sign-in. The tool reports the problem and asks the person to sign in to Buxfer and fix it.
-- Everything under My Account (except Download, 7.1), Support, IOUs, Insights, Forecasts, Investments and Retirement.
+- Everything under My Account (except Download, 7.1, and reading Membership, 8), Support, IOUs, Insights, Forecasts, Investments and Retirement.
 - Copying or printing transactions.
 - Favouriting accounts, tags, etc.
 

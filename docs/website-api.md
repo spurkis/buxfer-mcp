@@ -151,6 +151,12 @@ The search box and the advanced search both load the transaction list, and `/api
 - `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`).
 - `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of about 20 accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
 
+## Membership (website, read only)
+
+- `GET /settings?type=membership` (also with `__mode=async`, which wraps the same HTML in `{html, ...}`) is server-rendered: no JSON request feeds it. It shows the plan (e.g. PRO), the renewal date, the payment method's type (e.g. Credit Card), and a Payments table: date, type, amount with currency, plan, period, method, and an Invoice link.
+- `GET /membership/invoice?id=<id>` returns a small printable HTML page (about 4.5 KB), not a PDF.
+- The page's other links change the account and are out of scope: `/membership/payment` (change plan), `/membership/cancel/confirm`, `/membership/payment/update`, gifts and `/invoice/settings`.
+
 ## Gotcha: Buxfer does not match transfers
 
 Buxfer never pairs a transfer with an existing transaction. If one account holds a one-sided transfer and the other side is then added (by hand or by a bank sync) as a full transfer, the first account shows a duplicate. Editing the one-sided transfer to add its missing account then leaves duplicates in **both** accounts. Balances are wrong until a person removes them.
