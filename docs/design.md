@@ -90,9 +90,9 @@ Because the public API only supports a small subset of actions users need. Linki
 **Decisions:**
 
 1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
-2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a half-second pause, so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
+2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a 0.1 s pause (writes: 0.5 s), so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
-4. **Counts come from listing.** The website gives no totals, so `summary=true` pages through the matches (up to 2,000, paced like any list) and returns counts by account and status, saying when they are partial.
+4. **Counts come from the list page's total.** `/apix` gives no totals, but the website's own list page (`/a/transactions`, HTML) shows "1 - 100 of N". `summary=true` reads only that N, one request per status (and per account with `by_account=true`), and scrapes no rows. Listings stay on `/apix` JSON.
 
 ## Safeguards for destructive actions
 

@@ -59,6 +59,15 @@ Measured limits (Buxfer doesn't publish them):
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
 - Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (`toAccountId` reads back as `0`). With neither: "Accounts entered for the transfer are identical".
 
+## The list page's own request (website)
+
+The web app's account and transaction pages don't use `/apix`. They make one request, `GET /a/transactions?...&__mode=async` (with `x-requested-with`), which returns `{html, status, authToken, ...}`: the list rendered as HTML, about 10 KB per row (`tr.transactionRow[data-tid]`).
+
+- Rows per request follow the person's **Per Page** setting (10, 25, 50 or 100), which the links under the list change through `/transactions/next?listSize=`. `listSize` on `/a/transactions` itself is ignored.
+- The pager line `1 - 100 of 4,929` gives the **total** for the filters, which `/apix` doesn't.
+- Filters as `/apix/transactions`: `accountId` (also comma-separated ids, for several accounts), `status`, `startDate`/`endDate`, `tagId`, `transactionType`, `keywords` with `keywords-matchType`, `amount` with `amount-matchType`, and `navStart`. An unknown parameter such as `accountIds` is ignored, so the list falls back to every account. `enableForecast=false` leaves the forecast out.
+- The server reads only the total from it (for `summary=true`); scraping rows would break whenever the page's layout changes.
+
 ## Editing, deleting and splitting a transaction (website)
 
 - **Edit** has no route of its own. `GET /transaction/edit?id=<id>&__mode=async` returns the add form filled in, plus `parentTid=<id>`; posting it to `/w/transaction/add?__mode=async` changes that transaction in place (same id). `/w/transaction/edit` is a 404. Every field above can be changed, including `memo`, `url`, `status` (all three values), the account, and the type (changing expense to income moves the account from `fromAccountId` to `toAccountId`).

@@ -291,27 +291,38 @@ def test_fetch_transactions_stops_at_limit():
 
 # === summary ===
 
-def test_summary_counts_by_account_and_status():
-    items = [web_item(1), web_item(2, status="pending"), web_item(3, status="reconciled"),
-             web_item(4, account={"id": 12, "name": "Sample Account"}),
-             web_item(5, isForecastTransaction=True)]
-    fetch = fake_transactions(items)
-    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_transactions", fetch)):
-        out = run(buxfer_server.tx_transactions(summary=True, status="", page="3"))
-    assert fetch.call_args.args[1] == 500 and fetch.call_args.kwargs["start"] == 1  # summary ignores page
-    assert "(4 counted)" in out  # forecast left out
-    assert "| Everyday Chequing | 1 | 1 | 1 | 3 |" in out
-    assert "| Sample Account | 0 | 1 | 0 | 1 |" in out
-    assert "| **All** | 1 | 2 | 1 | 4 |" in out
-    assert "Txn 1" not in out and "Stopped" not in out
+def fake_totals(counts):
+    """fetch_total stand-in: counts keyed by (accountId or None, status)."""
+    calls = []
+
+    async def total(params):
+        calls.append(params)
+        return counts.get((params.get("accountId"), params["status"]), 0)
+    return total, calls
 
 
-def test_summary_says_when_counts_are_partial():
-    fetch = fake_transactions([web_item(1)], more=True)
-    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_transactions", fetch)):
-        out = run(buxfer_server.tx_transactions(summary=True, limit="9999"))
-    assert fetch.call_args.args[1] == 2000
-    assert "at least 1 counted" in out and "Stopped after 2000" in out
+def test_summary_uses_list_totals():
+    total, calls = fake_totals({(None, "pending"): 1, (None, "cleared"): 1772})
+    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_total", total), patch.object(buxfer_apix, "PAGE_DELAY", 0)):
+        out = run(buxfer_server.tx_transactions(summary=True, month="feb 2024"))
+    assert [c["status"] for c in calls] == ["pending", "cleared", "reconciled"]
+    assert calls[0]["startDate"] == "2024-02-01"
+    assert "| **All** | 1 | 1,772 | 0 | 1,773 |" in out and "by_account=true" in out
+
+
+def test_summary_by_account_skips_empty_statuses():
+    total, calls = fake_totals({(None, "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
+    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_total", total), patch.object(buxfer_apix, "PAGE_DELAY", 0),
+             patch.object(buxfer_apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
+        out = run(buxfer_server.tx_transactions(summary=True, by_account=True, status="Cleared"))
+    assert [c.get("accountId") for c in calls] == [None] + [str(a["id"]) for a in ACCOUNTS]
+    assert "| Everyday Chequing | 2 | 2 |" in out and "| **All** | 3 | 3 |" in out
+
+
+def test_summary_refuses_types_it_cannot_filter():
+    with Ctx(signed_in()):
+        out = run(buxfer_server.tx_transactions(summary=True, transaction_type="loan"))
+    assert "summary can't filter by type 'loan'" in out
 
 
 def test_summary_needs_the_website():
@@ -319,3 +330,21 @@ def test_summary_needs_the_website():
              patch.object(credentials, "get_token", return_value="t")):
         out = run(buxfer_server.tx_transactions(summary=True))
     assert "summary need Buxfer's website" in out
+
+
+@pytest.mark.parametrize("html, want", [
+    ('<span class="infoTextContainer">1 - 100 of 4,929</span><tr class="transactionRow">', 4929),
+    ('<span>11 - 19 of 19</span>', 19),
+    ('<div>No transactions</div>', 0),
+])
+def test_fetch_total_reads_the_pager(html, want):
+    with patch.object(buxfer_apix, "_site_request", AsyncMock(return_value={"status": "OK", "html": html})) as req:
+        assert run(buxfer_apix.fetch_total({"status": "cleared"})) == want
+    assert req.call_args.args[:2] == ("GET", "/a/transactions")
+    assert req.call_args.args[2] == {"status": "cleared", "enableForecast": "false"}
+
+
+def test_fetch_total_fails_closed_without_a_pager():
+    with patch.object(buxfer_apix, "_site_request", AsyncMock(return_value={"status": "OK", "html": '<tr class="transactionRow">'})):
+        with pytest.raises(buxfer_apix.BuxferError, match="no total"):
+            run(buxfer_apix.fetch_total({}))

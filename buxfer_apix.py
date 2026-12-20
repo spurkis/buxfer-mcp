@@ -4,6 +4,7 @@ Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
 import asyncio
+import re
 from html.parser import HTMLParser
 
 import httpx
@@ -20,7 +21,7 @@ SIGN_IN_MESSAGE = (
 )
 
 PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
-PAGE_DELAY = 0.5    # seconds between transaction pages: a respectful client, not a burst of requests
+PAGE_DELAY = 1.0 / 10   # 0.1 s between read requests (10 a second, one at a time, so 100 transactions a second): a respectful client
 
 # transactionType codes the website's filters and forms use
 TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
@@ -120,6 +121,26 @@ async def fetch_transactions(params, limit, start=1):
         nav += len(batch)
         await asyncio.sleep(PAGE_DELAY)
 
+
+
+TOTAL_RE = re.compile(r"\d[\d,]*\s*-\s*\d[\d,]*\s+of\s+(\d[\d,]*)")
+
+
+async def fetch_total(params):
+    """How many transactions match params, from the "1 - 100 of N" line of the website's list page.
+
+    /a/transactions returns the list as HTML (the account page's own request); only the total is
+    read from it, so no rows are scraped. Same filters as /apix/transactions; forecast left out."""
+    body = await _site_request("GET", "/a/transactions", {**params, "enableForecast": "false"})
+    if body.get("status") != "OK":
+        raise BuxferError(str(body.get("mesg") or "Buxfer's transaction list returned an error").strip())
+    html = body.get("html") or ""
+    m = TOTAL_RE.search(html)
+    if m:
+        return int(m.group(1).replace(",", ""))
+    if 'class="transactionRow"' in html:
+        raise BuxferError("Buxfer's transaction list has rows but no total; the website may have changed")
+    return 0
 
 
 # === Website forms (writes). See docs/website-api.md, "Adding a transaction". ===

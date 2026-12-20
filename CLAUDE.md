@@ -81,7 +81,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Status filtering (pending/cleared/reconciled)
 - Transfers show as `From --> To`; expenses show as negative
 - `raw=true` returns the unmodified Buxfer JSON
-- `summary=true` returns counts by account and status instead of the list (website only; up to `limit`, default 500, max 2000)
+- `summary=true` returns counts by status instead of the list, from the total on the website's list page (`buxfer_apix.fetch_total`, `/a/transactions`); `by_account=true` adds a row per account (website only)
 - The public API does not return the memo seen in the Buxfer web UI; `details=true` adds it (with currency, split and attachment flags) from the website API
 
 **Filter Combinations**:
