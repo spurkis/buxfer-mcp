@@ -82,7 +82,7 @@ The web app's account and transaction pages don't use `/apix`. They make one req
 
 Both are the transaction list's check boxes and action buttons, and both post to `/w/transaction/bulk/action?__mode=async` with `bulkSelectedTids` (comma-separated ids), `actionName`, `filterParams` (the list's filter as JSON), `numTotalTransactions`, `hasSelectedAllInView=false`, `isReconcileMode=false`, `target` and `__authToken`.
 
-- **The Edit dialog** is itself a POST to the same route, with `actionName=edit`, `select-all=off` and the selection but no `hasProvidedEditInputs`; the answer's form holds the fields below (plus IOU fields, left blank). `/transaction/bulk/...` GET routes are 404s.
+- **The Edit dialog** is itself a POST to the same route, with `actionName=edit`, `select-all=off`, a non-blank `target` (blank gives Buxfer's generic error) and the selection but no `hasProvidedEditInputs`; the answer's form holds the fields below (plus IOU fields, left blank). `/transaction/bulk/...` GET routes are 404s.
 - **Edit** (`actionName=edit`, `hasProvidedEditInputs=true`): the same fields as the add form, blank meaning "no change", plus `tagsToAdd` and `tagsToRemove` instead of `tagNames`. Only the fields given change; for example a `memo` and `tagsToAdd` left each transaction's description, amount, date and other tags alone.
 - **Delete** (`actionName=delete`): **no confirmation step**; the selected transactions are deleted at once (restorable like single deletes).
 

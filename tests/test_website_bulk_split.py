@@ -70,7 +70,7 @@ class Site:
         raise AssertionError(path)
 
     async def post_for_form(self, path, token, data):
-        assert path == "/w/transaction/bulk/action" and data["actionName"] == "edit"
+        assert path == "/w/transaction/bulk/action" and data["actionName"] == "edit" and data["target"]
         return "tok2", "/w/transaction/bulk/action", {
             "": "", "description": "", "amount": "", "date": "", "memo": "", "url": "", "status": "",
             "tagsToAdd": "", "tagsToRemove": "", "hasProvidedEditInputs": "true", "actionName": "edit",

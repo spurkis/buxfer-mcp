@@ -1370,7 +1370,7 @@ async def website_bulk_edit(ids, a, ctx):
     tids = ",".join(ids)
     token, action, fields = await buxfer_apix.post_for_form("/w/transaction/bulk/action", token, {
         "select-all": "off", "isReconcileMode": "false", "hasSelectedAllInView": "false",
-        "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "",
+        "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "bulk-edit",  # Buxfer errors when blank
         "filterParams": json.dumps({"amountType": "paid"}), "actionName": "edit"})
     missing = [f for f in BULK_FIELDS if f not in fields]
     if missing:
