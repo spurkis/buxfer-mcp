@@ -1030,11 +1030,13 @@ async def website_set_transaction(a):
                     f"({len(new)} matches). Look in {query['startDate']} for '{wanted['description']}'.")
         after = await buxfer_apix.fetch_transaction(new[0]["id"])
         heading = "✅ Transaction added (website)"
-        status_line = f"Status: {after.get('status')}"
+        status_line = ""
     url = await read_url(after.get("id")) if ("url" in wanted or not tid) else None
     got = readback(after, url)
     diffs = compare(wanted, got)
-    text = f"{heading}\n\n{format_transaction(web_txn(after), after)}\n  {status_line}"
+    text = f"{heading}\n\n{format_transaction(web_txn(after), after)}"
+    if status_line:
+        text += f"\n  {status_line}"
     if url:
         text += f"\n  URL: {url}"
     if diffs:
