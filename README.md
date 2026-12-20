@@ -10,6 +10,7 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
 - **Edit Several at Once**: Change the description, amount, date, status, memo or URL of up to 50 transactions in one go, and add or remove tags without touching the others. Nothing changes if any of them can't be.
 - **Split Transactions**: Split a transaction into pieces with their own amounts, descriptions, tags and types, change the pieces, or remove the split.
+- **Upload Statements**: Upload an OFX/QFX, CSV, QIF, IIF or JSON statement into one account, from a file on your computer or from its text. Rows already in the account are matched, not duplicated; a CSV first shows Buxfer's suggested column map.
 - **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
 - **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
 - **List Accounts**: View all your Buxfer accounts with current balances and sync status.
@@ -174,6 +175,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Add the tag 'travel' to transactions 12345, 12346 and 12347"
 -   "Split transaction 12345 into $60 for repairs and $40 for supplies"
 -   "Remove the split on transaction 12345"
+-   "Upload ~/Downloads/statement.ofx to my Checking account"
 -   "Delete transactions 12345 and 12346"
 
 ### Rules and Details

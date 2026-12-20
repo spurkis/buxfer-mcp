@@ -250,6 +250,14 @@ async def post_form(action, token, fields):
     return str(body.get("mesg") or "")
 
 
+async def post_form_body(action, token, fields):
+    """POST a website form and return Buxfer's whole answer (for replies that hold a next form)."""
+    body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    if body.get("status") != "OK":
+        raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
+    return body
+
+
 async def post_for_form(path, token, data):
     """POST that answers with a dialog (e.g. the bulk-edit form): (authToken, action, fields)."""
     body = await _site_request("POST", path, data={**data, "__authToken": token})
@@ -259,3 +267,47 @@ async def post_for_form(path, token, data):
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
     return body.get("authToken") or token, action, fields
+
+
+# === Statement upload (two steps; see docs/website-api.md, "Uploading a statement") ===
+
+UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
+
+
+def _redact(text):
+    """Drop anything token-like before quoting Buxfer's reply in an error."""
+    return re.sub(r"v\d:[0-9a-fA-F:]{16,}", "<token>", text)[:300]
+
+
+async def upload_file(file_name, data):
+    """Stage a file with Buxfer (POST /w/upload/file). Returns its uploadId. Imports nothing by itself."""
+    cookie = credentials.get_session()
+    if not cookie:
+        raise SessionError(SIGN_IN_MESSAGE)
+    prefix = "ui-upload"
+    query = {"idPrefix": prefix, "allowMultiple": "false", "shouldAutoSubmit": "false", "inputName": "uploadId"}
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+            r = await client.get(f"{SITE}/upload/file", params=query, headers=_site_headers(cookie))
+            if r.status_code in (301, 302, 303, 307, 308, 401, 403):
+                raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+            action, fields = parse_form(r.text)
+            if action != "/w/upload/file" or not fields.get("__authToken"):
+                raise BuxferError("Buxfer's upload form wasn't as expected; nothing was uploaded")
+            fields = {k: v for k, v in fields.items() if k and k != "fileName[]"}
+            fields.update({"idPrefix": fields.get("idPrefix") or prefix, "inputName": "uploadId",
+                           "shouldAutoSubmit": "false", "allowMultiple": "false"})
+            await asyncio.sleep(PAGE_DELAY)
+            r = await client.post(f"{SITE}/w/upload/file", data=fields,
+                                  files={"fileName[]": (file_name, data, "application/octet-stream")},
+                                  headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"})
+    except httpx.HTTPError as e:
+        raise ValueError(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
+    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
+        raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+    m = UPLOAD_ID_RE.search(r.text)
+    ids = re.findall(r"[\"']([A-Za-z0-9_.:-]{4,})[\"']", m.group(1)) if m else []
+    ids = [i for i in ids if i not in (fields["idPrefix"], "uploadId")]
+    if not ids:
+        raise BuxferError(f"Buxfer didn't confirm the upload (HTTP {r.status_code}): {_redact(r.text)!r}; nothing was imported")
+    return ids[-1]
