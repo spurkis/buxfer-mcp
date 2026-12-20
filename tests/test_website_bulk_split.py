@@ -250,6 +250,15 @@ def test_changing_a_split_shows_what_it_was():
     assert posted["transaction-1-amount"] == "3.00" and posted["desc-1"] == "Txn 7" and posted["parentTid-1"] == "102"
 
 
+def test_fewer_pieces_remakes_the_split():
+    site = Site([txn(7)], splits={"7": [("3:-", "4", "A", ""), ("3:-", "3", "B", ""), ("3:-", "3", "C", "")]})
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="7"), P(amount="3")])
+    assert [a for a, _ in site.posts] == ["/w/split/remove", "/w/transaction/split"]
+    posted = site.posts[1][1]
+    assert "parentTid-0" not in posted and posted["transaction-1-amount"] == "3.00"
+    assert "removed and made again: the pieces have new ids." in out and "⚠️" not in out and "• 104: -7.00" in out
+
+
 def test_split_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     out = site.call(buxfer_server.tx_set_split, "102", [P(amount="7"), P(amount="3")])

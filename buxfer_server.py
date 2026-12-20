@@ -1518,6 +1518,21 @@ async def website_set_split(tid, pieces):
         return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
                 "(expenses count as negative). Nothing was changed.")
 
+    note = ""
+    if len(rows) < len(before):
+        # Buxfer ignores a blank row that holds an existing piece, so it can't drop single pieces:
+        # remove the split, then split again
+        statuses = {fields.get(f"status-{i}", "0") for i in range(len(before))}
+        await remove_split(top)
+        await asyncio.sleep(WRITE_DELAY)
+        try:
+            token, action, fields = await get_split_form(top)
+        except buxfer_apix.BuxferError as e:
+            raise buxfer_apix.BuxferError(f"The old split was removed, so the transaction is whole again, but splitting it again failed: {e}")
+        if split_rows(fields):
+            raise buxfer_apix.BuxferError("Buxfer still shows the old pieces after removing the split; nothing more was changed")
+        note = ("\n\nℹ️ Buxfer can't drop single pieces, so the old split was removed and made again: "
+                "the pieces have new ids" + (", and start as cleared." if statuses - {"0"} else "."))
     # Row N with a parentTid-N changes that existing piece; its status-N is kept
     for i in range(SPLIT_ROWS):
         fields[f"transaction-{i}-amount"] = fields[f"desc-{i}"] = fields[f"tags-{i}"] = ""
@@ -1537,13 +1552,14 @@ async def website_set_split(tid, pieces):
     text = f"{head} (website): {top} {fields['description']}, {want:,.2f}\n" + "\n".join(split_line(*r) for r in now)
     if before:
         text += "\n\nWas:\n" + "\n".join(split_line(*r) for r in before)
+    text += note
     if sorted(got) != sorted(asked):
         text += "\n\n⚠️ Buxfer's split doesn't read back as asked. Asked for:\n" + "\n".join(split_line(*r) for r in rows)
     return text
 
 @mcp.tool(name="txSetSplit", title="Split a transaction", annotations=WRITE)
 async def tx_set_split(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
     logger.info(f"Splitting transaction {transaction_id}")
     try:
         tid = parse_ids(transaction_id)
@@ -1562,6 +1578,12 @@ async def tx_set_split(transaction_id: str, pieces: list[SplitPiece]) -> str:
         logger.error(f"Error splitting transaction: {e}")
         return f"❌ Error: {str(e)}"
 
+async def remove_split(tid):
+    token, action, form = await buxfer_apix.get_form("/split/remove", {"tid": tid})
+    if action != "/w/split/remove" or str(form.get("tid")) != str(tid):
+        raise buxfer_apix.BuxferError("Buxfer's remove-splits form is for a different transaction; nothing was changed")
+    await buxfer_apix.post_form(action, token, form)
+
 async def website_delete_split(tid):
     _, _, fields = await get_split_form(tid)
     tid = str(fields["tid"])
@@ -1569,10 +1591,7 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     await check_policy(await split_accounts(fields))
-    token, action, form = await buxfer_apix.get_form("/split/remove", {"tid": tid})
-    if action != "/w/split/remove" or str(form.get("tid")) != tid:
-        raise buxfer_apix.BuxferError("Buxfer's remove-splits form is for a different transaction; nothing was changed")
-    await buxfer_apix.post_form(action, token, form)
+    await remove_split(tid)
     await asyncio.sleep(WRITE_DELAY)
     try:
         after = await buxfer_apix.fetch_transaction(tid)
