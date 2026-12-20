@@ -849,7 +849,8 @@ async def web_summary(params, by_account=False):
     if by_account:
         accounts = await buxfer_apix.fetch_items("accounts")
         names = {str(a.get("id")): a.get("name") for a in accounts}
-        ids = [str(base["accountId"])] if base.get("accountId") else list(names)
+        given = [i.strip() for i in str(base.get("accountId") or "").split(",") if i.strip()]
+        ids = given or list(names)
         for st in statuses:
             if not totals[st]:
                 continue

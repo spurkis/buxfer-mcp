@@ -319,6 +319,15 @@ def test_summary_by_account_skips_empty_statuses():
     assert "| Everyday Chequing | 2 | 2 |" in out and "| **All** | 3 | 3 |" in out
 
 
+def test_summary_by_account_splits_an_account_list():
+    total, calls = fake_totals({("11, 12", "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
+    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_total", total), patch.object(buxfer_apix, "PAGE_DELAY", 0),
+             patch.object(buxfer_apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
+        out = run(buxfer_server.tx_transactions(summary=True, by_account=True, account_id="11, 12", status="cleared"))
+    assert [c["accountId"] for c in calls] == ["11, 12", "11", "12"]
+    assert "| Everyday Chequing | 2 | 2 |" in out and "| **All** | 3 | 3 |" in out
+
+
 def test_summary_refuses_types_it_cannot_filter():
     with Ctx(signed_in()):
         out = run(buxfer_server.tx_transactions(summary=True, transaction_type="loan"))
