@@ -224,3 +224,5 @@ Once installed, you can interact with your Buxfer data using natural language in
 ## License
 
 This project is for personal use. Use at your own discretion.
+
+The server icon includes the Model Context Protocol logo (MIT License); see `assets/NOTICE.md`.
