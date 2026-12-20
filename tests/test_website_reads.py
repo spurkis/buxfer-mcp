@@ -287,3 +287,35 @@ def test_fetch_transactions_stops_at_limit():
     with patch.object(buxfer_apix, "apix_get", fake_get), patch.object(buxfer_apix, "PAGE_DELAY", 0):
         items, more = run(buxfer_apix.fetch_transactions({}, 25, start=21))
     assert calls == [21, 31, 41] and len(items) == 25 and more is True
+
+
+# === summary ===
+
+def test_summary_counts_by_account_and_status():
+    items = [web_item(1), web_item(2, status="pending"), web_item(3, status="reconciled"),
+             web_item(4, account={"id": 12, "name": "Sample Account"}),
+             web_item(5, isForecastTransaction=True)]
+    fetch = fake_transactions(items)
+    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_transactions", fetch)):
+        out = run(buxfer_server.tx_transactions(summary=True, status="", page="3"))
+    assert fetch.call_args.args[1] == 500 and fetch.call_args.kwargs["start"] == 1  # summary ignores page
+    assert "(4 counted)" in out  # forecast left out
+    assert "| Everyday Chequing | 1 | 1 | 1 | 3 |" in out
+    assert "| Sample Account | 0 | 1 | 0 | 1 |" in out
+    assert "| **All** | 1 | 2 | 1 | 4 |" in out
+    assert "Txn 1" not in out and "Stopped" not in out
+
+
+def test_summary_says_when_counts_are_partial():
+    fetch = fake_transactions([web_item(1)], more=True)
+    with Ctx(signed_in(), patch.object(buxfer_apix, "fetch_transactions", fetch)):
+        out = run(buxfer_server.tx_transactions(summary=True, limit="9999"))
+    assert fetch.call_args.args[1] == 2000
+    assert "at least 1 counted" in out and "Stopped after 2000" in out
+
+
+def test_summary_needs_the_website():
+    with Ctx(patch.object(credentials, "get_session", return_value=None),
+             patch.object(credentials, "get_token", return_value="t")):
+        out = run(buxfer_server.tx_transactions(summary=True))
+    assert "summary need Buxfer's website" in out
