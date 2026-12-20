@@ -1,7 +1,7 @@
 # BUXFER MCP SERVER - CLAUDE INTEGRATION GUIDE
 
 ## Overview
-This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through eight tools: txSetTransaction, txAccounts, txTransactions, txBudgets, txTags, txRules, txRepeats and txSetSession. Tool names follow the admin repo's connector standard (`docs/connector-tool-names.md`): a read is `tx` + a plural noun, and a write is one create-or-change `txSet<Thing>` where the key decides. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `txSetTransaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (config file, writes off by default, account allowlist). Delete, bulk and split writes are still to come; update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
+This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through eight tools: txSetTransaction, txAccounts, txTransactions, txBudgets, txTags, txRules, txRepeats and txSetSession. Tool names follow the admin repo's connector standard (`docs/connector-tool-names.md`): a read is `tx` + a plural noun, and a write is one create-or-change `txSet<Thing>` where the key decides. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `txSetTransaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS`: writes off by default, account allowlist). Delete, bulk and split writes are still to come; update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Date format: YYYY-MM-DD
 - Status: cleared, pending or reconciled (reconciled, `memo` and `url` need the website)
 - Tags must already exist; amount more than 0; date 1980 to 2999; memo up to 1,000 characters
-- Write policy (`write_policy.py`) must allow the account(s)
+- Write policy (`write_policy.py`, env vars `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS`) must allow the account(s)
 
 **API Endpoint**: website add/edit form posted to `/w/transaction/add` (read back from `/apix/transaction`), or `POST /api/transaction_add` / `transaction_edit` (fallback)
 
@@ -132,7 +132,8 @@ All tools return formatted strings with:
 ### Configuration Notes
 - The server runs directly via Python; Docker is not used.
 - `command` should point at the Python interpreter that has the dependencies installed (a `.venv` is recommended).
-- No `env` is needed when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
+- No credentials are needed in `env` when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
+- Writes need `"BUXFER_WRITES": "on"` and `"BUXFER_WRITE_ACCOUNTS": "<ids>"` (or `all`) in `env`.
 - Server name "buxfer" can be customized.
 
 ## Usage Patterns

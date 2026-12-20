@@ -14,7 +14,6 @@ import buxfer_apix
 import buxfer_server
 import credentials
 import write_policy
-from conftest import write_config
 
 
 def run(coro):
@@ -22,45 +21,42 @@ def run(coro):
 
 
 @pytest.fixture
-def config(tmp_path):
-    path = tmp_path / "config.json"
-    return lambda **policy: write_config(path, **policy)
+def policy(monkeypatch):
+    def set_policy(writes, accounts=""):
+        monkeypatch.setenv("BUXFER_WRITES", writes)
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", accounts)
+    return set_policy
 
 
 # === write policy ===
 
 def test_policy_defaults_to_writes_off():
-    with pytest.raises(write_policy.PolicyError, match="turned off"):
+    with pytest.raises(write_policy.PolicyError, match="writes are off"):
         write_policy.check({"1"})
 
 
-def test_policy_allowlist(config):
-    config(writes="on", write_accounts=["1", "2"])
+def test_policy_needs_on(policy):
+    policy("yes", "all")
+    with pytest.raises(write_policy.PolicyError, match="writes are off"):
+        write_policy.check({"1"})
+
+
+def test_policy_allowlist(policy):
+    policy("On", " 1, 2 ,")
     write_policy.check({"1", 2})
     with pytest.raises(write_policy.PolicyError, match="account 3 aren't allowed"):
         write_policy.check({"1", "3"})
 
 
-def test_policy_all_accounts(config):
-    config(writes="on", write_accounts=["all"])
-    write_policy.check({"99", "unknown"})
-
-
-def test_broken_config_means_writes_off(tmp_path):
-    (tmp_path / "config.json").write_text("{not json")
-    with pytest.raises(write_policy.PolicyError, match="couldn't be read"):
+def test_policy_no_accounts(policy):
+    policy("on")
+    with pytest.raises(write_policy.PolicyError, match="account 1 aren't allowed"):
         write_policy.check({"1"})
 
 
-def test_policy_cli(capsys):
-    write_policy.main(["writes", "on"])
-    write_policy.main(["allow", "11", "12"])
-    write_policy.main(["disallow", "11"])
-    assert write_policy.load()["write_accounts"] == ["12"] and write_policy.load()["writes"] == "on"
-    write_policy.main(["show"])
-    assert "Accounts that writes may change: 12" in capsys.readouterr().out
-    with pytest.raises(SystemExit):
-        write_policy.main(["allow", "Everyday"])
+def test_policy_all_accounts(policy):
+    policy("on", "all")
+    write_policy.check({"99", "unknown"})
 
 
 # === forms ===
@@ -131,8 +127,8 @@ def call(site, **kwargs):
             p.stop()
 
 
-def test_edit_changes_only_given_fields_and_reads_back(config):
-    config(writes="on", write_accounts=["11"])
+def test_edit_changes_only_given_fields_and_reads_back(policy):
+    policy("on", "11")
     site = FakeSite(web_txn(), web_txn(memo="new memo", status="reconciled"))
     out = call(site, transaction_id="7", memo="new memo", status="reconciled")
     p = site.posted
@@ -145,22 +141,22 @@ def test_edit_changes_only_given_fields_and_reads_back(config):
     assert out.endswith("_Source: Buxfer website_")
 
 
-def test_edit_reports_fields_that_did_not_save(config):
-    config(writes="on", write_accounts=["11"])
+def test_edit_reports_fields_that_did_not_save(policy):
+    policy("on", "11")
     site = FakeSite(web_txn(), web_txn(memo="truncated"))
     out = call(site, transaction_id="7", memo="new memo")
     assert "⚠️ memo: asked for 'new memo', Buxfer has 'truncated'" in out
 
 
-def test_edit_blocked_by_account_allowlist(config):
-    config(writes="on", write_accounts=["12"])
+def test_edit_blocked_by_account_allowlist(policy):
+    policy("on", "12")
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", memo="x")
     assert out.startswith("🔒") and "account 11" in out and site.posted is None
 
 
-def test_moving_to_a_disallowed_account_is_blocked(config):
-    config(writes="on", write_accounts=["11"])
+def test_moving_to_a_disallowed_account_is_blocked(policy):
+    policy("on", "11")
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", account_id="99")
     assert "account 99" in out and site.posted is None
@@ -169,25 +165,25 @@ def test_moving_to_a_disallowed_account_is_blocked(config):
 def test_writes_off_by_default():
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", memo="x")
-    assert "turned off" in out and site.posted is None
+    assert "writes are off" in out and site.posted is None
 
 
-def test_split_transaction_is_refused(config):
-    config(writes="on", write_accounts=["all"])
+def test_split_transaction_is_refused(policy):
+    policy("on", "all")
     site = FakeSite(web_txn(isSplit=True), web_txn())
     out = call(site, transaction_id="7", memo="x")
     assert "split" in out and site.posted is None
 
 
-def test_form_missing_fields_fails_closed(config):
-    config(writes="on", write_accounts=["all"])
+def test_form_missing_fields_fails_closed(policy):
+    policy("on", "all")
     site = FakeSite(web_txn(), web_txn(), form=FORM_HTML.replace('name="memo"', 'name="note"'))
     out = call(site, transaction_id="7", memo="x")
     assert "missing memo" in out and site.posted is None
 
 
-def test_unknown_tag_is_refused(config):
-    config(writes="on", write_accounts=["all"])
+def test_unknown_tag_is_refused(policy):
+    policy("on", "all")
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", tags="Groceries, Nope")
     assert "No tag named 'Nope'" in out and site.posted is None
@@ -197,15 +193,15 @@ def test_unknown_tag_is_refused(config):
     ({"amount": "-5"}, "more than 0"), ({"date": "1975-01-01"}, "1980"), ({"memo": "m" * 1001}, "1000"),
     ({"status": "done"}, "status must be"), ({"transaction_type": "loan"}, "transaction_type must be"),
 ])
-def test_invalid_values_are_refused_before_writing(config, kwargs, msg):
-    config(writes="on", write_accounts=["all"])
+def test_invalid_values_are_refused_before_writing(policy, kwargs, msg):
+    policy("on", "all")
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", **kwargs)
     assert out.startswith("❌") and msg in out and site.posted is None
 
 
-def test_create_finds_the_new_transaction(config):
-    config(writes="on", write_accounts=["11"])
+def test_create_finds_the_new_transaction(policy):
+    policy("on", "11")
     new = web_txn(i=8, description="New thing", memo="m", tagNames=["Home / Repairs"], totalAmount=12.5)
     site = FakeSite(None, new, listing=[[web_txn()], [web_txn(), new]])
     with patch.object(buxfer_server, "read_url", AsyncMock(return_value="https://example.com/r")):
@@ -218,8 +214,8 @@ def test_create_finds_the_new_transaction(config):
     assert "ID: 8" in out and "URL: https://example.com/r" in out and "⚠️" not in out
 
 
-def test_create_income_puts_account_on_the_to_side(config):
-    config(writes="on", write_accounts=["11"])
+def test_create_income_puts_account_on_the_to_side(policy):
+    policy("on", "11")
     new = web_txn(i=8, description="Rent", transactionType="income")
     site = FakeSite(None, new, listing=[[], [new]])
     with patch.object(buxfer_server, "read_url", AsyncMock(return_value="")):
@@ -227,15 +223,15 @@ def test_create_income_puts_account_on_the_to_side(config):
     assert site.posted["toAccountId"] == "11" and site.posted["fromAccountId"] == "" and site.posted["transType"] == "4"
 
 
-def test_create_that_cannot_be_found_says_so(config):
-    config(writes="on", write_accounts=["11"])
+def test_create_that_cannot_be_found_says_so(policy):
+    policy("on", "11")
     site = FakeSite(None, web_txn(), listing=[[], []])
     out = call(site, description="Lost", amount="1", account_id="11")
     assert "couldn't be found" in out
 
 
-def test_create_requires_fields(config):
-    config(writes="on", write_accounts=["all"])
+def test_create_requires_fields(policy):
+    policy("on", "all")
     site = FakeSite(None, web_txn())
     assert "Description is required" in call(site, amount="1", account_id="11")
     assert "account_id or account_name" in call(site, description="x", amount="1")
@@ -243,15 +239,15 @@ def test_create_requires_fields(config):
 
 # === fallback and hints ===
 
-def test_public_fallback_refuses_website_only_fields(config):
-    config(writes="on", write_accounts=["all"])
+def test_public_fallback_refuses_website_only_fields(policy):
+    policy("on", "all")
     with patch.object(credentials, "get_session", return_value=""):
         out = run(buxfer_server.tx_set_transaction(transaction_id="7", memo="x"))
     assert out.startswith("🔒") and "memo" in out
 
 
-def test_public_fallback_edit_needs_all_accounts(config):
-    config(writes="on", write_accounts=["11"])
+def test_public_fallback_edit_needs_all_accounts(policy):
+    policy("on", "11")
     with patch.object(credentials, "get_session", return_value=""):
         out = run(buxfer_server.tx_set_transaction(transaction_id="7", description="x"))
     assert out.startswith("🔒")

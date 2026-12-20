@@ -113,16 +113,25 @@ See [docs/website-api.md](docs/website-api.md) for how Buxfer's website API work
 
 ### 5. Allow writes (optional)
 
-Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, turn writes on and list the accounts it may change (ids from "show my Buxfer accounts"):
+Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, add an `env` block to the server's entry in the Claude Desktop config (step 2), listing the accounts it may change (ids from "show my Buxfer accounts"):
 
-```bash
-cd buxfer-mcp
-.venv/bin/python write_policy.py writes on
-.venv/bin/python write_policy.py allow 1234567 2345678
-.venv/bin/python write_policy.py show
+```json
+"buxfer": {
+  "command": "...",
+  "args": ["..."],
+  "env": {
+    "BUXFER_WRITES": "on",
+    "BUXFER_WRITE_ACCOUNTS": "1234567,2345678"
+  }
+}
 ```
 
-`allow all` allows every account; `disallow <id>` and `writes off` take permissions away. The policy lives in `~/.config/buxfer-mcp/config.json` (or the path in `BUXFER_MCP_CONFIG`), outside anything Claude can change through the server, and applies at once. Claude's app still asks before each write, because the write tools are marked as destructive.
+| Variable | Values | Default |
+| --- | --- | --- |
+| `BUXFER_WRITES` | `on` allows writes; anything else keeps them off | off |
+| `BUXFER_WRITE_ACCOUNTS` | comma-separated account ids, or `all` | none |
+
+Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive.
 
 ### Updating
 
@@ -180,7 +189,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
 | **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`txSetSession`). Reads need it; without it they use the API token, if saved. |
-| **"Buxfer writes are turned off"** / **"Writes to account … aren't allowed"** | Installation step 5. |
+| **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |
 | **macOS: "python3 was prevented from modifying apps"** | An installed browser tried to update itself during sign-in; nothing was changed. Install Playwright's Chromium to avoid it. |

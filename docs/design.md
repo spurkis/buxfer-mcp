@@ -113,14 +113,14 @@ Who allows a write, and how that is remembered, must not depend on what the mode
 | Where | How it’s granted | Remembered across sessions | Fit |
 | --- | --- | --- | --- |
 | Claude’s tool approval | The app asks before each tool call; the person picks Allow once or Always allow per tool | Yes, by the app, per tool | Good base. Needs reads and writes kept in separate tools (already so), and MCP tool hints (`readOnlyHint`, `destructiveHint`) set so writes always ask |
-| Server config | Settings in the config, documented with commands, e.g. writes off by default, an allowlist of accounts that may be written to | Yes, in the config | Good for hard limits the model can’t change, e.g. keep personal accounts read-only |
+| Server config | Environment variables in the Claude config's `env` block, e.g. writes off by default, an allowlist of accounts that may be written to | Yes, in the config | Good for hard limits the model can’t change, e.g. keep personal accounts read-only |
 | Chat | The person says yes in the conversation | No: the server is stateless between runs | Weak: the model relays the yes, so a prompt injection could fake it. Fine per write, not for lasting grants |
 | MCP elicitation | The server asks the person in the app’s own dialog (a form or a link), outside the model’s control | No: one answer per request | Strongest yes, so best for risky operations such as bulk deletes. Not available in Cowork or unattended runs |
 
 **Decisions:**
 
-1. **A write policy in the server config** chooses the approach for each kind of write. It is documented with command-line examples.
-2. **Hard limits live in the config**, where the model can’t change them: writes off by default, and an allowlist of accounts that writes may touch.
+1. **A write policy in the server config** chooses the approach for each kind of write. It is documented in the README.
+2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default (`BUXFER_WRITES`), and an allowlist of accounts that writes may touch (`BUXFER_WRITE_ACCOUNTS`). They apply after restarting Claude.
 3. **Single writes use the app’s tool approval.** Every write tool sets `destructiveHint`, so the app always asks, and reads set `readOnlyHint`.
 4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval and says so.
 5. **A yes in chat covers one write only**, and only when the calling skill asks for it. It is never remembered.
