@@ -153,6 +153,8 @@ def test_every_tool_has_hints():
 def test_server_identifies_itself():
     m = buxfer_server.mcp
     assert m.title == "Buxfer" and m.website_url.endswith("/buxfer-mcp") and m.version
+    assert [i.mime_type for i in m.icons] == ["image/svg+xml", "image/png"]
+    assert all(i.src.startswith(f"data:{i.mime_type};base64,") for i in m.icons)
 
 
 # === txAccounts ===

@@ -12,7 +12,7 @@ import sys
 
 import httpx
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import ClientCapabilities, ElicitationCapability, ToolAnnotations
+from mcp.types import ClientCapabilities, ElicitationCapability, Icon, ToolAnnotations
 from pydantic import BaseModel, Field
 
 import buxfer_apix
@@ -29,8 +29,23 @@ logging.basicConfig(
 logger = logging.getLogger("buxfer-server")
 
 # Initialize MCP server - NO PROMPT PARAMETER!
+def server_icons():
+    """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
+    import base64
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    icons = []
+    for name, mime, sizes in (("icon.svg", "image/svg+xml", ["any"]), ("icon.png", "image/png", ["128x128"])):
+        try:
+            with open(os.path.join(here, name), "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        except OSError:
+            continue
+        icons.append(Icon(src=f"data:{mime};base64,{data}", mime_type=mime, sizes=sizes))
+    return icons or None
+
 mcp = MCPServer(
     "buxfer",
+    icons=server_icons(),
     title="Buxfer",
     description="Read and update your Buxfer accounts, transactions, tags, budgets, rules and repeats.",
     website_url="https://github.com/spurkis/buxfer-mcp",

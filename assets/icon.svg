@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Buxfer MCP</title>
+  <circle cx="32" cy="32" r="31" fill="#17212b"/>
+  <g transform="translate(32 27)">
+    <path d="M0 0 L0 -17 A17 17 0 0 1 16.2 -5.3 Z" fill="#4cc38a"/>
+    <path d="M0 0 L16.2 -5.3 A17 17 0 0 1 5.3 16.2 Z" fill="#3a9be0"/>
+    <path d="M0 0 L5.3 16.2 A17 17 0 0 1 -17 0 Z" fill="#f2a33a"/>
+    <path d="M0 0 L-17 0 A17 17 0 0 1 0 -17 Z" fill="#e5564e"/>
+  </g>
+  <path d="M13 52 q4.75 -6 9.5 0 t9.5 0 t9.5 0 t9.5 0" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>
+</svg>
