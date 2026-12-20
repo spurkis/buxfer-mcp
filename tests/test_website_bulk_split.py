@@ -1,0 +1,300 @@
+"""txSetTransactions (bulk edit), txSetSplit and txDeleteSplits on the website."""
+import asyncio
+import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("BUXFER_TOKEN", "test-token")
+
+import buxfer_apix
+import buxfer_server
+import credentials
+
+pytestmark = pytest.mark.usefixtures("allow_writes")
+
+TAGS = [{"id": 1, "name": "Sample"}, {"id": 2, "name": "Sample / Child"}, {"id": 3, "name": "Other"}]
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def txn(i, account=11, **extra):
+    return {"id": i, "description": f"Txn {i}", "date": "2026-12-19", "transactionType": "expense",
+            "status": "cleared", "totalAmount": 10, "amount": -10, "tagNames": ["Other"], "memo": "",
+            "account": {"id": account, "name": "Sample Account"}, "isSplit": False, "canEdit": True, **extra}
+
+
+def split_form(tid, rows=(), top_type="3:-", amount="10"):
+    f = {"tid": str(tid), "transactionDate": "19 Dec", "transaction-type": top_type, "transaction-amount": amount,
+         "description": f"Txn {tid}", "tags": "Other"}
+    for i in range(buxfer_server.SPLIT_ROWS):
+        f.update({f"date-{i}": "19 Dec", f"transaction-{i}-type": top_type, f"transaction-{i}-amount": "",
+                  f"desc-{i}": "", f"tags-{i}": ""})
+    for i, (code, amt, desc, tags) in enumerate(rows):
+        f.update({f"transaction-{i}-type": code, f"transaction-{i}-amount": amt, f"desc-{i}": desc, f"tags-{i}": tags})
+    return f
+
+
+class Site:
+    """Fake website: transactions by id, the bulk-edit dialog, the split form; records every post."""
+
+    def __init__(self, txns, apply=True, bulk_tids=None, splits=None, edit_accounts=None):
+        self.txns = {str(t["id"]): t for t in txns}
+        self.posts, self.apply, self.bulk_tids = [], apply, bulk_tids
+        self.splits = splits or {}          # tid -> rows
+        self.edit_accounts = edit_accounts or {}
+
+    async def fetch_transaction(self, tid):
+        if tid in self.splits or tid not in self.txns:
+            raise ValueError("Buxfer /apix/transaction returned an error")
+        return self.txns[tid]
+
+    async def fetch_items(self, path, params=None):
+        return TAGS if path == "tags" else [{"id": 11, "name": "Sample Account"}, {"id": 12, "name": "Other Account"}]
+
+    async def get_form(self, path, params=None):
+        if path == "/transaction/edit":
+            tid = str(params["id"])
+            return "tok", "/w/transaction/add", {"parentTid": tid, "url": "", **self.edit_accounts.get(tid, {})}
+        if path == "/transaction/split":
+            tid = str(params["tid"])
+            t = self.txns.get(tid, {})
+            return "tok", "/w/transaction/split", split_form(tid, self.splits.get(tid, ()), amount=str(t.get("totalAmount", 10)))
+        if path == "/split/remove":
+            return "tok", "/w/split/remove", {"tid": str(params["tid"])}
+        raise AssertionError(path)
+
+    async def post_for_form(self, path, token, data):
+        assert path == "/w/transaction/bulk/action" and data["actionName"] == "edit"
+        return "tok2", "/w/transaction/bulk/action", {
+            "": "", "description": "", "amount": "", "date": "", "memo": "", "url": "", "status": "",
+            "tagsToAdd": "", "tagsToRemove": "", "hasProvidedEditInputs": "true", "actionName": "edit",
+            "bulkSelectedTids": self.bulk_tids or data["bulkSelectedTids"], "filterParams": data["filterParams"]}
+
+    async def post_form(self, action, token, fields):
+        self.posts.append((action, dict(fields)))
+        if not self.apply:
+            return ""
+        if action == "/w/transaction/bulk/action":
+            for tid in fields["bulkSelectedTids"].split(","):
+                t = self.txns[tid]
+                if fields["memo"]:
+                    t["memo"] = fields["memo"]
+                if fields["description"]:
+                    t["description"] = fields["description"]
+                tags = [x for x in t["tagNames"] if x.lower() not in fields["tagsToRemove"].lower().split(",")]
+                t["tagNames"] = tags + [x for x in fields["tagsToAdd"].split(",") if x]
+        elif action == "/w/transaction/split":
+            tid = fields["tid"]
+            self.splits[tid] = [(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
+                                 fields[f"desc-{i}"], fields[f"tags-{i}"])
+                                for i in range(buxfer_server.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
+        elif action == "/w/split/remove":
+            self.splits.pop(fields["tid"], None)
+        return ""
+
+    def patches(self):
+        return [patch.object(credentials, "get_session", return_value="s=1"),
+                patch.object(buxfer_apix, "fetch_transaction", self.fetch_transaction),
+                patch.object(buxfer_apix, "fetch_items", self.fetch_items),
+                patch.object(buxfer_apix, "get_form", self.get_form),
+                patch.object(buxfer_apix, "post_for_form", self.post_for_form),
+                patch.object(buxfer_apix, "post_form", self.post_form),
+                patch.object(buxfer_apix, "PAGE_DELAY", 0),
+                patch.object(buxfer_server, "WRITE_DELAY", 0)]
+
+    def call(self, fn, *args, **kwargs):
+        ps = self.patches()
+        for p in ps:
+            p.start()
+        try:
+            return run(fn(*args, **kwargs))
+        finally:
+            for p in reversed(ps):
+                p.stop()
+
+
+def fake_ctx(supports=True, confirm=True):
+    asked = []
+
+    async def elicit(message, schema):
+        asked.append(message)
+        return SimpleNamespace(action="accept", data=schema(confirm=confirm))
+
+    session = SimpleNamespace(check_client_capability=lambda caps: supports)
+    return SimpleNamespace(request_context=SimpleNamespace(session=session), elicit=elicit), asked
+
+
+# === txSetTransactions ===
+
+def test_bulk_edit_changes_only_given_fields_and_reads_back():
+    site = Site([txn(7), txn(8)])
+    ctx, asked = fake_ctx()
+    out = site.call(buxfer_server.tx_set_transactions, "7,8", memo="note", tags_to_add="sample / child",
+                    tags_to_remove="other", ctx=ctx)
+    [(action, fields)] = site.posts
+    assert action == "/w/transaction/bulk/action" and fields["bulkSelectedTids"] == "7,8"
+    assert fields["memo"] == "note" and fields["tagsToAdd"] == "Sample / Child" and fields["tagsToRemove"] == "Other"
+    assert fields["description"] == "" and fields["amount"] == "" and "" not in fields
+    assert len(asked) == 1 and asked[0].startswith("Change these 2 Buxfer transactions?")
+    assert out.startswith("✅ Changed 2 transactions (website)") and "⚠️" not in out
+
+
+def test_bulk_edit_reports_what_did_not_read_back():
+    site = Site([txn(7), txn(8)], apply=False)
+    out = site.call(buxfer_server.tx_set_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
+    assert out.startswith("⚠️ Changed 2 transactions, but 2 didn't read back as asked")
+    assert "memo: asked for 'note'" in out and "tag 'Sample' wasn't added" in out
+
+
+def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
+    site = Site([txn(7), txn(8, isSplit=True)])
+    out = site.call(buxfer_server.tx_set_transactions, "7,8,9", memo="x")
+    assert site.posts == [] and out.startswith("❌ Nothing was changed")
+    assert "8: part of a split" in out and "9: not found" in out
+
+
+def test_bulk_edit_checks_the_policy(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = Site([txn(7), txn(8, account=12)])
+    out = site.call(buxfer_server.tx_set_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    assert site.posts == [] and out.startswith("🔒") and "account 12" in out
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({}, "at least one field"),
+    ({"tags_to_add": "Other", "tags_to_remove": "other"}, "both added and removed"),
+    ({"tags_to_add": "Nope"}, "No tag named 'Nope'"),
+    ({"status": "done"}, "status must be"),
+    ({"amount": "0"}, "more than 0"),
+])
+def test_bulk_edit_refuses_bad_input(kwargs, message):
+    site = Site([txn(7)])
+    out = site.call(buxfer_server.tx_set_transactions, "7", **kwargs)
+    assert message in out and site.posts == []
+
+
+def test_bulk_edit_stops_if_the_form_is_for_other_transactions():
+    site = Site([txn(7), txn(8)], bulk_tids="7,8,9")
+    out = site.call(buxfer_server.tx_set_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    assert site.posts == [] and "other transactions" in out
+
+
+def test_bulk_edit_not_confirmed():
+    site = Site([txn(7), txn(8)])
+    out = site.call(buxfer_server.tx_set_transactions, "7,8", memo="x", ctx=fake_ctx(confirm=False)[0])
+    assert site.posts == [] and "nothing was changed" in out
+
+
+# === txSetSplit ===
+
+P = buxfer_server.SplitPiece
+
+
+def test_split_fills_the_form_and_reads_back():
+    site = Site([txn(7)])
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="6", tags="Sample"), P(amount="4.00", description="Part", tags="Other")])
+    [(action, f)] = site.posts
+    assert action == "/w/transaction/split" and f["tid"] == "7"
+    assert (f["transaction-0-amount"], f["desc-0"], f["tags-0"], f["transaction-0-type"]) == ("6.00", "Txn 7", "Sample", "3:-")
+    assert (f["transaction-1-amount"], f["desc-1"], f["tags-1"]) == ("4.00", "Part", "Other")
+    assert f["transaction-2-amount"] == ""
+    assert out.startswith("✅ Transaction split (website)") and "⚠️" not in out and "-6.00 Txn 7" in out
+
+
+def test_split_mixes_types_when_they_add_up():
+    site = Site([txn(7)])
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="12"), P(amount="2", transaction_type="refund")])
+    assert site.posts and site.posts[0][1]["transaction-1-type"] == "9:+" and out.startswith("✅")
+
+
+@pytest.mark.parametrize("pieces, message", [
+    ([P(amount="6"), P(amount="3")], "add up to -9.00, but the transaction is -10.00"),
+    ([P(amount="10")], "Give 2 to 50 pieces"),
+    ([P(amount="5"), P(amount="5", transaction_type="transfer")], "must be expense, income or refund"),
+    ([P(amount="5"), P(amount="5", tags="Nope")], "No tag named 'Nope'"),
+    ([P(amount="5"), P(amount="-5")], "more than 0"),
+])
+def test_split_refuses_bad_pieces(pieces, message):
+    site = Site([txn(7)])
+    out = site.call(buxfer_server.tx_set_split, "7", pieces)
+    assert message in out and site.posts == []
+
+
+def test_changing_a_split_shows_what_it_was():
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
+                edit_accounts={"7": {"accountId": "11"}})
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="7"), P(amount="3")])
+    assert out.startswith("✅ Split changed") and "Was:\n• -5.00 A" in out
+    assert site.posts[0][1]["transaction-1-amount"] == "3.00" and site.posts[0][1]["desc-1"] == "Txn 7"
+
+
+def test_split_policy_uses_the_edit_form_for_a_split_top(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
+                edit_accounts={"7": {"accountId": "12"}})
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="7"), P(amount="3")])
+    assert out.startswith("🔒") and site.posts == []
+
+
+def test_split_refuses_transfers():
+    site = Site([txn(7, transactionType="transfer")])
+    site.get_form_orig = site.get_form
+
+    async def get_form(path, params=None):
+        token, action, f = await site.get_form_orig(path, params)
+        if path == "/transaction/split":
+            f["transaction-type"] = "6:-"
+        return token, action, f
+    site.get_form = get_form
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="5"), P(amount="5")])
+    assert "can only split expenses, income and refunds" in out and site.posts == []
+
+
+def test_split_warns_when_it_does_not_read_back():
+    site = Site([txn(7)], apply=False)
+    out = site.call(buxfer_server.tx_set_split, "7", [P(amount="6"), P(amount="4")])
+    assert "doesn't read back as asked" in out
+
+
+# === txDeleteSplits ===
+
+def test_delete_splits_removes_and_reads_back():
+    site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]},
+                edit_accounts={"7": {"accountId": "11"}})
+    out = site.call(buxfer_server.tx_delete_splits, "7")
+    assert site.posts == [("/w/split/remove", {"tid": "7"})]
+    assert out.startswith("✅ Splits removed") and "Removed pieces:\n• -6.00 A | expense | Sample" in out
+
+
+def test_delete_splits_on_a_whole_transaction_does_nothing():
+    site = Site([txn(7)])
+    out = site.call(buxfer_server.tx_delete_splits, "7")
+    assert site.posts == [] and out.startswith("ℹ️ This transaction isn't split")
+
+
+def test_delete_splits_checks_the_policy(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "12")
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]},
+                edit_accounts={"7": {"accountId": "11"}})
+    out = site.call(buxfer_server.tx_delete_splits, "7")
+    assert out.startswith("🔒") and site.posts == []
+
+
+def test_split_top_with_no_account_on_its_edit_form_is_refused():
+    site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
+    out = site.call(buxfer_server.tx_delete_splits, "7")
+    assert "Couldn't tell which account" in out and site.posts == []
+
+
+# === txTransactions: one account per list ===
+
+def test_list_refuses_several_accounts():
+    with patch.object(credentials, "get_session", return_value="s=1"):
+        out = run(buxfer_server.tx_transactions(account_id="1,2"))
+    assert "one account when listing" in out

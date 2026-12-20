@@ -133,7 +133,8 @@ def test_set_transaction_key_decides_endpoint():
 
 def test_tool_names_follow_connector_standard():
     names = {t.name for t in run(buxfer_server.mcp.list_tools())}
-    assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession", "txDeleteTransactions"}
+    assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession", "txDeleteTransactions",
+                     "txSetTransactions", "txSetSplit", "txDeleteSplits"}
 
 
 def test_every_tool_has_hints():
@@ -141,7 +142,7 @@ def test_every_tool_has_hints():
     for t in run(buxfer_server.mcp.list_tools()):
         a = t.annotations
         assert a is not None, t.name
-        if t.name in ("txSetTransaction", "txDeleteTransactions"):
+        if t.name in ("txSetTransaction", "txDeleteTransactions", "txSetTransactions", "txSetSplit", "txDeleteSplits"):
             assert a.read_only_hint is False and a.destructive_hint is True, t.name
         elif t.name == "txSetSession":
             assert a.read_only_hint is False and a.destructive_hint is False
