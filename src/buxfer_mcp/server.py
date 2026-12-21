@@ -2269,7 +2269,8 @@ async def token_status():
     return f"✅ API token OK, but it's in the Claude config as plain text ({TOKEN_HELP})."
 
 # === SERVER STARTUP ===
-if __name__ == "__main__":
+def main():
+    """Run the server on stdio (Claude Desktop starts it this way)."""
     logger.info(f"Starting Buxfer MCP server {__version__}...")
     
     credentials.migrate_token_from_env()
@@ -2283,3 +2284,6 @@ if __name__ == "__main__":
     except Exception as e:
         logger.error(f"Server error: {e}", exc_info=True)
         sys.exit(1)
+
+if __name__ == "__main__":
+    main()
