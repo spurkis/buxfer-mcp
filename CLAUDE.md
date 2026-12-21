@@ -1,7 +1,7 @@
 # BUXFER MCP SERVER - CLAUDE INTEGRATION GUIDE
 
 ## Overview
-This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through thirteen tools: txSetTransaction, txSetTransactions, txSetSplit, txUpload, txDeleteTransactions, txDeleteSplits, txAccounts, txTransactions, txBudgets, txTags, txRules, txRepeats and txSetSession. Tool names follow the admin repo's connector standard (`docs/connector-tool-names.md`): a read is `tx` + a plural noun, a write is one create-or-change `txSet<Thing>` where the key decides, a delete is `txDelete` + a plural noun, and an action that is neither (such as `txUpload`) is `tx` + a verb. This is our own convention, not an MCP rule: MCP only asks for unique names. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `txSetTransaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `txDeleteTransactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `txSetTransactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `txSetSplit` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `txDeleteSplits` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `txUpload` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
+This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through thirteen tools: save_transaction, edit_transactions, split_transaction, upload_statement, delete_transactions, unsplit_transaction, list_accounts, list_transactions, list_budgets, list_tags, list_rules, list_repeats and sign_in. Tool names are snake_case verb + noun, as most MCP servers do: a read is `list_` + a plural noun, a create-or-change is `save_` + a noun (the id decides), a delete is `delete_` + a noun, and other actions name their verb (`upload_statement`, `split_transaction`, `sign_in`). MCP itself only asks for unique names. They replaced the `tx…` names inherited from upstream. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `save_transaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `delete_transactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `edit_transactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `split_transaction` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `unsplit_transaction` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `upload_statement` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
 
 ## Architecture
 
@@ -23,7 +23,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 1. User obtains a token via POST to `/api/login` (README step 4) and saves it in the OS keyring (service `buxfer-mcp`, entry `api-token`)
 2. Server reads it on every request (so keyring changes apply without a restart) from the keyring, else from `BUXFER_TOKEN` (copied into the keyring once on start when possible)
 3. Token appended as query parameter to all public API requests
-4. Website session: `txSetSession` runs `buxfer_login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `buxfer_apix.py` sends them as a `Cookie` header. `txSetSession` then checks the API token (`GET /api/tags`) and reports where it comes from
+4. Website session: `sign_in` runs `buxfer_login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `buxfer_apix.py` sends them as a `Cookie` header. `sign_in` then checks the API token (`GET /api/tags`) and reports where it comes from
 
 ### API Communication Pattern
 ```python
@@ -34,7 +34,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 
 ### Tool Implementations
 
-#### 1. txSetTransaction
+#### 1. save_transaction
 **Purpose**: Create or change a financial transaction in Buxfer. With `transaction_id` it patches that transaction (only the fields passed); without it, it creates one
 
 **Key Features**:
@@ -53,7 +53,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 
 **API Endpoint**: website add/edit form posted to `/w/transaction/add` (read back from `/apix/transaction`), or `POST /api/transaction_add` / `transaction_edit` (fallback)
 
-#### 2. txAccounts
+#### 2. list_accounts
 **Purpose**: Retrieve all user accounts with current balances
 
 **Key Features**:
@@ -70,7 +70,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 
 **API Endpoint**: `GET /apix/accounts` (website), `GET /api/accounts` (fallback)
 
-#### 3. txTransactions
+#### 3. list_transactions
 **Purpose**: Query transactions with extensive filtering options
 
 **Key Features**:
@@ -177,17 +177,17 @@ All tools return formatted strings with:
 
 ### When to Use Each Tool
 
-**Use txSetTransaction when**:
+**Use save_transaction when**:
 - User wants to record a new expense or income
 - User mentions spending, earning, or financial activity
 - User describes a transaction that needs logging
 
-**Use txAccounts when**:
+**Use list_accounts when**:
 - User asks about their financial accounts
 - User wants to see balances
 - User needs account IDs for transaction creation
 
-**Use txTransactions when**:
+**Use list_transactions when**:
 - User wants to review past transactions
 - User asks about spending history
 - User needs to find specific transactions
@@ -219,9 +219,9 @@ All tools return formatted strings with:
 - Rate limiting may apply (not documented)
 
 ### Server Limitations
-- Read-only except txSetTransaction (create and edit), txSetTransactions (bulk edit), txSetSplit, txDeleteSplits, txUpload (upload) and txDeleteTransactions
+- Read-only except save_transaction (create and edit), edit_transactions (bulk edit), split_transaction, unsplit_transaction, upload_statement (upload) and delete_transactions
 - A split transaction's own fields (memo, url, ...) can't be edited while it's split: remove the split, edit, split again
-- Repeating transactions (reminders) are read-only (`txRepeats`)
+- Repeating transactions (reminders) are read-only (`list_repeats`)
 - No loan/group/contact management
 
 ### Runtime Limitations

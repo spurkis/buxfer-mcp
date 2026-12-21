@@ -65,7 +65,7 @@ Then completely quit and restart Claude Desktop. No credentials go in this file.
 
 ### 3. Sign in to Buxfer
 
-In Claude, ask to **"sign in to Buxfer"** (tool `txSetSession`):
+In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
 
 1. A browser window opens on Buxfer's login page, with a fresh, empty profile.
 2. Sign in there yourself, including any captcha or verification step.
@@ -148,6 +148,24 @@ git pull
 
 Then restart Claude Desktop.
 
+**Renamed tools (December 2026).** The tools now have snake_case verb-noun names. If a skill, prompt or `allowed-tools` list names the old ones, update it:
+
+| Old | New |
+| --- | --- |
+| `txAccounts` | `list_accounts` |
+| `txTransactions` | `list_transactions` |
+| `txTags` | `list_tags` |
+| `txRules` | `list_rules` |
+| `txRepeats` | `list_repeats` |
+| `txBudgets` | `list_budgets` |
+| `txSetTransaction` | `save_transaction` |
+| `txSetTransactions` | `edit_transactions` |
+| `txSetSplit` | `split_transaction` |
+| `txDeleteSplits` | `unsplit_transaction` |
+| `txDeleteTransactions` | `delete_transactions` |
+| `txUpload` | `upload_statement` |
+| `txSetSession` | `sign_in` |
+
 ## Usage
 
 Once installed, you can interact with your Buxfer data using natural language in Claude.
@@ -199,7 +217,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **Server not showing up** | Restart Claude Desktop. Check `claude_desktop_config.json` syntax. Verify the `command` and `args` paths are absolute and correct. |
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
-| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`txSetSession`). Reads need it; without it they use the API token, if saved. |
+| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Reads need it; without it they use the API token, if saved. |
 | **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |

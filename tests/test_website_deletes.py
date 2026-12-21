@@ -1,4 +1,4 @@
-"""txDeleteTransactions: checks before deleting, confirmation for bulk, and read-back."""
+"""delete_transactions: checks before deleting, confirmation for bulk, and read-back."""
 import asyncio
 import os
 import sys
@@ -66,7 +66,7 @@ def call(site, ids, ctx=None):
     for p in ps:
         p.start()
     try:
-        return run(buxfer_server.tx_delete_transactions(ids, ctx))
+        return run(buxfer_server.delete_transactions(ids, ctx))
     finally:
         for p in reversed(ps):
             p.stop()
@@ -155,9 +155,9 @@ def test_read_back_catches_a_delete_that_did_not_happen():
 @pytest.mark.parametrize("ids, msg", [("", "at least one"), ("7,abc", "isn't a transaction id"),
                                       (",".join(str(i) for i in range(51)), "At most 50")])
 def test_bad_ids(ids, msg):
-    assert msg in run(buxfer_server.tx_delete_transactions(ids))
+    assert msg in run(buxfer_server.delete_transactions(ids))
 
 
 def test_needs_the_website():
     with patch.object(credentials, "get_session", return_value=None):
-        assert run(buxfer_server.tx_delete_transactions("7")).startswith("🔒")
+        assert run(buxfer_server.delete_transactions("7")).startswith("🔒")

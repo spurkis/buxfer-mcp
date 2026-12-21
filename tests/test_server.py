@@ -79,13 +79,13 @@ def test_missing_token_raises():
             run(buxfer_server.make_buxfer_request("GET", "accounts"))
 
 
-# === txSetTransaction: create (no transaction_id) ===
+# === save_transaction: create (no transaction_id) ===
 
 def test_set_transaction_create_requires_fields():
-    assert "Description is required" in run(buxfer_server.tx_set_transaction())
-    assert "Amount is required" in run(buxfer_server.tx_set_transaction(description="x"))
+    assert "Description is required" in run(buxfer_server.save_transaction())
+    assert "Amount is required" in run(buxfer_server.save_transaction(description="x"))
     assert "account_id or account_name" in run(
-        buxfer_server.tx_set_transaction(description="x", amount="5")
+        buxfer_server.save_transaction(description="x", amount="5")
     )
 
 
@@ -95,7 +95,7 @@ def test_set_transaction_create_string_amount_response():
                                 "type": "expense", "date": "2026-06-10",
                                 "accountName": "Cash", "status": "cleared"}}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.tx_set_transaction(description="Coffee", amount="4.50", account_name="Cash"))
+        out = run(buxfer_server.save_transaction(description="Coffee", amount="4.50", account_name="Cash"))
     assert "✅" in out
     assert "Amount: -4.50" in out
 
@@ -103,16 +103,16 @@ def test_set_transaction_create_string_amount_response():
 def test_set_transaction_create_api_error():
     with patch.object(buxfer_server, "make_buxfer_request",
                       AsyncMock(side_effect=ValueError("Buxfer API error: ERROR"))):
-        out = run(buxfer_server.tx_set_transaction(description="x", amount="5", account_name="Cash"))
+        out = run(buxfer_server.save_transaction(description="x", amount="5", account_name="Cash"))
     assert "❌" in out
 
 
-# === txSetTransaction: change (transaction_id) ===
+# === save_transaction: change (transaction_id) ===
 
 def test_set_transaction_change_requires_a_field():
-    assert "at least one field" in run(buxfer_server.tx_set_transaction(transaction_id="123"))
+    assert "at least one field" in run(buxfer_server.save_transaction(transaction_id="123"))
     assert "account_name only applies when creating" in run(
-        buxfer_server.tx_set_transaction(transaction_id="123", account_name="Cash")
+        buxfer_server.save_transaction(transaction_id="123", account_name="Cash")
     )
 
 
@@ -120,21 +120,21 @@ def test_set_transaction_key_decides_endpoint():
     """transaction_id present -> transaction_edit (patch); absent -> transaction_add."""
     req = AsyncMock(return_value={"response": {"id": 7}})
     with patch.object(buxfer_server, "make_buxfer_request", req):
-        run(buxfer_server.tx_set_transaction(transaction_id="7", tags="food"))
+        run(buxfer_server.save_transaction(transaction_id="7", tags="food"))
         assert req.call_args.args[1] == "transaction_edit"
         assert req.call_args.kwargs["data"] == {"id": "7", "tags": "food"}
 
-        run(buxfer_server.tx_set_transaction(description="x", amount="5", account_name="Cash"))
+        run(buxfer_server.save_transaction(description="x", amount="5", account_name="Cash"))
         assert req.call_args.args[1] == "transaction_add"
         assert req.call_args.kwargs["data"]["type"] == "expense"
 
 
-# === tool names (admin's docs/connector-tool-names.md) ===
+# === tool names (snake_case verb + noun; see CLAUDE.md) ===
 
 def test_tool_names_follow_connector_standard():
     names = {t.name for t in run(buxfer_server.mcp.list_tools())}
-    assert names == {"txSetTransaction", "txAccounts", "txTransactions", "txBudgets", "txTags", "txRules", "txRepeats", "txSetSession", "txDeleteTransactions",
-                     "txSetTransactions", "txSetSplit", "txDeleteSplits", "txUpload"}
+    assert names == {"save_transaction", "list_accounts", "list_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
+                     "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement"}
 
 
 def test_every_tool_has_hints():
@@ -142,9 +142,9 @@ def test_every_tool_has_hints():
     for t in run(buxfer_server.mcp.list_tools()):
         a = t.annotations
         assert a is not None, t.name
-        if t.name in ("txSetTransaction", "txDeleteTransactions", "txSetTransactions", "txSetSplit", "txDeleteSplits", "txUpload"):
+        if t.name in ("save_transaction", "delete_transactions", "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement"):
             assert a.read_only_hint is False and a.destructive_hint is True, t.name
-        elif t.name == "txSetSession":
+        elif t.name == "sign_in":
             assert a.read_only_hint is False and a.destructive_hint is False
         else:
             assert a.read_only_hint is True, t.name
@@ -158,7 +158,7 @@ def test_server_identifies_itself():
     assert all(i.src.startswith(f"data:{i.mime_type};base64,") for i in m.icons)
 
 
-# === txAccounts ===
+# === list_accounts ===
 
 def test_tx_accounts_string_balance():
     mock_result = {"response": {"accounts": [
@@ -166,13 +166,13 @@ def test_tx_accounts_string_balance():
         {"id": 2, "name": "Savings", "bank": "Bank", "balance": 50},
     ]}}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.tx_accounts())
+        out = run(buxfer_server.list_accounts())
     assert "Balance: 100.25" in out
     assert "$" not in out
     assert "Total" not in out  # balances may be in different currencies
 
 
-# === txTransactions ===
+# === list_transactions ===
 
 def test_tx_transactions_single_page():
     mock_result = {"response": {"numTransactions": 1, "transactions": [
@@ -180,7 +180,7 @@ def test_tx_transactions_single_page():
          "date": "2026-06-10", "accountName": "Cash"},
     ]}}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.tx_transactions())
+        out = run(buxfer_server.list_transactions())
     assert "Coffee" in out
     assert "Amount: -4.50" in out
 
@@ -191,7 +191,7 @@ def test_tx_transactions_untagged_filter():
         {"id": 2, "description": "Untagged", "amount": 2, "type": "expense", "tags": ""},
     ]}}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.tx_transactions(untagged=True))
+        out = run(buxfer_server.list_transactions(untagged=True))
     assert "Untagged" in out
     assert "Tagged\n" not in out  # only the untagged txn rendered
 
@@ -208,7 +208,7 @@ def test_tx_transactions_type_filter_paginates():
         ]}}
 
     with patch.object(buxfer_server, "make_buxfer_request", fake_request):
-        out = run(buxfer_server.tx_transactions(transaction_type="expense"))
+        out = run(buxfer_server.list_transactions(transaction_type="expense"))
     assert call_count["n"] == 2  # 150 txns -> 2 pages
     assert "Page1" in out and "Page2" in out
 
@@ -219,8 +219,8 @@ def test_tx_transactions_raw_keeps_every_field():
            "someUnknownField": {"id": 9, "name": "Elsewhere"}}
     mock_result = {"response": {"numTransactions": 1, "transactions": [txn]}}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        single = json.loads(run(buxfer_server.tx_transactions(raw=True)))
-        filtered = json.loads(run(buxfer_server.tx_transactions(transaction_type="transfer", raw=True)))
+        single = json.loads(run(buxfer_server.list_transactions(raw=True)))
+        filtered = json.loads(run(buxfer_server.list_transactions(transaction_type="transfer", raw=True)))
     assert single["transactions"] == [txn]
     assert filtered["transactions"] == [txn]
 
@@ -240,7 +240,7 @@ def test_transfer_shows_both_accounts():
 def test_set_transaction_create_transfer():
     req = AsyncMock(return_value={"response": TRANSFER})
     with patch.object(buxfer_server, "make_buxfer_request", req):
-        out = run(buxfer_server.tx_set_transaction(
+        out = run(buxfer_server.save_transaction(
             description="x", amount="5", transaction_type="transfer",
             from_account_id="1", to_account_id="2"))
         data = req.call_args.kwargs["data"]
@@ -252,7 +252,7 @@ def test_set_transaction_create_transfer():
 def test_set_transaction_create_transfer_with_only_account_id():
     req = AsyncMock(return_value={"response": {"id": 6, "type": "transfer"}})
     with patch.object(buxfer_server, "make_buxfer_request", req):
-        out = run(buxfer_server.tx_set_transaction(
+        out = run(buxfer_server.save_transaction(
             description="x", amount="5", transaction_type="transfer", account_id="1"))
     data = req.call_args.kwargs["data"]
     assert "✅" in out
@@ -269,7 +269,7 @@ def test_set_transaction_rejects_bad_transfer_accounts():
             {"from_account_id": "1", "to_account_id": "2"},
             {"transaction_id": "7", "account_id": "1", "to_account_id": "2"},
         ):
-            assert "❌" in run(buxfer_server.tx_set_transaction(**base, **extra))
+            assert "❌" in run(buxfer_server.save_transaction(**base, **extra))
     req.assert_not_called()
 
 

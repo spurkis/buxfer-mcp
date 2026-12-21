@@ -18,7 +18,7 @@ APIX_BASE = f"{SITE}/apix"
 
 SIGN_IN_MESSAGE = (
     "Not signed in to Buxfer's website. "
-    "Ask Claude to sign in with txSetSession."
+    "Ask Claude to sign in with sign_in."
 )
 
 PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked

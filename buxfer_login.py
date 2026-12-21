@@ -2,7 +2,7 @@
 """Open a browser window for the person to sign in to buxfer.com, then save the
 website session in the OS keyring.
 
-Run by the txSetSession tool as a separate process; can also be run by hand:
+Run by the sign_in tool as a separate process; can also be run by hand:
     python buxfer_login.py
 
 The person types into Buxfer's own page. This script never reads the password;
