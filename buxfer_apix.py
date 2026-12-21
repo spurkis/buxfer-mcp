@@ -5,6 +5,7 @@ change only breaks the tools that use it.
 """
 import asyncio
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 import httpx
@@ -155,6 +156,7 @@ class _FormParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
+        self.options, self._option = {}, None  # select name -> [(value, label)]
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -182,16 +184,22 @@ class _FormParser(HTMLParser):
         elif tag == "option" and self._select:
             if "selected" in a or not self.fields.get(self._select):
                 self.fields[self._select] = a.get("value", "")
+            self.options.setdefault(self._select, []).append([a.get("value", ""), ""])
+            self._option = self.options[self._select][-1]
 
     def handle_endtag(self, tag):
         if tag == "textarea":
             self._textarea = None
         elif tag == "select":
             self._select = None
+        if tag in ("option", "select"):
+            self._option = None
 
     def handle_data(self, data):
         if self._textarea:
             self.fields[self._textarea] += data
+        if self._option is not None:
+            self._option[1] = (self._option[1] + data).strip()
 
 
 def parse_form(html):
@@ -199,6 +207,24 @@ def parse_form(html):
     p = _FormParser()
     p.feed(html or "")
     return p.action, p.fields
+
+
+_DROPDOWN_RE = re.compile(r'<div name="([^"]+)"[^>]*class="[^"]*UIDropdown')
+_DROPDOWN_OPTION_RE = re.compile(r'class="dropdownOption realOption" value="([^"]*)"><div class="optionValue">([^<]*)<')
+
+
+def parse_form_options(html):
+    """{field name: [(value, label)]} for the selects and Buxfer's own dropdowns (<div class="UIDropdown">)."""
+    html = html or ""
+    p = _FormParser()
+    p.feed(html)
+    options = {k: [tuple(o) for o in v] for k, v in p.options.items()}
+    starts = [(m.start(), m.group(1)) for m in _DROPDOWN_RE.finditer(html)] + [(len(html), None)]
+    for (start, name), (end, _) in zip(starts, starts[1:]):
+        found = [(unescape(v), unescape(l).strip()) for v, l in _DROPDOWN_OPTION_RE.findall(html, start, end)]
+        if found:
+            options[name] = found
+    return options
 
 
 def _site_headers(cookie):
@@ -250,6 +276,14 @@ async def post_form(action, token, fields):
     return str(body.get("mesg") or "")
 
 
+async def post_form_body(action, token, fields):
+    """POST a website form and return Buxfer's whole answer (for replies that hold a next form)."""
+    body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    if body.get("status") != "OK":
+        raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
+    return body
+
+
 async def post_for_form(path, token, data):
     """POST that answers with a dialog (e.g. the bulk-edit form): (authToken, action, fields)."""
     body = await _site_request("POST", path, data={**data, "__authToken": token})
@@ -259,3 +293,62 @@ async def post_for_form(path, token, data):
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
     return body.get("authToken") or token, action, fields
+
+
+# === Statement upload (two steps; see docs/website-api.md, "Uploading a statement") ===
+
+UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
+# key/value pairs of the options object Buxfer passes to finishUpload({...})
+UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|([\w.-]+))")
+
+
+def _redact(text, limit=300):
+    """Drop anything token-like before quoting Buxfer's reply in an error."""
+    return re.sub(r"v\d(?::|%3[Aa])[0-9a-fA-F:%]{16,}", "<token>", text)[:limit]
+
+
+async def upload_file(file_name, data):
+    """Stage a file with Buxfer (POST /w/upload/file). Returns its uploadId. Imports nothing by itself."""
+    cookie = credentials.get_session()
+    if not cookie:
+        raise SessionError(SIGN_IN_MESSAGE)
+    prefix = "ui-upload"
+    query = {"idPrefix": prefix, "allowMultiple": "false", "shouldAutoSubmit": "false", "inputName": "uploadId"}
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+            r = await client.get(f"{SITE}/upload/file", params=query, headers=_site_headers(cookie))
+            if r.status_code in (301, 302, 303, 307, 308, 401, 403):
+                raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+            action, fields = parse_form(r.text)
+            if action != "/w/upload/file" or not fields.get("__authToken"):
+                raise BuxferError("Buxfer's upload form wasn't as expected; nothing was uploaded")
+            fields = {k: v for k, v in fields.items() if k and k != "fileName[]"}
+            fields.update({"idPrefix": fields.get("idPrefix") or prefix, "inputName": "uploadId",
+                           "shouldAutoSubmit": "false", "allowMultiple": "false"})
+            await asyncio.sleep(PAGE_DELAY)
+            r = await client.post(f"{SITE}/w/upload/file", data=fields,
+                                  files={"fileName[]": (file_name, data, "application/octet-stream")},
+                                  headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"})
+    except httpx.HTTPError as e:
+        raise ValueError(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
+    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
+        raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+    m = UPLOAD_ID_RE.search(r.text)
+    # e.g. finishUpload({"uploadId":1161856,"idPrefix":"ui-upload",...}): the id is a bare number
+    options = {k: q or b for k, q, b in UPLOAD_OPTION_RE.findall(m.group(1))} if m else {}
+    upload_id = options.get("uploadId")
+    if not upload_id and m:
+        # positional form, e.g. finishUpload('prefix', 'id')
+        ids = [i for i in re.findall(r"[\"']([A-Za-z0-9_.:-]{4,})[\"']", m.group(1))
+               if i not in (fields["idPrefix"], "uploadId")]
+        upload_id = ids[-1] if ids else ""
+    if not upload_id:
+        raise BuxferError(f"Buxfer didn't confirm the upload (HTTP {r.status_code}): {_redact(r.text)!r}; nothing was imported")
+    # The website then asks for the staged file's details (FileUploader.finishUpload); do the same
+    info = {**{"idPrefix": fields["idPrefix"], "inputName": "uploadId"}, **options, "uploadId": upload_id}
+    await asyncio.sleep(PAGE_DELAY)
+    body = await _site_request("GET", "/upload/file/info", info)
+    if body.get("status") != "OK" or parse_form(f'<form action="x">{body.get("html") or ""}</form>')[1].get("uploadId") != upload_id:
+        raise BuxferError("Buxfer didn't accept the staged file: " + str(body.get("mesg") or "no reason given").strip()
+                          + "; nothing was imported")
+    return upload_id

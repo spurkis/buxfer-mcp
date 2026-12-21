@@ -8,6 +8,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import sys
 
 import httpx
@@ -1624,6 +1625,159 @@ async def tx_delete_splits(transaction_id: str) -> str:
         logger.error(f"Error removing splits: {e}")
         return f"❌ Error: {str(e)}"
 
+
+# === UPLOAD: a statement file into one account, on the website ===
+
+UPLOAD_TYPES = ("auto", "ofx", "qfx", "csv", "qif", "iif", "json")
+UPLOAD_MAX = 5 * 1024 * 1024
+CSV_COLUMNS = {"date": "1", "description": "2", "amount": "3", "tags": "4", "debit": "5", "credit": "6",
+               "balance": "7", "type": "8", "memo": "9", "ignore": "-1", "": "-1"}
+CSV_NAMES = {v: k for k, v in CSV_COLUMNS.items() if k}
+
+def read_statement(file_path, content, file_name):
+    """(name, bytes) of the statement, from a path on this computer or from the text given."""
+    if file_path and content:
+        raise ValueError("Give file_path or content, not both")
+    if file_path:
+        path = os.path.expanduser(file_path)
+        if not os.path.isfile(path):
+            raise ValueError(f"No file at {file_path} on the computer running the Buxfer server")
+        if os.path.getsize(path) > UPLOAD_MAX:
+            raise ValueError("The file is over 5 MB")
+        with open(path, "rb") as fh:
+            return os.path.basename(path), fh.read()
+    if content:
+        data = content.encode("utf-8")
+        if len(data) > UPLOAD_MAX:
+            raise ValueError("The content is over 5 MB")
+        if not file_name:
+            raise ValueError("Give file_name (e.g. statement.ofx) with content, so Buxfer knows the format")
+        return os.path.basename(file_name), data
+    raise ValueError("Give file_path (a file on the computer running the Buxfer server) or content")
+
+def date_format_hint(html):
+    """Buxfer's date-format control when it isn't a plain select: the HTML around it, for diagnosis."""
+    html = html or ""
+    i = html.find("dateFormat")
+    if i < 0:
+        return " (no date-format control found)"
+    snippet = re.sub(r"\s+", " ", html[max(0, i - 300): i + 900])
+    return f" (date-format control, raw: {buxfer_apix._redact(snippet, 1200)!r})"
+
+
+def csv_map_lines(fields):
+    cols = sorted((int(k[6:]), v) for k, v in fields.items() if k.startswith("field-") and k[6:].isdigit())
+    return [f"column {n + 1}: {CSV_NAMES.get(str(v), v) or '(not set)'}" for n, v in cols]
+
+async def website_upload(account_id, account_name, upload_type, file_path, content, file_name, csv_columns, date_format):
+    if account_name:
+        if account_id:
+            raise ValueError("Give account_id or account_name, not both")
+        account_id = str(find_by_name(await buxfer_apix.fetch_items("accounts"), account_name, "account"))
+    if not account_id:
+        raise ValueError("Give account_id or account_name: the account the statement belongs to")
+    kind = (upload_type or "auto").lower()
+    if kind not in UPLOAD_TYPES:
+        raise ValueError(f"upload_type must be one of {', '.join(UPLOAD_TYPES)}")
+    if kind == "qfx":
+        kind = "ofx"
+    name, data = read_statement(file_path, content, file_name)
+    is_csv = kind == "csv" or (kind == "auto" and name.lower().endswith(".csv"))
+    columns = [c.strip().lower() for c in csv_columns.split(",")] if csv_columns else []
+    bad = [c for c in columns if c not in CSV_COLUMNS]
+    if bad:
+        raise ValueError(f"csv_columns: unknown {', '.join(repr(b) for b in bad)}; use {', '.join(k for k in CSV_COLUMNS if k)}")
+    if columns and not is_csv:
+        raise ValueError("csv_columns only applies to CSV files")
+    await check_policy({account_id})
+
+    before = await buxfer_apix.fetch_total({"accountId": account_id})
+    upload_id = await buxfer_apix.upload_file(name, data)
+    await asyncio.sleep(WRITE_DELAY)
+    token, action, fields = await buxfer_apix.get_form("/upload", {"accountId": account_id})
+    if action != "/w/upload" or "uploadId" in fields and fields["uploadId"]:
+        raise buxfer_apix.BuxferError("Buxfer's upload dialog wasn't as expected; nothing was imported")
+    if str(fields.get("accountId")) != str(account_id):
+        raise buxfer_apix.BuxferError("Buxfer's upload dialog is for another account; nothing was imported")
+    fields = {k: v for k, v in fields.items() if k}
+    fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
+    if is_csv:
+        # A saved map makes Buxfer skip the column map and can import nothing; always see it
+        fields.pop("shouldUsePreviousFieldMap", None)
+    fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
+    try:
+        body = await buxfer_apix.post_form_body(action, token, fields)
+    except buxfer_apix.BuxferError as e:
+        raise buxfer_apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
+    map_action, mapping = buxfer_apix.parse_form(body.get("html"))
+    if is_csv and not any(k.startswith("field-") for k in mapping):
+        # Buxfer didn't ask for a column map; say what it answered so the flow can be fixed
+        script = buxfer_apix._redact(str(body.get("script") or ""))[:300]
+        logger.info("CSV upload: no column map in Buxfer's reply")
+        form_path = (map_action or "none").split("?")[0]  # the query holds an auth token: never show it
+        csv_note = (f"\nℹ️ Buxfer didn't ask for a CSV column map. Its reply: form {form_path} "
+                    f"with fields {', '.join(sorted(k for k in mapping if k and k != '__authToken')) or 'none'}"
+                    + (f"; script {script!r}" if script else "") + ".")
+    else:
+        csv_note = ""
+    if any(k.startswith("field-") for k in mapping):
+        # CSV: Buxfer asks how to read the columns
+        formats = buxfer_apix.parse_form_options(body.get("html")).get("dateFormat", [])
+        labels = {v: (l or v) for v, l in formats}
+        if not columns:
+            return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
+                    + "\n".join(f"• {line}" for line in csv_map_lines(mapping))
+                    + f"\n• date format: {labels.get(mapping.get('dateFormat')) or ('(not set)' if labels else mapping.get('dateFormat') or '?')}"
+                    + (f" (choices: {', '.join(labels.values())})" if labels else date_format_hint(body.get("html"))) + "\n\n"
+                    "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
+                    "and date_format (one of the choices) if it's wrong.")
+        n_cols = len([k for k in mapping if k.startswith("field-")])
+        if len(columns) != n_cols:
+            raise ValueError(f"csv_columns names {len(columns)} columns, but the file has {n_cols}; nothing was imported")
+        for n, c in enumerate(columns):
+            mapping[f"field-{n}"] = CSV_COLUMNS[c]
+        if not date_format and formats and mapping.get("dateFormat") not in labels:
+            raise ValueError(f"Buxfer can't tell the dates' format: give date_format, one of {', '.join(labels.values())}; nothing was imported")
+        if date_format:
+            match = [v for v, l in formats if date_format.strip().lower() in (v.lower(), (l or "").lower())]
+            if formats and not match:
+                raise ValueError(f"date_format {date_format!r} isn't one of Buxfer's: {', '.join(labels.values())}; nothing was imported")
+            mapping["dateFormat"] = match[0] if match else date_format
+        mapping = {k: v for k, v in mapping.items() if k}
+        mapping.pop("shouldCreateReminder", None)
+        mapping.update({"accountId": str(account_id), "uploadId": upload_id})
+        await asyncio.sleep(WRITE_DELAY)
+        body = await buxfer_apix.post_form_body(action, body.get("authToken") or token, mapping)
+    await asyncio.sleep(WRITE_DELAY)
+    after = await buxfer_apix.fetch_total({"accountId": account_id})
+    added = after - before
+    msg = str(body.get("mesg") or "").strip()
+    text = f"✅ Uploaded {name} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
+    if msg:
+        text += f"\nBuxfer says: {msg}"
+    text += csv_note
+    text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with txTransactions."
+    return text
+
+@mcp.tool(name="txUpload", title="Upload a statement", annotations=WRITE)
+async def tx_upload(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
+    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+    logger.info("Uploading a statement")
+    try:
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_upload(account_id, account_name, upload_type, file_path, content,
+                                                file_name, csv_columns, date_format), "website")
+    except buxfer_apix.SessionError as e:
+        return f"🔒 {e}"
+    except write_policy.PolicyError as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error uploading a statement: {e}")
+        return f"❌ Error: {str(e)}"
+
 # === WEBSITE SESSION (website API) ===
 
 def format_rule(rule):
@@ -1722,10 +1876,11 @@ async def tx_set_session(clear: bool = False) -> str:
 TOKEN_HELP = "see the README, 'Save your API token'"
 
 async def token_status():
-    """One line on the API token used by the other tools: present, where from, and valid."""
+    """One line on the API token (the public-API fallback): present, where from, and valid."""
     source = credentials.token_source()
     if not source:
-        return f"⚠️ No Buxfer API token, so the other Buxfer tools won't work ({TOKEN_HELP})."
+        return ("ℹ️ No Buxfer API token. That's fine while you're signed in: every tool uses the website session. "
+                f"The token is only a fallback for when the session has expired ({TOKEN_HELP}).")
     try:
         await make_buxfer_request("GET", "tags")
     except Exception:
@@ -1740,9 +1895,9 @@ if __name__ == "__main__":
     
     credentials.migrate_token_from_env()
     if not credentials.get_token():
-        logger.warning("No Buxfer API token - the public-API tools will report an error")
+        logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
     if not credentials.get_session():
-        logger.info("No Buxfer website session - txRules and transaction details need txSetSession")
+        logger.info("No Buxfer website session - reads fall back to the public API; writes need txSetSession")
     
     try:
         mcp.run(transport='stdio')
