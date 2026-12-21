@@ -10,13 +10,10 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
-import write_policy
+from buxfer_mcp import apix, credentials, write_policy, writes, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
-RF, RA = buxfer_server.RuleFilter, buxfer_server.RuleAction
+RF, RA = tools.rules.RuleFilter, tools.rules.RuleAction
 
 
 def run(coro):
@@ -87,12 +84,12 @@ class Site:
 
     def call(self, coro_fn, *args, **kwargs):
         ps = [patch.object(credentials, "get_session", return_value="s=1"),
-              patch.object(buxfer_apix, "fetch_items", self.fetch_items),
-              patch.object(buxfer_apix, "fetch_rules", self.fetch_rules),
-              patch.object(buxfer_apix, "get_form", self.get_form),
-              patch.object(buxfer_apix, "get_form_page", self.get_form_page),
-              patch.object(buxfer_apix, "post_form", self.post_form),
-              patch.object(buxfer_server, "WRITE_DELAY", 0)]
+              patch.object(apix, "fetch_items", self.fetch_items),
+              patch.object(apix, "fetch_rules", self.fetch_rules),
+              patch.object(apix, "get_form", self.get_form),
+              patch.object(apix, "get_form_page", self.get_form_page),
+              patch.object(apix, "post_form", self.post_form),
+              patch.object(writes, "WRITE_DELAY", 0)]
         for p in ps:
             p.start()
         try:
@@ -130,22 +127,22 @@ def test_tag_policy_patterns(monkeypatch):
 
 def test_create_tag_under_a_parent():
     site = Site()
-    out = site.call(buxfer_server.save_tag, name="Sample/ New")
+    out = site.call(tools.tags.save_tag, name="Sample/ New")
     assert site.posts == [("/w/tag/add", {"name": "New", "parentTagName": "Sample"})]
     assert out.startswith("✅ Created tag 'Sample / New' (ID 901)")
 
 
 def test_create_tag_checks_names_and_parents():
     site = Site()
-    assert "comma" in site.call(buxfer_server.save_tag, name="A, B")
-    assert "No parent tag named 'Nope'" in site.call(buxfer_server.save_tag, name="Nope / New")
-    assert "already exists" in site.call(buxfer_server.save_tag, name="sample / sub")
+    assert "comma" in site.call(tools.tags.save_tag, name="A, B")
+    assert "No parent tag named 'Nope'" in site.call(tools.tags.save_tag, name="Nope / New")
+    assert "already exists" in site.call(tools.tags.save_tag, name="sample / sub")
     assert site.posts == []
 
 
 def test_rename_and_move_tag():
     site = Site()
-    out = site.call(buxfer_server.save_tag, name="Sample / Sub", new_name="Other / Moved")
+    out = site.call(tools.tags.save_tag, name="Sample / Sub", new_name="Other / Moved")
     assert site.posts[0][1] == {"id": "2", "newName": "Moved", "parentTagName": "Other"}
     assert "Renamed tag 'Sample / Sub' to 'Other / Moved' (ID 2)" in out
 
@@ -153,23 +150,23 @@ def test_rename_and_move_tag():
 def test_tag_policy_blocks_live_tags(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
     site = Site()
-    assert site.call(buxfer_server.save_tag, name="Other / New").startswith("🔒")
-    assert site.call(buxfer_server.save_tag, tag_id="2", new_name="Other / Sub").startswith("🔒")
-    assert site.call(buxfer_server.delete_tags, "Other").startswith("🔒")
+    assert site.call(tools.tags.save_tag, name="Other / New").startswith("🔒")
+    assert site.call(tools.tags.save_tag, tag_id="2", new_name="Other / Sub").startswith("🔒")
+    assert site.call(tools.tags.delete_tags, "Other").startswith("🔒")
     assert site.posts == []
 
 
 def test_writes_off_blocks_tags(monkeypatch):
     monkeypatch.delenv("BUXFER_WRITES")
     site = Site()
-    assert "BUXFER_WRITES" in site.call(buxfer_server.save_tag, name="Sample / New") and site.posts == []
+    assert "BUXFER_WRITES" in site.call(tools.tags.save_tag, name="Sample / New") and site.posts == []
 
 
 def test_delete_tag_with_children_is_refused_unless_both_go():
     site = Site()
-    assert "has tags under it" in site.call(buxfer_server.delete_tags, "Sample")
+    assert "has tags under it" in site.call(tools.tags.delete_tags, "Sample")
     ctx, asked = fake_ctx()
-    out = site.call(buxfer_server.delete_tags, "Sample, Sample / Sub", ctx)
+    out = site.call(tools.tags.delete_tags, "Sample, Sample / Sub", ctx)
     assert [p[1]["id"] for p in site.posts] == ["2", "1"]  # children first
     assert out.startswith("🗑️ Deleted 2 tags") and "budgets are deleted" in asked[0]
 
@@ -177,7 +174,7 @@ def test_delete_tag_with_children_is_refused_unless_both_go():
 def test_delete_tags_not_confirmed():
     site = Site()
     ctx, _ = fake_ctx(confirm=False)
-    out = site.call(buxfer_server.delete_tags, "Sample / Sub, Other", ctx)
+    out = site.call(tools.tags.delete_tags, "Sample / Sub, Other", ctx)
     assert out.startswith("🛑") and site.posts == []
 
 
@@ -185,7 +182,7 @@ def test_delete_tags_not_confirmed():
 
 def test_create_rule_maps_names_and_reads_back():
     site = Site()
-    out = site.call(buxfer_server.save_rule,
+    out = site.call(tools.rules.save_rule,
                     [RF(field="description", match="phrase", value="SHOP"), RF(field="account", value="Sample Account")],
                     [RA(action="tag_add", value="sample / sub"), RA(action="status_edit", value="Pending")])
     action, f = site.posts[0]
@@ -199,27 +196,27 @@ def test_create_rule_maps_names_and_reads_back():
 def test_rule_needs_an_allowed_account_filter_when_accounts_are_limited(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
     site = Site()
-    out = site.call(buxfer_server.save_rule, [RF(field="description", value="SHOP")], [RA(action="tag_add", value="Sample")])
+    out = site.call(tools.rules.save_rule, [RF(field="description", value="SHOP")], [RA(action="tag_add", value="Sample")])
     assert out.startswith("🔒") and "account = ..." in out
-    out = site.call(buxfer_server.save_rule, [RF(field="account", value="Live Account")], [RA(action="tag_add", value="Sample")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="Live Account")], [RA(action="tag_add", value="Sample")])
     assert out.startswith("🔒") and site.posts == []
-    out = site.call(buxfer_server.save_rule, [RF(field="account", value="Sample Account")], [RA(action="tag_add", value="Sample")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="Sample Account")], [RA(action="tag_add", value="Sample")])
     assert out.startswith("✅")
 
 
 def test_rule_tags_must_be_allowed(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
     site = Site()
-    out = site.call(buxfer_server.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Other")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Other")])
     assert out.startswith("🔒") and site.posts == []
 
 
 def test_replace_rule_checks_the_old_rule_too(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site()
-    out = site.call(buxfer_server.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")], rule_id="501")
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")], rule_id="501")
     assert out.startswith("🔒") and site.posts == []  # 501 isn't limited to an allowed account
-    out = site.call(buxfer_server.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")],
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")],
                     rule_id="500", apply_to_past=True)
     assert site.posts[0][1]["id"] == "500" and site.posts[0][1]["applyRule"] == "on"
     assert out.startswith("✅ Replaced rule 500. It was also applied")
@@ -227,11 +224,11 @@ def test_replace_rule_checks_the_old_rule_too(monkeypatch):
 
 def test_rule_input_errors():
     site = Site()
-    assert "at least one filter" in site.call(buxfer_server.save_rule, [], [RA(action="tag_add", value="Sample")])
-    assert "No tag named" in site.call(buxfer_server.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Nope")])
-    assert "isn't one of Buxfer's choices" in site.call(buxfer_server.save_rule, [RF(field="account", value="11")],
+    assert "at least one filter" in site.call(tools.rules.save_rule, [], [RA(action="tag_add", value="Sample")])
+    assert "No tag named" in site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Nope")])
+    assert "isn't one of Buxfer's choices" in site.call(tools.rules.save_rule, [RF(field="account", value="11")],
                                                         [RA(action="status_edit", value="Maybe")])
-    assert "No rule with id 9" in site.call(buxfer_server.save_rule, [RF(field="account", value="11")],
+    assert "No rule with id 9" in site.call(tools.rules.save_rule, [RF(field="account", value="11")],
                                             [RA(action="tag_add", value="Sample")], rule_id="9")
     assert site.posts == []
 
@@ -239,8 +236,8 @@ def test_rule_input_errors():
 def test_delete_rules(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site()
-    assert site.call(buxfer_server.delete_rules, "501").startswith("🔒")
-    assert "No rule with id 9" in site.call(buxfer_server.delete_rules, "500, 9")
+    assert site.call(tools.rules.delete_rules, "501").startswith("🔒")
+    assert "No rule with id 9" in site.call(tools.rules.delete_rules, "500, 9")
     assert site.posts == []
-    out = site.call(buxfer_server.delete_rules, "500")
+    out = site.call(tools.rules.delete_rules, "500")
     assert site.posts == [("/w/rule/delete", {"id": "500"})] and out.startswith("🗑️ Deleted 1 rule")

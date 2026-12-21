@@ -1,6 +1,6 @@
 # Buxfer MCP: design
 
-Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is in [website-api.md](website-api.md).
+Status: agreed, 2026-12-19. How Buxfer's website API works, route by route, is in [website-api.md](website-api.md); how it is tested is in [testing.md](testing.md).
 
 ## Scope
 
@@ -157,6 +157,11 @@ Because the public API only supports a small subset of actions users need. Linki
 - **Splits add up.** `split_transaction` refuses pieces that don't add up to the transaction's amount (expenses negative), so Buxfer never keeps a remainder. It splits expenses, income and refunds, not transfers.
 - **Check everything before deleting.** `delete_transactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
 - **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
+  - Updates come first: setting the missing account on an existing one-sided transfer is the risky step. Checking before a new transfer is created is worth doing but lower priority, since most duplicates arrive from synced bank imports, which Buxfer rules partly handle.
+  - Matching is fuzzy, as the two sides rarely look identical (see the transfer gotcha in [website-api.md](website-api.md)): a shared code in the descriptions, dates a few days apart. Amounts that differ (a fee, a currency exchange) are not matched.
+  - The server warns and returns the likely match; the caller decides. No search filter for one-sided transfers: a search by account already returns both sides.
+  - Duplicates that a bank sync creates on its own are for the bookkeeping workflow and a person to fix, not the server.
+- **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of default lists, so a write with such a date says it won't show in lists until the date is near (or a date range reaches it).
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.
@@ -204,7 +209,7 @@ There are two independent credentials:
 
 A write tool by the connector naming standard: it creates or replaces the website session.
 
-1. The tool starts `buxfer_login.py` as a separate process (so the MCP stdio stream is never touched).
+1. The tool starts `login.py` as a separate process (so the MCP stdio stream is never touched).
 2. That script uses Playwright to open a visible browser window (Playwright's Chromium if installed, since it has no auto-updater for macOS App Management to block; then the default browser if Chromium-based, found by `default_browser.py`; then Chrome; then Edge) on `https://www.buxfer.com/login`, in a fresh, temporary profile.
 3. The person signs in, including any captcha or MFA.
 4. The script polls `GET /apix/session` with the window's cookies until it returns a user id (up to 5 minutes), then saves the `buxfer.com` cookies as one `Cookie` header in the keyring and closes the window.

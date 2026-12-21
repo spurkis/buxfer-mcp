@@ -1,0 +1,34 @@
+"""
+Simple Buxfer MCP Server - Manage your Buxfer transactions and accounts
+
+The tools are in tools/, one module per kind of Buxfer data; this module starts the server.
+"""
+import sys
+
+from . import credentials, tools
+from .app import logger, mcp
+from .version import __version__
+
+# Importing tools registers every tool with mcp.
+__all__ = ["main", "mcp", "tools"]
+
+
+# === SERVER STARTUP ===
+def main():
+    """Run the server on stdio (Claude Desktop starts it this way)."""
+    logger.info(f"Starting Buxfer MCP server {__version__}...")
+    
+    credentials.migrate_token_from_env()
+    if not credentials.get_token():
+        logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
+    if not credentials.get_session():
+        logger.info("No Buxfer website session - reads fall back to the public API; writes need sign_in")
+    
+    try:
+        mcp.run(transport='stdio')
+    except Exception as e:
+        logger.error(f"Server error: {e}", exc_info=True)
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

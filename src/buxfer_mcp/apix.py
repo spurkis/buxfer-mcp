@@ -10,8 +10,8 @@ from html.parser import HTMLParser
 
 import httpx
 
-import credentials
-from version import USER_AGENT
+from . import credentials
+from .version import USER_AGENT
 
 SITE = "https://www.buxfer.com"
 APIX_BASE = f"{SITE}/apix"

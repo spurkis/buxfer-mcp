@@ -1,6 +1,6 @@
 # Buxfer website API (`/apix`, `/w/...`)
 
-Observed 2026-12-17 from Buxfer's own web app while signed in, using GET requests only. Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
+Observed 2026-12-17 to 2026-12-21 from Buxfer's own web app while signed in: reads first, then writes on test accounts and test tags only (see [testing.md](testing.md), which also lists what is not yet tested). Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
 
 ## Two APIs
 
@@ -55,7 +55,7 @@ Measured limits (Buxfer doesn't publish them):
 
 - `memo`: at most 1,000 characters ("Memo can't be longer than 1000 characters.").
 - `description`: 5,000 characters saved whole; blank is accepted.
-- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; dates more than 30 days ahead save but drop out of default lists.
+- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; dates more than 30 days ahead save, but the default date filter hides them (year 3000 saves, and shows only when a date range reaches it).
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
 - Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (`toAccountId` reads back as `0`). With neither: "Accounts entered for the transfer are identical".
 
@@ -90,7 +90,7 @@ Both are the transaction list's check boxes and action buttons, and both post to
 
 - `/apix/tags` returns every tag in one page (`navStart` is ignored). Each has `id`, `name` (full path), `relativeName` and `parentId`.
 - Add: `GET /tag/add?__mode=async`, then `POST /w/tag/add?__mode=async` with `name`, `parentTagName` and `__authToken`.
-- Names: at most 100 characters (the part under the parent; "Tag name can not be longer than 100 characters"). A comma or a double quote is refused with a clear message. ASCII punctuation is accepted.
+- Names: at most 100 characters (the part under the parent; "Tag name can not be longer than 100 characters"). A comma or a double quote is refused with a clear message. Other ASCII punctuation, including `\`, is accepted.
 - **A slash is accepted inside a name**: `A/B` or even `A / B` becomes one tag, not a nested pair, although `tagNames` on a transaction reads ` / ` as nesting. A write tool should refuse `/` in a name.
 - **Emoji cut the name**: the name is stored only up to the first 4-byte character (emoji), so everything after it is lost; accented and CJK characters are kept. A write tool should refuse such characters rather than let the name be cut.
 - Edit: `GET /tag/edit?id=` returns a form with `id`, `newName` (the part under the parent) and `parentTagName`; `POST /w/tag/edit?__mode=async` renames it. Changing `parentTagName` moves it (sent, not yet checked).
@@ -146,7 +146,7 @@ The search box and the advanced search both load the transaction list, and `/api
 - Create: a five-step wizard at `/budget/add` (`inputType` expense or income, `tagName`, `periodUnit` 2 month, `fortnight`, 1 week, 3 year or `never` for once, `budgetedAmount`, optional `accountId`); the last step posts all of them with `startDate` and `isRolledOver` to `POST /w/budget/save?__mode=async`. The new budget id is not returned.
 - Details: `GET /budget/edit?tagId=` lists the tag's budgets with links that carry the budget `id`, `eventId` and `eventDate`.
 - Edit: `GET /budget/edit?id=&eventId=&eventDate=&editMode=schedule_future` returns the form (`budgetId`, `eventDate`, `originalPeriodUnit`, `editMode`, `tagId`, `inputType`, `budgetedAmount`, `accountId`, `startDate`, `periodUnit`, `periodSize`, `customPeriodUnit`, `stopDate`); post it to `/w/budget/save`. **`isRolledOver` (`on` or `off`) is required**: without it the save fails with a generic error.
-- Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budgets.
+- Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budgets. Changing a budget's account was sent but not checked.
 
 ## Sync (website)
 
