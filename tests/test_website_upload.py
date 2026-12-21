@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, writes
+from buxfer_mcp import apix, credentials, writes, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -66,7 +66,7 @@ class Site:
         for p in ps:
             p.start()
         try:
-            return run(server.upload_statement(**kwargs))
+            return run(tools.upload.upload_statement(**kwargs))
         finally:
             for p in reversed(ps):
                 p.stop()
