@@ -5,6 +5,7 @@ change only breaks the tools that use it.
 """
 import asyncio
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 import httpx
@@ -208,11 +209,22 @@ def parse_form(html):
     return p.action, p.fields
 
 
+_DROPDOWN_RE = re.compile(r'<div name="([^"]+)"[^>]*class="[^"]*UIDropdown')
+_DROPDOWN_OPTION_RE = re.compile(r'class="dropdownOption realOption" value="([^"]*)"><div class="optionValue">([^<]*)<')
+
+
 def parse_form_options(html):
-    """{select name: [(value, label)]} of the first form in html."""
+    """{field name: [(value, label)]} for the selects and Buxfer's own dropdowns (<div class="UIDropdown">)."""
+    html = html or ""
     p = _FormParser()
-    p.feed(html or "")
-    return {k: [tuple(o) for o in v] for k, v in p.options.items()}
+    p.feed(html)
+    options = {k: [tuple(o) for o in v] for k, v in p.options.items()}
+    starts = [(m.start(), m.group(1)) for m in _DROPDOWN_RE.finditer(html)] + [(len(html), None)]
+    for (start, name), (end, _) in zip(starts, starts[1:]):
+        found = [(unescape(v), unescape(l).strip()) for v, l in _DROPDOWN_OPTION_RE.findall(html, start, end)]
+        if found:
+            options[name] = found
+    return options
 
 
 def _site_headers(cookie):

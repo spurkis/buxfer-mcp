@@ -1727,7 +1727,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         if not columns:
             return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
                     + "\n".join(f"• {line}" for line in csv_map_lines(mapping))
-                    + f"\n• date format: {labels.get(mapping.get('dateFormat'), mapping.get('dateFormat') or '?')}"
+                    + f"\n• date format: {labels.get(mapping.get('dateFormat')) or ('(not set)' if labels else mapping.get('dateFormat') or '?')}"
                     + (f" (choices: {', '.join(labels.values())})" if labels else date_format_hint(body.get("html"))) + "\n\n"
                     "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
                     "and date_format (one of the choices) if it's wrong.")
@@ -1736,6 +1736,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             raise ValueError(f"csv_columns names {len(columns)} columns, but the file has {n_cols}; nothing was imported")
         for n, c in enumerate(columns):
             mapping[f"field-{n}"] = CSV_COLUMNS[c]
+        if not date_format and formats and mapping.get("dateFormat") not in labels:
+            raise ValueError(f"Buxfer can't tell the dates' format: give date_format, one of {', '.join(labels.values())}; nothing was imported")
         if date_format:
             match = [v for v, l in formats if date_format.strip().lower() in (v.lower(), (l or "").lower())]
             if formats and not match:
