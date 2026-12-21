@@ -149,7 +149,7 @@ def fake_ctx(supports=True, confirm=True):
 def test_bulk_edit_changes_only_given_fields_and_reads_back():
     site = Site([txn(7), txn(8)])
     ctx, asked = fake_ctx()
-    out = site.call(server.edit_transactions, "7,8", memo="note", tags_to_add="sample / child",
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", tags_to_add="sample / child",
                     tags_to_remove="other", ctx=ctx)
     [(action, fields)] = site.posts
     assert action == "/w/transaction/bulk/action" and fields["bulkSelectedTids"] == "7,8"
@@ -161,14 +161,14 @@ def test_bulk_edit_changes_only_given_fields_and_reads_back():
 
 def test_bulk_edit_reports_what_did_not_read_back():
     site = Site([txn(7), txn(8)], apply=False)
-    out = site.call(server.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
     assert out.startswith("⚠️ Changed 2 transactions, but 2 didn't read back as asked")
     assert "memo: asked for 'note'" in out and "tag 'Sample' wasn't added" in out
 
 
 def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
     site = Site([txn(7), txn(8, isSplit=True)])
-    out = site.call(server.edit_transactions, "7,8,9", memo="x")
+    out = site.call(tools.bulk.edit_transactions, "7,8,9", memo="x")
     assert site.posts == [] and out.startswith("❌ Nothing was changed")
     assert "8: part of a split" in out and "9: not found" in out
 
@@ -176,7 +176,7 @@ def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
 def test_bulk_edit_checks_the_policy(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site([txn(7), txn(8, account=12)])
-    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
     assert site.posts == [] and out.startswith("🔒") and "account 12" in out
 
 
@@ -189,19 +189,19 @@ def test_bulk_edit_checks_the_policy(monkeypatch):
 ])
 def test_bulk_edit_refuses_bad_input(kwargs, message):
     site = Site([txn(7)])
-    out = site.call(server.edit_transactions, "7", **kwargs)
+    out = site.call(tools.bulk.edit_transactions, "7", **kwargs)
     assert message in out and site.posts == []
 
 
 def test_bulk_edit_stops_if_the_form_is_for_other_transactions():
     site = Site([txn(7), txn(8)], bulk_tids="7,8,9")
-    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
     assert site.posts == [] and "other transactions" in out
 
 
 def test_bulk_edit_not_confirmed():
     site = Site([txn(7), txn(8)])
-    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx(confirm=False)[0])
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="x", ctx=fake_ctx(confirm=False)[0])
     assert site.posts == [] and "nothing was changed" in out
 
 
