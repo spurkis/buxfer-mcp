@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials
+from buxfer_mcp import apix, server, credentials, writes
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -62,7 +62,7 @@ class Site:
               patch.object(apix, "get_form", self.get_form),
               patch.object(apix, "post_form_body", self.post_form_body),
               patch.object(apix, "PAGE_DELAY", 0),
-              patch.object(server, "WRITE_DELAY", 0)]
+              patch.object(writes, "WRITE_DELAY", 0)]
         for p in ps:
             p.start()
         try:

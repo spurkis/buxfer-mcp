@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, write_policy, public_api
+from buxfer_mcp import apix, server, credentials, write_policy, public_api, writes
 
 
 def run(coro):
@@ -238,7 +238,7 @@ def test_create_finds_the_new_transaction(policy):
     policy("on", "11")
     new = web_txn(i=8, description="New thing", memo="m", tagNames=["Home / Repairs"], totalAmount=12.5)
     site = FakeSite(None, new, listing=[[web_txn()], [web_txn(), new]])
-    with patch.object(server, "read_url", AsyncMock(return_value="https://example.com/r")):
+    with patch.object(writes, "read_url", AsyncMock(return_value="https://example.com/r")):
         out = call(site, description="New thing", amount="12.50", account_id="11", tags="home / repairs",
                    memo="m", url="https://example.com/r", date="2026-12-19")
     p = site.posted
@@ -252,7 +252,7 @@ def test_create_income_puts_account_on_the_to_side(policy):
     policy("on", "11")
     new = web_txn(i=8, description="Rent", transactionType="income")
     site = FakeSite(None, new, listing=[[], [new]])
-    with patch.object(server, "read_url", AsyncMock(return_value="")):
+    with patch.object(writes, "read_url", AsyncMock(return_value="")):
         call(site, description="Rent", amount="4", account_id="11", transaction_type="income")
     assert site.posted["toAccountId"] == "11" and site.posted["fromAccountId"] == "" and site.posted["transType"] == "4"
 
