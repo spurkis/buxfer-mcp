@@ -10,9 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
+from buxfer_mcp import apix, server, credentials
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -32,7 +30,7 @@ def txn(i, account=11, **extra):
 def split_form(tid, rows=(), top_type="3:-", amount="10"):
     f = {"tid": str(tid), "transactionDate": "19 Dec", "transaction-type": top_type, "transaction-amount": amount,
          "description": f"Txn {tid}", "tags": "Other"}
-    for i in range(buxfer_server.SPLIT_ROWS):
+    for i in range(server.SPLIT_ROWS):
         f.update({f"date-{i}": "19 Dec", f"transaction-{i}-type": top_type, f"transaction-{i}-amount": "",
                   f"desc-{i}": "", f"tags-{i}": ""})
     for i, (code, amt, desc, tags, pid) in enumerate(rows):
@@ -109,20 +107,20 @@ class Site:
             tid = fields["tid"]
             self.splits[tid] = [self.piece(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
                                            fields[f"desc-{i}"], fields[f"tags-{i}"], fields.get(f"parentTid-{i}", ""))
-                                for i in range(buxfer_server.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
+                                for i in range(server.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
         elif action == "/w/split/remove":
             self.splits.pop(fields["tid"], None)
         return ""
 
     def patches(self):
         return [patch.object(credentials, "get_session", return_value="s=1"),
-                patch.object(buxfer_apix, "fetch_transaction", self.fetch_transaction),
-                patch.object(buxfer_apix, "fetch_items", self.fetch_items),
-                patch.object(buxfer_apix, "get_form", self.get_form),
-                patch.object(buxfer_apix, "post_for_form", self.post_for_form),
-                patch.object(buxfer_apix, "post_form", self.post_form),
-                patch.object(buxfer_apix, "PAGE_DELAY", 0),
-                patch.object(buxfer_server, "WRITE_DELAY", 0)]
+                patch.object(apix, "fetch_transaction", self.fetch_transaction),
+                patch.object(apix, "fetch_items", self.fetch_items),
+                patch.object(apix, "get_form", self.get_form),
+                patch.object(apix, "post_for_form", self.post_for_form),
+                patch.object(apix, "post_form", self.post_form),
+                patch.object(apix, "PAGE_DELAY", 0),
+                patch.object(server, "WRITE_DELAY", 0)]
 
     def call(self, fn, *args, **kwargs):
         ps = self.patches()
@@ -151,7 +149,7 @@ def fake_ctx(supports=True, confirm=True):
 def test_bulk_edit_changes_only_given_fields_and_reads_back():
     site = Site([txn(7), txn(8)])
     ctx, asked = fake_ctx()
-    out = site.call(buxfer_server.edit_transactions, "7,8", memo="note", tags_to_add="sample / child",
+    out = site.call(server.edit_transactions, "7,8", memo="note", tags_to_add="sample / child",
                     tags_to_remove="other", ctx=ctx)
     [(action, fields)] = site.posts
     assert action == "/w/transaction/bulk/action" and fields["bulkSelectedTids"] == "7,8"
@@ -163,14 +161,14 @@ def test_bulk_edit_changes_only_given_fields_and_reads_back():
 
 def test_bulk_edit_reports_what_did_not_read_back():
     site = Site([txn(7), txn(8)], apply=False)
-    out = site.call(buxfer_server.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
+    out = site.call(server.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
     assert out.startswith("⚠️ Changed 2 transactions, but 2 didn't read back as asked")
     assert "memo: asked for 'note'" in out and "tag 'Sample' wasn't added" in out
 
 
 def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
     site = Site([txn(7), txn(8, isSplit=True)])
-    out = site.call(buxfer_server.edit_transactions, "7,8,9", memo="x")
+    out = site.call(server.edit_transactions, "7,8,9", memo="x")
     assert site.posts == [] and out.startswith("❌ Nothing was changed")
     assert "8: part of a split" in out and "9: not found" in out
 
@@ -178,7 +176,7 @@ def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
 def test_bulk_edit_checks_the_policy(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site([txn(7), txn(8, account=12)])
-    out = site.call(buxfer_server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
     assert site.posts == [] and out.startswith("🔒") and "account 12" in out
 
 
@@ -191,30 +189,30 @@ def test_bulk_edit_checks_the_policy(monkeypatch):
 ])
 def test_bulk_edit_refuses_bad_input(kwargs, message):
     site = Site([txn(7)])
-    out = site.call(buxfer_server.edit_transactions, "7", **kwargs)
+    out = site.call(server.edit_transactions, "7", **kwargs)
     assert message in out and site.posts == []
 
 
 def test_bulk_edit_stops_if_the_form_is_for_other_transactions():
     site = Site([txn(7), txn(8)], bulk_tids="7,8,9")
-    out = site.call(buxfer_server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
+    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx()[0])
     assert site.posts == [] and "other transactions" in out
 
 
 def test_bulk_edit_not_confirmed():
     site = Site([txn(7), txn(8)])
-    out = site.call(buxfer_server.edit_transactions, "7,8", memo="x", ctx=fake_ctx(confirm=False)[0])
+    out = site.call(server.edit_transactions, "7,8", memo="x", ctx=fake_ctx(confirm=False)[0])
     assert site.posts == [] and "nothing was changed" in out
 
 
 # === split_transaction ===
 
-P = buxfer_server.SplitPiece
+P = server.SplitPiece
 
 
 def test_split_fills_the_form_and_reads_back():
     site = Site([txn(7)])
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4.00", description="Part", tags="Other")])
+    out = site.call(server.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4.00", description="Part", tags="Other")])
     [(action, f)] = site.posts
     assert action == "/w/transaction/split" and f["tid"] == "7"
     assert (f["transaction-0-amount"], f["desc-0"], f["tags-0"], f["transaction-0-type"]) == ("6.00", "Txn 7", "Sample", "3:-")
@@ -225,7 +223,7 @@ def test_split_fills_the_form_and_reads_back():
 
 def test_split_mixes_types_when_they_add_up():
     site = Site([txn(7)])
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="12"), P(amount="2", transaction_type="refund")])
+    out = site.call(server.split_transaction, "7", [P(amount="12"), P(amount="2", transaction_type="refund")])
     assert site.posts and site.posts[0][1]["transaction-1-type"] == "9:+" and out.startswith("✅")
 
 
@@ -238,13 +236,13 @@ def test_split_mixes_types_when_they_add_up():
 ])
 def test_split_refuses_bad_pieces(pieces, message):
     site = Site([txn(7)])
-    out = site.call(buxfer_server.split_transaction, "7", pieces)
+    out = site.call(server.split_transaction, "7", pieces)
     assert message in out and site.posts == []
 
 
 def test_changing_a_split_shows_what_it_was():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert out.startswith("✅ Split changed") and "Was:\n• 101: -5.00 A" in out and "• 101: -7.00 Txn 7" in out
     posted = site.posts[0][1]
     assert posted["transaction-1-amount"] == "3.00" and posted["desc-1"] == "Txn 7" and posted["parentTid-1"] == "102"
@@ -252,7 +250,7 @@ def test_changing_a_split_shows_what_it_was():
 
 def test_fewer_pieces_remakes_the_split():
     site = Site([txn(7)], splits={"7": [("3:-", "4", "A", ""), ("3:-", "3", "B", ""), ("3:-", "3", "C", "")]})
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert [a for a, _ in site.posts] == ["/w/split/remove", "/w/transaction/split"]
     posted = site.posts[1][1]
     assert "parentTid-0" not in posted and posted["transaction-1-amount"] == "3.00"
@@ -261,14 +259,14 @@ def test_fewer_pieces_remakes_the_split():
 
 def test_split_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
-    out = site.call(buxfer_server.split_transaction, "102", [P(amount="7"), P(amount="3")])
+    out = site.call(server.split_transaction, "102", [P(amount="7"), P(amount="3")])
     assert out.startswith("✅ Split changed (website): 7 Txn 7") and site.posts[0][1]["tid"] == "7"
 
 
 def test_split_policy_uses_the_pieces_account(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=12)
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert out.startswith("🔒") and site.posts == []
 
 
@@ -282,13 +280,13 @@ def test_split_refuses_transfers():
             f["transaction-type"] = "6:-"
         return token, action, f
     site.get_form = get_form
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="5"), P(amount="5")])
+    out = site.call(server.split_transaction, "7", [P(amount="5"), P(amount="5")])
     assert "can only split expenses, income and refunds" in out and site.posts == []
 
 
 def test_split_warns_when_it_does_not_read_back():
     site = Site([txn(7)], apply=False)
-    out = site.call(buxfer_server.split_transaction, "7", [P(amount="6"), P(amount="4")])
+    out = site.call(server.split_transaction, "7", [P(amount="6"), P(amount="4")])
     assert "doesn't read back as asked" in out
 
 
@@ -296,27 +294,27 @@ def test_split_warns_when_it_does_not_read_back():
 
 def test_delete_splits_removes_and_reads_back():
     site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]})
-    out = site.call(buxfer_server.unsplit_transaction, "7")
+    out = site.call(server.unsplit_transaction, "7")
     assert site.posts == [("/w/split/remove", {"tid": "7"})]
     assert out.startswith("✅ Splits removed") and "Removed pieces:\n• 101: -6.00 A | expense | Sample" in out
 
 
 def test_delete_splits_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "6", "A", ""), ("3:-", "4", "B", "")]})
-    out = site.call(buxfer_server.unsplit_transaction, "101")
+    out = site.call(server.unsplit_transaction, "101")
     assert site.posts == [("/w/split/remove", {"tid": "7"})] and out.startswith("✅ Splits removed")
 
 
 def test_delete_splits_on_a_whole_transaction_does_nothing():
     site = Site([txn(7)])
-    out = site.call(buxfer_server.unsplit_transaction, "7")
+    out = site.call(server.unsplit_transaction, "7")
     assert site.posts == [] and out.startswith("ℹ️ This transaction isn't split")
 
 
 def test_delete_splits_checks_the_policy(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "12")
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=11)
-    out = site.call(buxfer_server.unsplit_transaction, "7")
+    out = site.call(server.unsplit_transaction, "7")
     assert out.startswith("🔒") and site.posts == []
 
 
@@ -324,7 +322,7 @@ def test_split_with_unreadable_pieces_is_refused():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     for pid in ("101", "102"):
         del site.txns[pid]
-    out = site.call(buxfer_server.unsplit_transaction, "7")
+    out = site.call(server.unsplit_transaction, "7")
     assert out.startswith("❌") and site.posts == []
 
 
@@ -332,5 +330,5 @@ def test_split_with_unreadable_pieces_is_refused():
 
 def test_list_refuses_several_accounts():
     with patch.object(credentials, "get_session", return_value="s=1"):
-        out = run(buxfer_server.list_transactions(account_id="1,2"))
+        out = run(server.list_transactions(account_id="1,2"))
     assert "one account when listing" in out

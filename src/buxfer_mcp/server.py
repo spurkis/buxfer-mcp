@@ -16,10 +16,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ClientCapabilities, ElicitationCapability, Icon, ToolAnnotations
 from pydantic import BaseModel, Field
 
-import buxfer_apix
-import credentials
-import write_policy
-from version import USER_AGENT, __version__
+from . import apix, credentials, write_policy
+from .version import USER_AGENT, __version__
 
 # Configure logging to stderr
 logging.basicConfig(
@@ -33,7 +31,7 @@ logger = logging.getLogger("buxfer-server")
 def server_icons():
     """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
     import base64
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets")
     icons = []
     for name, mime, sizes in (("icon.svg", "image/svg+xml", ["any"]), ("icon.png", "image/png", ["128x128"])):
         try:
@@ -58,7 +56,7 @@ READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
 # Configuration
 BUXFER_API_BASE = "https://www.buxfer.com/api"
-LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "buxfer_login.py")
+LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "login.py")
 LOGIN_TIMEOUT = 330  # seconds; the script itself gives up after 300
 
 # === UTILITY FUNCTIONS ===
@@ -153,7 +151,7 @@ async def fetch_details(transactions):
 
     async def one(tid):
         async with semaphore:
-            return tid, await buxfer_apix.fetch_transaction(tid)
+            return tid, await apix.fetch_transaction(tid)
 
     try:
         results = await asyncio.gather(*(one(t) for t in ids), return_exceptions=True)
@@ -161,7 +159,7 @@ async def fetch_details(transactions):
         return {}, f"⚠️ Details unavailable: {e}"
     details, failed = {}, 0
     for r in results:
-        if isinstance(r, buxfer_apix.SessionError):
+        if isinstance(r, apix.SessionError):
             return {}, f"⚠️ {r}"
         if isinstance(r, Exception):
             failed += 1
@@ -595,7 +593,7 @@ async def website_or_public(website, public):
     if credentials.get_session():
         try:
             return with_source(await website(), "website")
-        except buxfer_apix.SessionError as e:
+        except apix.SessionError as e:
             if not credentials.get_token():
                 return f"🔒 {e}"
             logger.info("Website session expired; using the public API")
@@ -604,7 +602,7 @@ async def website_or_public(website, public):
             logger.error(f"Website read failed: {e}")
             return f"❌ Error: {str(e)}"
     if not credentials.get_token():
-        return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return f"🔒 {apix.SIGN_IN_MESSAGE}"
     return with_source(await public(), "public API")
 
 def amount_of(value):
@@ -625,7 +623,7 @@ def format_web_account(a):
     return text
 
 async def web_accounts():
-    accounts = await buxfer_apix.fetch_items("accounts")
+    accounts = await apix.fetch_items("accounts")
     if not accounts:
         return "ℹ️ No accounts found"
     # No grand total: accounts may be in different currencies
@@ -646,7 +644,7 @@ def format_tag(tag):
     return text
 
 async def web_tags():
-    tags = await buxfer_apix.fetch_items("tags")
+    tags = await apix.fetch_items("tags")
     if not tags:
         return "ℹ️ No tags found"
     return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
@@ -669,7 +667,7 @@ def format_web_budget(b):
     return text
 
 async def web_budgets():
-    budgeted, _ = await buxfer_apix.fetch_budgets()
+    budgeted, _ = await apix.fetch_budgets()
     if not budgeted:
         return "ℹ️ No budgets found"
     return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
@@ -704,8 +702,8 @@ async def list_repeats(search: str = "") -> str:
     """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from sign_in."""
     logger.info("Fetching repeating transactions")
     try:
-        repeats = await buxfer_apix.fetch_items("reminders")
-    except buxfer_apix.SessionError as e:
+        repeats = await apix.fetch_items("reminders")
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except Exception as e:
         logger.error(f"Error listing repeats: {e}")
@@ -776,13 +774,13 @@ async def web_params(f):
     if f["account_id"]:
         params["accountId"] = f["account_id"]
     elif f["account_name"]:
-        params["accountId"] = find_by_name(await buxfer_apix.fetch_items("accounts"), f["account_name"], "account")
+        params["accountId"] = find_by_name(await apix.fetch_items("accounts"), f["account_name"], "account")
     if f["untagged"]:
         if f["tag_name"]:
             raise ValueError("Use tag_name or untagged, not both")
         params["tagId"] = 0
     elif f["tag_name"]:
-        params["tagId"] = find_by_name(await buxfer_apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
+        params["tagId"] = find_by_name(await apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
     start, end = f["start_date"], f["end_date"]
     if f["month"] and not (start or end):
         start, end = month_range(f["month"])
@@ -794,7 +792,7 @@ async def web_params(f):
         params["status"] = f["status"].lower()
     type_filter = ""
     if f["transaction_type"]:
-        code = buxfer_apix.TYPE_CODES.get(f["transaction_type"].lower())
+        code = apix.TYPE_CODES.get(f["transaction_type"].lower())
         if code:
             params["transactionType"] = code
         else:
@@ -832,8 +830,8 @@ async def web_transactions(f):
     except ValueError:
         return "❌ Error: limit and page must be whole numbers"
     limit = min(MAX_LIMIT, max(1, limit))
-    page_span = -(-limit // buxfer_apix.PAGE_SIZE) * buxfer_apix.PAGE_SIZE  # whole website pages
-    items, more = await buxfer_apix.fetch_transactions(params, limit, start=(page - 1) * page_span + 1)
+    page_span = -(-limit // apix.PAGE_SIZE) * apix.PAGE_SIZE  # whole website pages
+    items, more = await apix.fetch_transactions(params, limit, start=(page - 1) * page_span + 1)
 
     if not f["include_forecast"]:
         items = [t for t in items if not t.get("isForecastTransaction")]
@@ -867,11 +865,11 @@ async def web_summary(params, by_account=False):
     totals = {}
     for n, st in enumerate(statuses):
         if n:
-            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
-        totals[st] = await buxfer_apix.fetch_total({**base, "status": st})
+            await asyncio.sleep(apix.PAGE_DELAY)
+        totals[st] = await apix.fetch_total({**base, "status": st})
     rows = {}
     if by_account:
-        accounts = await buxfer_apix.fetch_items("accounts")
+        accounts = await apix.fetch_items("accounts")
         names = {str(a.get("id")): a.get("name") for a in accounts}
         given = [i.strip() for i in str(base.get("accountId") or "").split(",") if i.strip()]
         ids = given or list(names)
@@ -879,8 +877,8 @@ async def web_summary(params, by_account=False):
             if not totals[st]:
                 continue
             for aid in ids:
-                await asyncio.sleep(buxfer_apix.PAGE_DELAY)
-                count = await buxfer_apix.fetch_total({**base, "accountId": aid, "status": st})
+                await asyncio.sleep(apix.PAGE_DELAY)
+                count = await apix.fetch_total({**base, "accountId": aid, "status": st})
                 if count:
                     rows.setdefault(names.get(aid, aid), {})[st] = count
     text = "📊 **Buxfer Transactions summary**\n\n"
@@ -917,7 +915,7 @@ async def list_transactions(account_id: str = "", account_name: str = "", tag_na
     async def public():
         used = [k for k in WEB_ONLY_FILTERS if f[k]]
         if used:
-            return f"🔒 {', '.join(used)} need Buxfer's website. {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {', '.join(used)} need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
         return await public_tx_transactions(account_id, account_name, tag_name, start_date, end_date, month,
                                             status, transaction_type, untagged, page, raw, details)
 
@@ -955,7 +953,7 @@ async def check_tags(tags):
     names = [t.strip() for t in tags.split(",") if t.strip()]
     if not names:
         return ""
-    known = {t.get("name", "").lower(): t.get("name") for t in await buxfer_apix.fetch_items("tags")}
+    known = {t.get("name", "").lower(): t.get("name") for t in await apix.fetch_items("tags")}
     missing = [n for n in names if n.lower() not in known]
     if missing:
         raise ValueError(f"No tag named {', '.join(repr(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
@@ -981,7 +979,7 @@ async def check_policy(ids, public=False, kind="transactions"):
             result = await make_buxfer_request("GET", "accounts")
             items = (result.get("response") or {}).get("accounts") or []
         else:
-            items = await buxfer_apix.fetch_items("accounts")
+            items = await apix.fetch_items("accounts")
         names = {str(i.get("id")): i.get("name") for i in items}
     write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
@@ -1015,7 +1013,7 @@ def readback(t, url):
             "memo": t.get("memo") or "", "url": url, "tags": t.get("tagNames") or []}
 
 async def read_url(transaction_id):
-    _, _, fields = await buxfer_apix.get_form("/transaction/edit", {"id": transaction_id})
+    _, _, fields = await apix.get_form("/transaction/edit", {"id": transaction_id})
     return fields.get("url", "")
 
 async def website_set_transaction(a):
@@ -1030,8 +1028,8 @@ async def website_set_transaction(a):
         web_date(a["date"])
         wanted["date"] = a["date"]
     if a["transaction_type"]:
-        if a["transaction_type"].lower() not in buxfer_apix.TYPE_CODES:
-            return f"❌ Error: transaction_type must be one of {', '.join(buxfer_apix.TYPE_CODES)}"
+        if a["transaction_type"].lower() not in apix.TYPE_CODES:
+            return f"❌ Error: transaction_type must be one of {', '.join(apix.TYPE_CODES)}"
         wanted["type"] = a["transaction_type"].lower()
     if a["status"]:
         if a["status"].lower() not in STATUS_CODES:
@@ -1050,12 +1048,12 @@ async def website_set_transaction(a):
     if a["account_name"]:
         if tid:
             return "❌ Error: account_name only applies when creating; pass account_id to move a transaction"
-        account_id = str(find_by_name(await buxfer_apix.fetch_items("accounts"), a["account_name"], "account"))
+        account_id = str(find_by_name(await apix.fetch_items("accounts"), a["account_name"], "account"))
 
     if tid:
-        before = await buxfer_apix.fetch_transaction(tid)
+        before = await apix.fetch_transaction(tid)
         ttype = wanted.get("type") or before.get("transactionType")
-        if ttype not in buxfer_apix.TYPE_CODES:
+        if ttype not in apix.TYPE_CODES:
             return f"❌ Error: this server can't edit '{ttype}' transactions yet"
         if before.get("isSplit") or before.get("canEdit") is False:
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
@@ -1063,9 +1061,9 @@ async def website_set_transaction(a):
         await check_policy(txn_accounts(before) | new_accounts)
         if not wanted and not new_accounts:
             return "❌ Error: Provide at least one field to change"
-        token, action, fields = await buxfer_apix.get_form("/transaction/edit", {"id": tid})
+        token, action, fields = await apix.get_form("/transaction/edit", {"id": tid})
         if str(fields.get("parentTid")) != str(tid):
-            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
+            raise apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
     else:
         ttype = wanted.get("type", "expense")
         if not wanted.get("description"):
@@ -1082,17 +1080,17 @@ async def website_set_transaction(a):
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
-        existing = {t.get("id") for t in (await buxfer_apix.fetch_transactions(query, 200))[0]}
-        token, action, fields = await buxfer_apix.get_form(
+        existing = {t.get("id") for t in (await apix.fetch_transactions(query, 200))[0]}
+        token, action, fields = await apix.get_form(
             "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
 
     missing = [f for f in FORM_FIELDS if f not in fields]
     if missing:
-        raise buxfer_apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
+        raise apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
     if "periodUnit" in fields:
         fields["periodUnit"] = "never"  # any other value makes a repeating transaction
 
-    fields["transType"] = str(buxfer_apix.TYPE_CODES[ttype])
+    fields["transType"] = str(apix.TYPE_CODES[ttype])
     if wanted.get("type") or account_id or a["from_account_id"] or a["to_account_id"]:
         if tid and not (account_id or a["from_account_id"] or a["to_account_id"]):
             account_id = fields.get("accountId") or fields.get("fromAccountId") or fields.get("toAccountId")
@@ -1106,20 +1104,20 @@ async def website_set_transaction(a):
     # Always send the full date: the form shows this year's dates without a year
     fields["date"] = web_date(wanted.get("date") or (before.get("date") if tid else datetime.date.today().isoformat()))
 
-    await buxfer_apix.post_form(action, token, fields)
+    await apix.post_form(action, token, fields)
 
     if tid:
-        after = await buxfer_apix.fetch_transaction(tid)
+        after = await apix.fetch_transaction(tid)
         heading = "✅ Transaction updated (website)"
         status_line = f"Status: {before.get('status')} → {after.get('status')}"
     else:
-        found, _ = await buxfer_apix.fetch_transactions(query, 200)
+        found, _ = await apix.fetch_transactions(query, 200)
         new = [t for t in found if t.get("id") not in existing
                and t.get("description") == wanted["description"]]
         if len(new) != 1:
             return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
                     f"({len(new)} matches). Look in {query['startDate']} for '{wanted['description']}'.")
-        after = await buxfer_apix.fetch_transaction(new[0]["id"])
+        after = await apix.fetch_transaction(new[0]["id"])
         heading = "✅ Transaction added (website)"
         status_line = ""
     url = await read_url(after.get("id")) if ("url" in wanted or not tid) else None
@@ -1145,17 +1143,17 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         if credentials.get_session():
             try:
                 return with_source(await website_set_transaction(a), "website")
-            except buxfer_apix.SessionError as e:
+            except apix.SessionError as e:
                 if not credentials.get_token():
                     return f"🔒 {e}"
                 note = FALLBACK_NOTE
         elif credentials.get_token():
             note = ""
         else:
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         # Public API fallback: fewer fields
         if memo or url or status.lower() == "reconciled":
-            return f"🔒 memo, url and reconciled status need Buxfer's website. {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 memo, url and reconciled status need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
         accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
         if transaction_id:
             accounts |= {"unknown"}  # the public API can't say which account it's in
@@ -1168,7 +1166,7 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
             status, from_account_id, to_account_id), "public API")
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error setting transaction: {e}")
@@ -1215,10 +1213,10 @@ async def website_delete_transactions(ids, ctx):
     found, problems = [], []
     for n, tid in enumerate(ids):
         if n:
-            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+            await asyncio.sleep(apix.PAGE_DELAY)
         try:
-            t = await buxfer_apix.fetch_transaction(tid)
-        except buxfer_apix.SessionError:
+            t = await apix.fetch_transaction(tid)
+        except apix.SessionError:
             raise
         except ValueError:
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
@@ -1248,19 +1246,19 @@ async def website_delete_transactions(ids, ctx):
         if n:
             await asyncio.sleep(WRITE_DELAY)
         try:
-            token, action, fields = await buxfer_apix.get_form("/transaction/delete", {"id": tid})
+            token, action, fields = await apix.get_form("/transaction/delete", {"id": tid})
             if str(fields.get("id")) != tid or str(fields.get("tid", tid)) != tid:
-                raise buxfer_apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
-            await buxfer_apix.post_form(action, token, fields)
+                raise apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
+            await apix.post_form(action, token, fields)
             await asyncio.sleep(WRITE_DELAY)
             try:
-                await buxfer_apix.get_form("/transaction/edit", {"id": tid})
-                raise buxfer_apix.BuxferError("Buxfer still shows it after the delete")
-            except buxfer_apix.BuxferError as e:
+                await apix.get_form("/transaction/edit", {"id": tid})
+                raise apix.BuxferError("Buxfer still shows it after the delete")
+            except apix.BuxferError as e:
                 if "deleted" not in str(e).lower():
                     raise
             deleted.append(lines[n])
-        except buxfer_apix.BuxferError as e:
+        except apix.BuxferError as e:
             failed.append(f"{lines[n]}\n  ❌ {e}")
             break  # stop at the first surprise: the website may have changed
 
@@ -1285,13 +1283,13 @@ async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
         if len(ids) > DELETE_MAX:
             return f"❌ Error: At most {DELETE_MAX} transactions per call"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_transactions(ids, ctx), "website")
-    except buxfer_apix.SessionError as e:
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error deleting transactions: {e}")
@@ -1307,10 +1305,10 @@ async def check_writable(ids):
     found, problems = [], []
     for n, tid in enumerate(ids):
         if n:
-            await asyncio.sleep(buxfer_apix.PAGE_DELAY)
+            await asyncio.sleep(apix.PAGE_DELAY)
         try:
-            t = await buxfer_apix.fetch_transaction(tid)
-        except buxfer_apix.SessionError:
+            t = await apix.fetch_transaction(tid)
+        except apix.SessionError:
             raise
         except ValueError:
             problems.append(f"{tid}: not found (or the top of a split)")
@@ -1367,17 +1365,17 @@ async def website_bulk_edit(ids, a, ctx):
         if not go:
             return "🛑 Not confirmed, so nothing was changed."
 
-    token, _, _ = await buxfer_apix.get_form("/transaction/edit", {"id": ids[0]})
+    token, _, _ = await apix.get_form("/transaction/edit", {"id": ids[0]})
     tids = ",".join(ids)
-    token, action, fields = await buxfer_apix.post_for_form("/w/transaction/bulk/action", token, {
+    token, action, fields = await apix.post_for_form("/w/transaction/bulk/action", token, {
         "select-all": "off", "isReconcileMode": "false", "hasSelectedAllInView": "false",
         "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "bulk-edit",  # Buxfer errors when blank
         "filterParams": json.dumps({"amountType": "paid"}), "actionName": "edit"})
     missing = [f for f in BULK_FIELDS if f not in fields]
     if missing:
-        raise buxfer_apix.BuxferError(f"Buxfer's bulk-edit form is missing {', '.join(missing)}; nothing was changed")
+        raise apix.BuxferError(f"Buxfer's bulk-edit form is missing {', '.join(missing)}; nothing was changed")
     if fields["bulkSelectedTids"] != tids or fields["actionName"] != "edit":
-        raise buxfer_apix.BuxferError("Buxfer's bulk-edit form is for other transactions; nothing was changed")
+        raise apix.BuxferError("Buxfer's bulk-edit form is for other transactions; nothing was changed")
     fields = {k: v for k, v in fields.items() if k}
     for field in ("description", "amount", "memo", "url"):
         if field in wanted:
@@ -1387,12 +1385,12 @@ async def website_bulk_edit(ids, a, ctx):
     if "status" in wanted:
         fields["status"] = STATUS_CODES[wanted["status"]]
     fields["tagsToAdd"], fields["tagsToRemove"] = add, remove
-    await buxfer_apix.post_form(action, token, fields)
+    await apix.post_form(action, token, fields)
 
     out, bad = [], 0
     for n, t in enumerate(found):
-        await asyncio.sleep(buxfer_apix.PAGE_DELAY)
-        after = await buxfer_apix.fetch_transaction(str(t.get("id")))
+        await asyncio.sleep(apix.PAGE_DELAY)
+        after = await apix.fetch_transaction(str(t.get("id")))
         url = await read_url(after.get("id")) if "url" in wanted else None
         diffs = compare(wanted, readback(after, url))
         tags = tag_set(after)
@@ -1420,13 +1418,13 @@ async def edit_transactions(transaction_ids: str, description: str = "", amount:
         if len(ids) > BULK_MAX:
             return f"❌ Error: At most {BULK_MAX} transactions per call"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_bulk_edit(ids, a, ctx), "website")
-    except buxfer_apix.SessionError as e:
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error bulk-editing transactions: {e}")
@@ -1465,31 +1463,31 @@ def split_line(type_code, amount, description, tags, piece_id=""):
 
 async def get_split_form(tid):
     """The split form of tid, or of the split that tid is a piece of; fields["tid"] is the split transaction."""
-    token, action, fields = await buxfer_apix.get_form("/transaction/split", {"tid": tid})
+    token, action, fields = await apix.get_form("/transaction/split", {"tid": tid})
     piece_ids = {str(r[4]) for r in split_rows(fields)}
     if action != "/w/transaction/split" or str(tid) not in {str(fields.get("tid"))} | piece_ids:
-        raise buxfer_apix.BuxferError("Buxfer's split form is for a different transaction; nothing was changed")
+        raise apix.BuxferError("Buxfer's split form is for a different transaction; nothing was changed")
     for f in ("transaction-type", "transaction-amount", "description", "date-0", "transaction-0-amount",
               "transaction-0-type", "desc-0", "tags-0"):
         if f not in fields:
-            raise buxfer_apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
+            raise apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
     return token, action, fields
 
 async def split_accounts(fields):
     """Accounts of the transaction in a split form. A split transaction can't be read on /apix/transaction,
     but its pieces can, and they share its account."""
     try:
-        return txn_accounts(await buxfer_apix.fetch_transaction(str(fields["tid"])))
-    except buxfer_apix.SessionError:
+        return txn_accounts(await apix.fetch_transaction(str(fields["tid"])))
+    except apix.SessionError:
         raise
     except ValueError:
         ids = set()
         for row in split_rows(fields):
             if row[4]:
-                await asyncio.sleep(buxfer_apix.PAGE_DELAY)
-                ids |= txn_accounts(await buxfer_apix.fetch_transaction(str(row[4])))
+                await asyncio.sleep(apix.PAGE_DELAY)
+                ids |= txn_accounts(await apix.fetch_transaction(str(row[4])))
         if not ids:
-            raise buxfer_apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
+            raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
         return ids
 
 async def website_set_split(tid, pieces):
@@ -1528,10 +1526,10 @@ async def website_set_split(tid, pieces):
         await asyncio.sleep(WRITE_DELAY)
         try:
             token, action, fields = await get_split_form(top)
-        except buxfer_apix.BuxferError as e:
-            raise buxfer_apix.BuxferError(f"The old split was removed, so the transaction is whole again, but splitting it again failed: {e}")
+        except apix.BuxferError as e:
+            raise apix.BuxferError(f"The old split was removed, so the transaction is whole again, but splitting it again failed: {e}")
         if split_rows(fields):
-            raise buxfer_apix.BuxferError("Buxfer still shows the old pieces after removing the split; nothing more was changed")
+            raise apix.BuxferError("Buxfer still shows the old pieces after removing the split; nothing more was changed")
         note = ("\n\nℹ️ Buxfer can't drop single pieces, so the old split was removed and made again: "
                 "the pieces have new ids" + (", and start as cleared." if statuses - {"0"} else "."))
     # Row N with a parentTid-N changes that existing piece; its status-N is kept
@@ -1541,7 +1539,7 @@ async def website_set_split(tid, pieces):
     for i, (code, amount, desc, tags) in enumerate(rows):
         fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"] = code, amount
         fields[f"desc-{i}"], fields[f"tags-{i}"] = desc, tags
-    await buxfer_apix.post_form(action, token, fields)
+    await apix.post_form(action, token, fields)
 
     await asyncio.sleep(WRITE_DELAY)
     _, _, after = await get_split_form(top)
@@ -1567,23 +1565,23 @@ async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> st
         if len(tid) != 1:
             return "❌ Error: Give one transaction id"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_set_split(tid[0], pieces), "website")
-    except buxfer_apix.SessionError as e:
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error splitting transaction: {e}")
         return f"❌ Error: {str(e)}"
 
 async def remove_split(tid):
-    token, action, form = await buxfer_apix.get_form("/split/remove", {"tid": tid})
+    token, action, form = await apix.get_form("/split/remove", {"tid": tid})
     if action != "/w/split/remove" or str(form.get("tid")) != str(tid):
-        raise buxfer_apix.BuxferError("Buxfer's remove-splits form is for a different transaction; nothing was changed")
-    await buxfer_apix.post_form(action, token, form)
+        raise apix.BuxferError("Buxfer's remove-splits form is for a different transaction; nothing was changed")
+    await apix.post_form(action, token, form)
 
 async def website_delete_split(tid):
     _, _, fields = await get_split_form(tid)
@@ -1595,7 +1593,7 @@ async def website_delete_split(tid):
     await remove_split(tid)
     await asyncio.sleep(WRITE_DELAY)
     try:
-        after = await buxfer_apix.fetch_transaction(tid)
+        after = await apix.fetch_transaction(tid)
     except ValueError:
         return "⚠️ Buxfer accepted the change, but the transaction still reads as split."
     text = (f"✅ Splits removed (website): the transaction is whole again\n\n{format_transaction(web_txn(after), after)}"
@@ -1613,13 +1611,13 @@ async def unsplit_transaction(transaction_id: str) -> str:
         if len(tid) != 1:
             return "❌ Error: Give one transaction id"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_split(tid[0]), "website")
-    except buxfer_apix.SessionError as e:
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error removing splits: {e}")
@@ -1662,7 +1660,7 @@ def date_format_hint(html):
     if i < 0:
         return " (no date-format control found)"
     snippet = re.sub(r"\s+", " ", html[max(0, i - 300): i + 900])
-    return f" (date-format control, raw: {buxfer_apix._redact(snippet, 1200)!r})"
+    return f" (date-format control, raw: {apix._redact(snippet, 1200)!r})"
 
 
 def csv_map_lines(fields):
@@ -1673,7 +1671,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     if account_name:
         if account_id:
             raise ValueError("Give account_id or account_name, not both")
-        account_id = str(find_by_name(await buxfer_apix.fetch_items("accounts"), account_name, "account"))
+        account_id = str(find_by_name(await apix.fetch_items("accounts"), account_name, "account"))
     if not account_id:
         raise ValueError("Give account_id or account_name: the account the statement belongs to")
     kind = (upload_type or "auto").lower()
@@ -1691,14 +1689,14 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         raise ValueError("csv_columns only applies to CSV files")
     await check_policy({account_id})
 
-    before = await buxfer_apix.fetch_total({"accountId": account_id})
-    upload_id = await buxfer_apix.upload_file(name, data)
+    before = await apix.fetch_total({"accountId": account_id})
+    upload_id = await apix.upload_file(name, data)
     await asyncio.sleep(WRITE_DELAY)
-    token, action, fields = await buxfer_apix.get_form("/upload", {"accountId": account_id})
+    token, action, fields = await apix.get_form("/upload", {"accountId": account_id})
     if action != "/w/upload" or "uploadId" in fields and fields["uploadId"]:
-        raise buxfer_apix.BuxferError("Buxfer's upload dialog wasn't as expected; nothing was imported")
+        raise apix.BuxferError("Buxfer's upload dialog wasn't as expected; nothing was imported")
     if str(fields.get("accountId")) != str(account_id):
-        raise buxfer_apix.BuxferError("Buxfer's upload dialog is for another account; nothing was imported")
+        raise apix.BuxferError("Buxfer's upload dialog is for another account; nothing was imported")
     fields = {k: v for k, v in fields.items() if k}
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
     if is_csv:
@@ -1706,13 +1704,13 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
     try:
-        body = await buxfer_apix.post_form_body(action, token, fields)
-    except buxfer_apix.BuxferError as e:
-        raise buxfer_apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
-    map_action, mapping = buxfer_apix.parse_form(body.get("html"))
+        body = await apix.post_form_body(action, token, fields)
+    except apix.BuxferError as e:
+        raise apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
+    map_action, mapping = apix.parse_form(body.get("html"))
     if is_csv and not any(k.startswith("field-") for k in mapping):
         # Buxfer didn't ask for a column map; say what it answered so the flow can be fixed
-        script = buxfer_apix._redact(str(body.get("script") or ""))[:300]
+        script = apix._redact(str(body.get("script") or ""))[:300]
         logger.info("CSV upload: no column map in Buxfer's reply")
         form_path = (map_action or "none").split("?")[0]  # the query holds an auth token: never show it
         csv_note = (f"\nℹ️ Buxfer didn't ask for a CSV column map. Its reply: form {form_path} "
@@ -1722,7 +1720,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         csv_note = ""
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
-        formats = buxfer_apix.parse_form_options(body.get("html")).get("dateFormat", [])
+        formats = apix.parse_form_options(body.get("html")).get("dateFormat", [])
         labels = {v: (l or v) for v, l in formats}
         if not columns:
             return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
@@ -1747,9 +1745,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         mapping.pop("shouldCreateReminder", None)
         mapping.update({"accountId": str(account_id), "uploadId": upload_id})
         await asyncio.sleep(WRITE_DELAY)
-        body = await buxfer_apix.post_form_body(action, body.get("authToken") or token, mapping)
+        body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
     await asyncio.sleep(WRITE_DELAY)
-    after = await buxfer_apix.fetch_total({"accountId": account_id})
+    after = await apix.fetch_total({"accountId": account_id})
     added = after - before
     msg = str(body.get("mesg") or "").strip()
     text = f"✅ Uploaded {name} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
@@ -1765,14 +1763,14 @@ async def upload_statement(account_id: str = "", account_name: str = "", file_pa
     logger.info("Uploading a statement")
     try:
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_upload(account_id, account_name, upload_type, file_path, content,
                                                 file_name, csv_columns, date_format), "website")
-    except buxfer_apix.SessionError as e:
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error uploading a statement: {e}")
@@ -1809,8 +1807,8 @@ async def list_rules(search: str = "") -> str:
     """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from sign_in."""
     logger.info("Fetching rules")
     try:
-        rules = await buxfer_apix.fetch_rules()
-    except buxfer_apix.SessionError as e:
+        rules = await apix.fetch_rules()
+    except apix.SessionError as e:
         return f"🔒 {e}"
     except Exception as e:
         logger.error(f"Error listing rules: {e}")
@@ -1848,7 +1846,7 @@ def split_tag(path):
     return head, last
 
 async def tags_by_name():
-    tags = await buxfer_apix.fetch_items("tags")
+    tags = await apix.fetch_items("tags")
     return {str(t.get("name", "")).lower(): t for t in tags}, tags
 
 def find_tag(by_name, tags, ref):
@@ -1878,16 +1876,16 @@ async def website_save_tag(name, tag_id, new_name):
         parent, last = split_tag(new)
         if parent and parent.lower() not in by_name:
             raise ValueError(f"No parent tag named '{parent}': create it first")
-        token, action, fields = await buxfer_apix.get_form("/tag/edit", {"id": tag.get("id")})
+        token, action, fields = await apix.get_form("/tag/edit", {"id": tag.get("id")})
         if str(fields.get("id")) != str(tag.get("id")):
-            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
+            raise apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
         fields.update({"newName": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
-        await buxfer_apix.post_form(action, token, fields)
+        await apix.post_form(action, token, fields)
         await asyncio.sleep(WRITE_DELAY)
         by_name, _ = await tags_by_name()
         got = by_name.get(new.lower())
         if not got or str(got.get("id")) != str(tag.get("id")):
-            raise buxfer_apix.BuxferError(f"Buxfer accepted the change, but no tag '{new}' with id {tag.get('id')} reads back")
+            raise apix.BuxferError(f"Buxfer accepted the change, but no tag '{new}' with id {tag.get('id')} reads back")
         return f"✅ Renamed tag '{old}' to '{got.get('name')}' (ID {got.get('id')}). Its transactions, rules and budgets follow it."
     path = tag_path(name)
     write_policy.check_tags([path])
@@ -1897,14 +1895,14 @@ async def website_save_tag(name, tag_id, new_name):
     parent, last = split_tag(path)
     if parent and parent.lower() not in by_name:
         raise ValueError(f"No parent tag named '{parent}': create it first")
-    token, action, fields = await buxfer_apix.get_form("/tag/add")
+    token, action, fields = await apix.get_form("/tag/add")
     fields.update({"name": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
-    await buxfer_apix.post_form(action, token, fields)
+    await apix.post_form(action, token, fields)
     await asyncio.sleep(WRITE_DELAY)
     by_name, _ = await tags_by_name()
     got = by_name.get(path.lower())
     if not got:
-        raise buxfer_apix.BuxferError(f"Buxfer accepted the new tag, but '{path}' doesn't read back")
+        raise apix.BuxferError(f"Buxfer accepted the new tag, but '{path}' doesn't read back")
     return f"✅ Created tag '{got.get('name')}' (ID {got.get('id')})."
 
 @mcp.tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
@@ -1915,11 +1913,11 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         if not (name or tag_id):
             return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_save_tag(name, tag_id, new_name), "website")
-    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+    except (apix.SessionError, write_policy.PolicyError) as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error saving a tag: {e}")
@@ -1960,17 +1958,17 @@ async def website_delete_tags(refs, ctx):
     for n, t in enumerate(found):
         if n:
             await asyncio.sleep(WRITE_DELAY)
-        token, action, fields = await buxfer_apix.get_form("/tag/delete", {"id": t.get("id")})
+        token, action, fields = await apix.get_form("/tag/delete", {"id": t.get("id")})
         if str(fields.get("id")) != str(t.get("id")):
-            raise buxfer_apix.BuxferError(f"Buxfer's delete form is for a different tag; stopped before '{t.get('name')}'"
+            raise apix.BuxferError(f"Buxfer's delete form is for a different tag; stopped before '{t.get('name')}'"
                                           + (f" (deleted: {', '.join(deleted)})" if deleted else ""))
-        await buxfer_apix.post_form(action, token, fields)
+        await apix.post_form(action, token, fields)
         deleted.append(str(t.get("name")))
     await asyncio.sleep(WRITE_DELAY)
     _, after = await tags_by_name()
     left = [t.get("name") for t in after if str(t.get("id")) in ids]
     if left:
-        raise buxfer_apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete")
+        raise apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete")
     return (note + f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
             "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
 
@@ -1985,11 +1983,11 @@ async def delete_tags(tags: str, ctx: Context = None) -> str:
         if len(refs) > DELETE_MAX:
             return f"❌ Error: At most {DELETE_MAX} tags per call"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_tags(refs, ctx), "website")
-    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+    except (apix.SessionError, write_policy.PolicyError) as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error deleting tags: {e}")
@@ -2100,20 +2098,20 @@ async def check_rule_policy(account_ids, tag_names):
         write_policy.check_tags(tag_names, kind="rules")
 
 async def website_save_rule(rule_id, filters, actions, apply_to_past):
-    accounts = await buxfer_apix.fetch_items("accounts")
-    before = await buxfer_apix.fetch_rules()
+    accounts = await apix.fetch_items("accounts")
+    before = await apix.fetch_rules()
     old = None
     if rule_id:
         old = next((r for r in before if str(r.get("id")) == str(rule_id)), None)
         if not old:
             raise ValueError(f"No rule with id {rule_id} (see list_rules)")
         await check_rule_policy(*rule_scope(old))
-        token, action, fields, html = await buxfer_apix.get_form_page("/rule/edit", {"id": rule_id})
+        token, action, fields, html = await apix.get_form_page("/rule/edit", {"id": rule_id})
         if str(fields.get("id")) != str(rule_id):
-            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different rule; nothing was changed")
+            raise apix.BuxferError("Buxfer's edit form is for a different rule; nothing was changed")
     else:
-        token, action, fields, html = await buxfer_apix.get_form_page("/rule/add")
-    options = buxfer_apix.parse_form_options(html)
+        token, action, fields, html = await apix.get_form_page("/rule/add")
+    options = apix.parse_form_options(html)
     new, account_ids, tag_names = await rule_fields(filters, actions, options, accounts)
     await check_rule_policy(account_ids, tag_names)
     # start from the form, without its filter and action rows
@@ -2122,9 +2120,9 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     fields.update(new)
     if apply_to_past:
         fields["applyRule"] = "on"
-    await buxfer_apix.post_form(action, token, fields)
+    await apix.post_form(action, token, fields)
     await asyncio.sleep(WRITE_DELAY)
-    after = await buxfer_apix.fetch_rules()
+    after = await apix.fetch_rules()
     if rule_id:
         got = next((r for r in after if str(r.get("id")) == str(rule_id)), None)
     else:
@@ -2132,7 +2130,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
         fresh = [r for r in after if str(r.get("id")) not in known]
         got = fresh[0] if len(fresh) == 1 else None
     if not got:
-        raise buxfer_apix.BuxferError("Buxfer accepted the rule, but it doesn't read back as expected; check list_rules")
+        raise apix.BuxferError("Buxfer accepted the rule, but it doesn't read back as expected; check list_rules")
     data = got.get("data") or {}
     if len(data.get("filters") or []) != len(filters) or len(data.get("actions") or []) != len(actions):
         return "⚠️ Saved, but the rule reads back differently:\n" + format_rule(got)
@@ -2146,20 +2144,20 @@ async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_i
     logger.info("Saving a rule")
     try:
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         if rule_id and not str(rule_id).strip().isdigit():
             return "❌ Error: rule_id is a number from list_rules"
         return with_source(await website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past), "website")
-    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+    except (apix.SessionError, write_policy.PolicyError) as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error saving a rule: {e}")
         return f"❌ Error: {str(e)}"
 
 async def website_delete_rules(ids, ctx):
-    rules = {str(r.get("id")): r for r in await buxfer_apix.fetch_rules()}
+    rules = {str(r.get("id")): r for r in await apix.fetch_rules()}
     missing = [i for i in ids if i not in rules]
     if missing:
         raise ValueError(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
@@ -2174,14 +2172,14 @@ async def website_delete_rules(ids, ctx):
     for n, i in enumerate(ids):
         if n:
             await asyncio.sleep(WRITE_DELAY)
-        token, action, fields = await buxfer_apix.get_form("/rule/delete", {"id": i})
+        token, action, fields = await apix.get_form("/rule/delete", {"id": i})
         if str(fields.get("id")) != i or "all" in str(action).lower():
-            raise buxfer_apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; stopped")
-        await buxfer_apix.post_form(action, token, fields)
+            raise apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; stopped")
+        await apix.post_form(action, token, fields)
     await asyncio.sleep(WRITE_DELAY)
-    left = [r for r in await buxfer_apix.fetch_rules() if str(r.get("id")) in ids]
+    left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
     if left:
-        raise buxfer_apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete")
+        raise apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete")
     return (note + f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
             "tags they already added stay):\n" + "\n".join(lines))
 
@@ -2197,18 +2195,18 @@ async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
         if len(ids) > DELETE_MAX:
             return f"❌ Error: At most {DELETE_MAX} rules per call"
         if not credentials.get_session():
-            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+            return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_rules(ids, ctx), "website")
-    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+    except (apix.SessionError, write_policy.PolicyError) as e:
         return f"🔒 {e}"
-    except (ValueError, buxfer_apix.BuxferError) as e:
+    except (ValueError, apix.BuxferError) as e:
         return f"❌ Error: {e}"
     except Exception as e:
         logger.error(f"Error deleting rules: {e}")
         return f"❌ Error: {str(e)}"
 
 async def run_login_script():
-    """Run buxfer_login.py in its own process; returns (ok, message)."""
+    """Run login.py in its own process; returns (ok, message)."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable, LOGIN_SCRIPT,
         stdin=asyncio.subprocess.DEVNULL,
@@ -2240,9 +2238,9 @@ async def sign_in(clear: bool = False) -> str:
     session_text = None
     if credentials.get_session():
         try:
-            await buxfer_apix.session_user()
+            await apix.session_user()
             session_text = "✅ Already signed in to Buxfer's website."
-        except buxfer_apix.SessionError:
+        except apix.SessionError:
             pass  # expired: sign in again
         except Exception as e:
             logger.warning(f"Session check failed: {e}")

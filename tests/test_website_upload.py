@@ -9,9 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
+from buxfer_mcp import apix, server, credentials
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -58,17 +56,17 @@ class Site:
 
     def call(self, **kwargs):
         ps = [patch.object(credentials, "get_session", return_value="s=1"),
-              patch.object(buxfer_apix, "fetch_total", self.fetch_total),
-              patch.object(buxfer_apix, "fetch_items", self.fetch_items),
-              patch.object(buxfer_apix, "upload_file", self.upload_file),
-              patch.object(buxfer_apix, "get_form", self.get_form),
-              patch.object(buxfer_apix, "post_form_body", self.post_form_body),
-              patch.object(buxfer_apix, "PAGE_DELAY", 0),
-              patch.object(buxfer_server, "WRITE_DELAY", 0)]
+              patch.object(apix, "fetch_total", self.fetch_total),
+              patch.object(apix, "fetch_items", self.fetch_items),
+              patch.object(apix, "upload_file", self.upload_file),
+              patch.object(apix, "get_form", self.get_form),
+              patch.object(apix, "post_form_body", self.post_form_body),
+              patch.object(apix, "PAGE_DELAY", 0),
+              patch.object(server, "WRITE_DELAY", 0)]
         for p in ps:
             p.start()
         try:
-            return run(buxfer_server.upload_statement(**kwargs))
+            return run(server.upload_statement(**kwargs))
         finally:
             for p in reversed(ps):
                 p.stop()
@@ -145,26 +143,26 @@ def test_dialog_for_another_account_stops():
 
 
 def test_upload_id_parsing():
-    assert buxfer_apix.UPLOAD_ID_RE.search("<script>parent.FileUploader.finishUpload('ui-upload', 'abc123');</script>")
-    assert "<token>" in buxfer_apix._redact("x v2:48247e9efabcdef0123456789 y")
+    assert apix.UPLOAD_ID_RE.search("<script>parent.FileUploader.finishUpload('ui-upload', 'abc123');</script>")
+    assert "<token>" in apix._redact("x v2:48247e9efabcdef0123456789 y")
 
 
 def test_upload_options_object_parsing():
     reply = ('<script>parent.FileUploader.finishUpload({"idPrefix":"ui-upload","inputName":"uploadId",'
              '"uploadId":"f-42","fileName":"s.ofx"});</script>')
-    m = buxfer_apix.UPLOAD_ID_RE.search(reply)
-    options = {k: q or b for k, q, b in buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1))}
+    m = apix.UPLOAD_ID_RE.search(reply)
+    options = {k: q or b for k, q, b in apix.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "f-42" and options["fileName"] == "s.ofx"
     # Buxfer's real reply (2026-12): the id is a bare number
     real = ('window.top.FileUploader.finishUpload({"uploadId":1161856,"idPrefix":"ui-upload","inputName":"uploadId",'
             '"shouldAutoSubmit":false,"allowMultiple":false});')
-    m = buxfer_apix.UPLOAD_ID_RE.search(real)
-    options = {k: q or b for k, q, b in buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1))}
+    m = apix.UPLOAD_ID_RE.search(real)
+    options = {k: q or b for k, q, b in apix.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "1161856" and options["shouldAutoSubmit"] == "false"
 
 
 def test_redact_url_encoded_token():
-    assert "fcda" not in buxfer_apix._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")
+    assert "fcda" not in apix._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")
 
 
 def test_csv_suggestion_lists_date_formats_and_refuses_an_unknown_one():

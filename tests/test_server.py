@@ -1,4 +1,4 @@
-"""Tests for buxfer_server. Run with: python -m pytest tests/ -v"""
+"""Tests for server. Run with: python -m pytest tests/ -v"""
 import asyncio
 import json
 import os
@@ -13,9 +13,7 @@ pytestmark = pytest.mark.usefixtures("allow_writes")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
+from buxfer_mcp import apix, server, credentials
 
 
 def run(coro):
@@ -25,16 +23,16 @@ def run(coro):
 # === fmt_amount ===
 
 def test_fmt_amount_float():
-    assert buxfer_server.fmt_amount(1234.5) == "1,234.50"
+    assert server.fmt_amount(1234.5) == "1,234.50"
 
 
 def test_fmt_amount_string():
-    assert buxfer_server.fmt_amount("1234.5") == "1,234.50"
+    assert server.fmt_amount("1234.5") == "1,234.50"
 
 
 def test_fmt_amount_garbage():
-    assert buxfer_server.fmt_amount("N/A") == "N/A"
-    assert buxfer_server.fmt_amount(None) == "None"
+    assert server.fmt_amount("N/A") == "N/A"
+    assert server.fmt_amount(None) == "None"
 
 
 # === token never leaks via HTTP errors ===
@@ -57,7 +55,7 @@ def test_http_status_error_scrubs_token():
     with patch.object(credentials, "get_token", return_value=token), \
          patch("httpx.AsyncClient", return_value=_mock_client_raising(exc)):
         with pytest.raises(ValueError) as ei:
-            run(buxfer_server.make_buxfer_request("GET", "accounts"))
+            run(server.make_buxfer_request("GET", "accounts"))
     assert token not in str(ei.value)
     assert "401" in str(ei.value)
 
@@ -69,23 +67,23 @@ def test_connect_error_scrubs_token():
     with patch.object(credentials, "get_token", return_value=token), \
          patch("httpx.AsyncClient", return_value=_mock_client_raising(exc)):
         with pytest.raises(ValueError) as ei:
-            run(buxfer_server.make_buxfer_request("GET", "accounts"))
+            run(server.make_buxfer_request("GET", "accounts"))
     assert token not in str(ei.value)
 
 
 def test_missing_token_raises():
     with patch.object(credentials, "get_token", return_value=""):
         with pytest.raises(ValueError):
-            run(buxfer_server.make_buxfer_request("GET", "accounts"))
+            run(server.make_buxfer_request("GET", "accounts"))
 
 
 # === save_transaction: create (no transaction_id) ===
 
 def test_set_transaction_create_requires_fields():
-    assert "Description is required" in run(buxfer_server.save_transaction())
-    assert "Amount is required" in run(buxfer_server.save_transaction(description="x"))
+    assert "Description is required" in run(server.save_transaction())
+    assert "Amount is required" in run(server.save_transaction(description="x"))
     assert "account_id or account_name" in run(
-        buxfer_server.save_transaction(description="x", amount="5")
+        server.save_transaction(description="x", amount="5")
     )
 
 
@@ -94,37 +92,37 @@ def test_set_transaction_create_string_amount_response():
     mock_result = {"response": {"id": 1, "description": "Coffee", "amount": "4.50",
                                 "type": "expense", "date": "2026-06-10",
                                 "accountName": "Cash", "status": "cleared"}}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.save_transaction(description="Coffee", amount="4.50", account_name="Cash"))
+    with patch.object(server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
+        out = run(server.save_transaction(description="Coffee", amount="4.50", account_name="Cash"))
     assert "✅" in out
     assert "Amount: -4.50" in out
 
 
 def test_set_transaction_create_api_error():
-    with patch.object(buxfer_server, "make_buxfer_request",
+    with patch.object(server, "make_buxfer_request",
                       AsyncMock(side_effect=ValueError("Buxfer API error: ERROR"))):
-        out = run(buxfer_server.save_transaction(description="x", amount="5", account_name="Cash"))
+        out = run(server.save_transaction(description="x", amount="5", account_name="Cash"))
     assert "❌" in out
 
 
 # === save_transaction: change (transaction_id) ===
 
 def test_set_transaction_change_requires_a_field():
-    assert "at least one field" in run(buxfer_server.save_transaction(transaction_id="123"))
+    assert "at least one field" in run(server.save_transaction(transaction_id="123"))
     assert "account_name only applies when creating" in run(
-        buxfer_server.save_transaction(transaction_id="123", account_name="Cash")
+        server.save_transaction(transaction_id="123", account_name="Cash")
     )
 
 
 def test_set_transaction_key_decides_endpoint():
     """transaction_id present -> transaction_edit (patch); absent -> transaction_add."""
     req = AsyncMock(return_value={"response": {"id": 7}})
-    with patch.object(buxfer_server, "make_buxfer_request", req):
-        run(buxfer_server.save_transaction(transaction_id="7", tags="food"))
+    with patch.object(server, "make_buxfer_request", req):
+        run(server.save_transaction(transaction_id="7", tags="food"))
         assert req.call_args.args[1] == "transaction_edit"
         assert req.call_args.kwargs["data"] == {"id": "7", "tags": "food"}
 
-        run(buxfer_server.save_transaction(description="x", amount="5", account_name="Cash"))
+        run(server.save_transaction(description="x", amount="5", account_name="Cash"))
         assert req.call_args.args[1] == "transaction_add"
         assert req.call_args.kwargs["data"]["type"] == "expense"
 
@@ -132,7 +130,7 @@ def test_set_transaction_key_decides_endpoint():
 # === tool names (snake_case verb + noun; see CLAUDE.md) ===
 
 def test_tool_names():
-    names = {t.name for t in run(buxfer_server.mcp.list_tools())}
+    names = {t.name for t in run(server.mcp.list_tools())}
     assert names == {"save_transaction", "list_accounts", "list_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
                      "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
                      "save_tag", "delete_tags", "save_rule", "delete_rules"}
@@ -140,7 +138,7 @@ def test_tool_names():
 
 def test_every_tool_has_hints():
     """Reads say readOnlyHint; Buxfer writes say destructiveHint, so the app asks before each one."""
-    for t in run(buxfer_server.mcp.list_tools()):
+    for t in run(server.mcp.list_tools()):
         a = t.annotations
         assert a is not None, t.name
         if t.name in ("save_transaction", "delete_transactions", "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
@@ -154,7 +152,7 @@ def test_every_tool_has_hints():
 
 
 def test_server_identifies_itself():
-    m = buxfer_server.mcp
+    m = server.mcp
     assert m.title == "Buxfer" and m.website_url.endswith("/buxfer-mcp") and m.version
     assert [i.mime_type for i in m.icons] == ["image/svg+xml", "image/png"]
     assert all(i.src.startswith(f"data:{i.mime_type};base64,") for i in m.icons)
@@ -167,8 +165,8 @@ def test_tx_accounts_string_balance():
         {"id": 1, "name": "Checking", "bank": "Bank", "balance": "100.25"},
         {"id": 2, "name": "Savings", "bank": "Bank", "balance": 50},
     ]}}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.list_accounts())
+    with patch.object(server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
+        out = run(server.list_accounts())
     assert "Balance: 100.25" in out
     assert "$" not in out
     assert "Total" not in out  # balances may be in different currencies
@@ -181,8 +179,8 @@ def test_tx_transactions_single_page():
         {"id": 1, "description": "Coffee", "amount": 4.5, "type": "expense",
          "date": "2026-06-10", "accountName": "Cash"},
     ]}}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.list_transactions())
+    with patch.object(server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
+        out = run(server.list_transactions())
     assert "Coffee" in out
     assert "Amount: -4.50" in out
 
@@ -192,8 +190,8 @@ def test_tx_transactions_untagged_filter():
         {"id": 1, "description": "Tagged", "amount": 1, "type": "expense", "tags": "food"},
         {"id": 2, "description": "Untagged", "amount": 2, "type": "expense", "tags": ""},
     ]}}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(buxfer_server.list_transactions(untagged=True))
+    with patch.object(server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
+        out = run(server.list_transactions(untagged=True))
     assert "Untagged" in out
     assert "Tagged\n" not in out  # only the untagged txn rendered
 
@@ -209,8 +207,8 @@ def test_tx_transactions_type_filter_paginates():
             {"id": page, "description": f"Page{page}", "amount": 1, "type": "expense"},
         ]}}
 
-    with patch.object(buxfer_server, "make_buxfer_request", fake_request):
-        out = run(buxfer_server.list_transactions(transaction_type="expense"))
+    with patch.object(server, "make_buxfer_request", fake_request):
+        out = run(server.list_transactions(transaction_type="expense"))
     assert call_count["n"] == 2  # 150 txns -> 2 pages
     assert "Page1" in out and "Page2" in out
 
@@ -220,9 +218,9 @@ def test_tx_transactions_raw_keeps_every_field():
     txn = {"id": 1, "description": "Test transfer", "amount": 100.0, "type": "transfer",
            "someUnknownField": {"id": 9, "name": "Elsewhere"}}
     mock_result = {"response": {"numTransactions": 1, "transactions": [txn]}}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        single = json.loads(run(buxfer_server.list_transactions(raw=True)))
-        filtered = json.loads(run(buxfer_server.list_transactions(transaction_type="transfer", raw=True)))
+    with patch.object(server, "make_buxfer_request", AsyncMock(return_value=mock_result)):
+        single = json.loads(run(server.list_transactions(raw=True)))
+        filtered = json.loads(run(server.list_transactions(transaction_type="transfer", raw=True)))
     assert single["transactions"] == [txn]
     assert filtered["transactions"] == [txn]
 
@@ -234,15 +232,15 @@ TRANSFER = {"id": 5, "description": "Test transfer", "amount": 100.0, "type": "t
 
 
 def test_transfer_shows_both_accounts():
-    out = buxfer_server.format_transaction(TRANSFER)
+    out = server.format_transaction(TRANSFER)
     assert "Account: Checking --> Savings" in out
     assert "Amount: 100.00" in out
 
 
 def test_set_transaction_create_transfer():
     req = AsyncMock(return_value={"response": TRANSFER})
-    with patch.object(buxfer_server, "make_buxfer_request", req):
-        out = run(buxfer_server.save_transaction(
+    with patch.object(server, "make_buxfer_request", req):
+        out = run(server.save_transaction(
             description="x", amount="5", transaction_type="transfer",
             from_account_id="1", to_account_id="2"))
         data = req.call_args.kwargs["data"]
@@ -253,8 +251,8 @@ def test_set_transaction_create_transfer():
 
 def test_set_transaction_create_transfer_with_only_account_id():
     req = AsyncMock(return_value={"response": {"id": 6, "type": "transfer"}})
-    with patch.object(buxfer_server, "make_buxfer_request", req):
-        out = run(buxfer_server.save_transaction(
+    with patch.object(server, "make_buxfer_request", req):
+        out = run(server.save_transaction(
             description="x", amount="5", transaction_type="transfer", account_id="1"))
     data = req.call_args.kwargs["data"]
     assert "✅" in out
@@ -265,17 +263,17 @@ def test_set_transaction_create_transfer_with_only_account_id():
 def test_set_transaction_rejects_bad_transfer_accounts():
     req = AsyncMock()
     base = {"description": "x", "amount": "5"}
-    with patch.object(buxfer_server, "make_buxfer_request", req):
+    with patch.object(server, "make_buxfer_request", req):
         for extra in (
             {"transaction_type": "transfer", "from_account_id": "1"},
             {"from_account_id": "1", "to_account_id": "2"},
             {"transaction_id": "7", "account_id": "1", "to_account_id": "2"},
         ):
-            assert "❌" in run(buxfer_server.save_transaction(**base, **extra))
+            assert "❌" in run(server.save_transaction(**base, **extra))
     req.assert_not_called()
 
 
 def test_user_agent_has_version():
-    import version
+    from buxfer_mcp import version
     assert version.USER_AGENT.startswith(f"buxfer-mcp/{version.__version__} ")
-    assert buxfer_apix.USER_AGENT == version.USER_AGENT
+    assert apix.USER_AGENT == version.USER_AGENT
