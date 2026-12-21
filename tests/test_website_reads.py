@@ -89,7 +89,7 @@ def test_expired_session_without_token_asks_to_sign_in():
 def test_no_session_no_token_asks_to_sign_in():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(credentials, "get_token", return_value=""):
-        out = run(server.list_budgets())
+        out = run(tools.budgets.list_budgets())
     assert out.startswith("🔒") and "sign_in" in out
 
 
@@ -122,7 +122,7 @@ def test_budgets_from_website():
     budget = {"id": 5, "name": "Repairs", "displayName": "Home / Repairs", "isOverlimit": True,
               "amounts": {"budgeted": {"amount": 500}, "activity": {"amount": 650.5}, "available": {"amount": -150.5}}}
     with Ctx(signed_in(), patch.object(apix, "fetch_budgets", AsyncMock(return_value=([budget], [])))):
-        out = run(server.list_budgets())
+        out = run(tools.budgets.list_budgets())
     assert "• Home / Repairs\n  Tag ID: 5" in out
     assert "Budgeted: 500.00 | Spent: 650.50 | Available: -150.50" in out
     assert "Over budget" in out
