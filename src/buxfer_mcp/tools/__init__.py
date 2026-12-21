@@ -1,5 +1,5 @@
 """The MCP tools, one module per kind of Buxfer data. Importing this package registers
 every tool with app.mcp, in this order (the order apps list them)."""
-from . import accounts
+from . import accounts, tags
 
-__all__ = ["accounts"]
+__all__ = ["accounts", "tags"]

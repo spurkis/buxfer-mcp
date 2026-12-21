@@ -82,7 +82,7 @@ def test_expired_session_falls_back_to_public_with_note():
 
 def test_expired_session_without_token_asks_to_sign_in():
     with Ctx(signed_in(token=""), patch.object(apix, "fetch_items", AsyncMock(side_effect=apix.SessionError("Session expired. Ask Claude to sign in with sign_in."))) ):
-        out = run(server.list_tags())
+        out = run(tools.tags.list_tags())
     assert out.startswith("🔒") and "sign_in" in out
 
 
@@ -97,7 +97,7 @@ def test_no_session_uses_public_api():
     public = {"response": {"tags": [{"id": 9, "name": "Food", "parentId": -1}]}}
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
-        out = run(server.list_tags())
+        out = run(tools.tags.list_tags())
     assert "• Food" in out
 
 
@@ -112,7 +112,7 @@ def test_reads_are_marked_read_only():
 
 def test_tags_from_website():
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=TAGS))):
-        out = run(server.list_tags())
+        out = run(tools.tags.list_tags())
     assert "(3 total)" in out
     assert "• Home / Repairs\n  ID: 2 | Parent ID: 1" in out
     assert "• Home\n  ID: 1\n" in out
