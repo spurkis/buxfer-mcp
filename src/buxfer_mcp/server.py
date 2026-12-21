@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from . import apix, credentials, write_policy
 from .app import READ_ONLY, SIGN_IN, WRITE, logger, mcp
 from .formatting import MAX_DISPLAY, fmt_amount, format_detail, format_raw_transactions, format_txn_account, signed_amount
+from .website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, fetch_details, find_by_name, web_txn, website_or_public, with_source
 from .version import USER_AGENT, __version__
 
 
@@ -57,43 +58,6 @@ def format_transaction(txn, detail=None):
         result += format_detail(detail)
 
     return result
-
-MAX_DETAILS = 50  # website-API lookups per list_transactions call
-
-async def fetch_details(transactions):
-    """Fetch website-API details for up to MAX_DETAILS transactions.
-
-    Returns (details_by_id, note). Never raises: without a website session the
-    note explains how to sign in and the listing carries on without details.
-    """
-    ids = [t.get("id") for t in transactions[:MAX_DETAILS] if t.get("id")]
-    if not ids:
-        return {}, ""
-    semaphore = asyncio.Semaphore(5)
-
-    async def one(tid):
-        async with semaphore:
-            return tid, await apix.fetch_transaction(tid)
-
-    try:
-        results = await asyncio.gather(*(one(t) for t in ids), return_exceptions=True)
-    except Exception as e:  # pragma: no cover - gather with return_exceptions doesn't raise
-        return {}, f"⚠️ Details unavailable: {e}"
-    details, failed = {}, 0
-    for r in results:
-        if isinstance(r, apix.SessionError):
-            return {}, f"⚠️ {r}"
-        if isinstance(r, Exception):
-            failed += 1
-            continue
-        tid, data = r
-        details[tid] = data
-    note = ""
-    if failed:
-        note += f"⚠️ Details unavailable for {failed} transaction(s) (for example the parent of a split).\n"
-    if len(transactions) > MAX_DETAILS:
-        note += f"ℹ️ Details shown for the first {MAX_DETAILS} transactions only.\n"
-    return details, note
 
 async def make_buxfer_request(method, endpoint, params=None, data=None):
     """Make a request to the Buxfer API."""
@@ -471,36 +435,6 @@ async def public_tx_tags() -> str:
         logger.error(f"Error listing tags: {e}")
         return f"❌ Error: {str(e)}"
 
-# === READS: website first, public API as the fallback ===
-
-FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes from the public API "
-                 "(fewer fields). Ask Claude to sign in again with sign_in.\n\n")
-
-def with_source(text, source):
-    """Say which API answered (design principle 5), except on errors and raw JSON."""
-    if text.startswith(("❌", "🔒")) or text.lstrip().startswith("{"):
-        return text
-    return f"{text.rstrip()}\n\n_Source: Buxfer {source}_"
-
-async def website_or_public(website, public):
-    """Run the website read when signed in; otherwise, or if the session has expired, the public one.
-
-    website and public are zero-argument coroutine functions returning the tool's text."""
-    if credentials.get_session():
-        try:
-            return with_source(await website(), "website")
-        except apix.SessionError as e:
-            if not credentials.get_token():
-                return f"🔒 {e}"
-            logger.info("Website session expired; using the public API")
-            return with_source(FALLBACK_NOTE + await public(), "public API")
-        except Exception as e:
-            logger.error(f"Website read failed: {e}")
-            return f"❌ Error: {str(e)}"
-    if not credentials.get_token():
-        return f"🔒 {apix.SIGN_IN_MESSAGE}"
-    return with_source(await public(), "public API")
-
 def amount_of(value):
     """The number inside a budget amount ({amountType, amount}) or a plain value."""
     return value.get("amount") if isinstance(value, dict) else value
@@ -615,11 +549,6 @@ async def list_repeats(search: str = "") -> str:
 
 # --- transactions ---
 
-MATCH_TYPES = {"any": "contains_text", "contains": "contains_text", "contains_text": "contains_text",
-               "phrase": "phrase", "exact": "exact_match", "exact_match": "exact_match",
-               "starts_with": "starts_with", "wildcard": "regexp", "regexp": "regexp"}
-AMOUNT_MATCHES = {"=": "equal", "equal": "equal", ">": "gt", "gt": "gt", ">=": "gte", "gte": "gte",
-                  "<": "lt", "lt": "lt", "<=": "lte", "lte": "lte"}
 DEFAULT_LIMIT, MAX_LIMIT = 50, 500
 
 def month_range(text, today=None):
@@ -635,34 +564,6 @@ def month_range(text, today=None):
         last = calendar.monthrange(year, d.month)[1]
         return f"{year}-{d.month:02d}-01", f"{year}-{d.month:02d}-{last:02d}"
     raise ValueError(f"Couldn't read month '{text}': use e.g. 'jan 2024' or '2024-01'")
-
-def find_by_name(items, name, kind, keys=("name",)):
-    """The id of the item whose name (any of keys) matches, ignoring case; ValueError otherwise."""
-    wanted = name.strip().lower()
-    matches = [i for i in items if any(str(i.get(k) or "").lower() == wanted for k in keys)]
-    ids = {m.get("id") for m in matches}
-    if len(ids) == 1:
-        return matches[0].get("id")
-    if not ids:
-        raise ValueError(f"No {kind} named '{name}' (see list_{kind}s)")
-    raise ValueError(f"More than one {kind} is named '{name}': give the full name or the id")
-
-def web_txn(t):
-    """A website-API transaction in the public API's shape, for format_transaction."""
-    try:
-        amount = abs(float(t.get("totalAmount", t.get("amount", 0))))
-    except (TypeError, ValueError):
-        amount = t.get("amount", 0)
-    out = {
-        "id": t.get("id"), "description": t.get("description"), "date": t.get("date"),
-        "type": t.get("transactionType"), "amount": amount, "status": t.get("status"),
-        "tags": ", ".join(t.get("tagNames") or []),
-        "accountName": (t.get("account") or {}).get("name", "Unknown"),
-    }
-    for side in ("fromAccount", "toAccount"):
-        if t.get(side):
-            out[side] = t[side]
-    return out
 
 async def web_params(f):
     """Website filter parameters for list_transactions' arguments f: (params, type_filter). ValueError if invalid."""
