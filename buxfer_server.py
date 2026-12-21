@@ -138,7 +138,7 @@ def format_detail(detail):
         lines += f"\n  Flags: {', '.join(flags)}"
     return lines
 
-MAX_DETAILS = 50  # website-API lookups per txTransactions call
+MAX_DETAILS = 50  # website-API lookups per list_transactions call
 
 async def fetch_details(transactions):
     """Fetch website-API details for up to MAX_DETAILS transactions.
@@ -179,7 +179,7 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
     """Make a request to the Buxfer API."""
     token = credentials.get_token()  # read on every call: keyring changes apply at once
     if not token:
-        raise ValueError("No Buxfer API token: ask Claude to sign in to Buxfer's website with txSetSession, or save a token in the OS keyring (service 'buxfer-mcp', entry 'api-token')")
+        raise ValueError("No Buxfer API token: ask Claude to sign in to Buxfer's website with sign_in, or save a token in the OS keyring (service 'buxfer-mcp', entry 'api-token')")
     
     url = f"{BUXFER_API_BASE}/{endpoint}"
     
@@ -580,7 +580,7 @@ async def public_tx_tags() -> str:
 # === READS: website first, public API as the fallback ===
 
 FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes from the public API "
-                 "(fewer fields). Ask Claude to sign in again with txSetSession.\n\n")
+                 "(fewer fields). Ask Claude to sign in again with sign_in.\n\n")
 
 def with_source(text, source):
     """Say which API answered (design principle 5), except on errors and raw JSON."""
@@ -632,8 +632,8 @@ async def web_accounts():
     return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
             "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
 
-@mcp.tool(name="txAccounts", title="List accounts", annotations=READ_ONLY)
-async def tx_accounts() -> str:
+@mcp.tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
+async def list_accounts() -> str:
     """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
     logger.info("Fetching accounts list")
     return await website_or_public(web_accounts, public_tx_accounts)
@@ -651,8 +651,8 @@ async def web_tags():
         return "ℹ️ No tags found"
     return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
 
-@mcp.tool(name="txTags", title="List tags", annotations=READ_ONLY)
-async def tx_tags() -> str:
+@mcp.tool(name="list_tags", title="List tags", annotations=READ_ONLY)
+async def list_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
     return await website_or_public(web_tags, public_tx_tags)
@@ -675,8 +675,8 @@ async def web_budgets():
     return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
             + "\n\n".join(format_web_budget(b) for b in budgeted))
 
-@mcp.tool(name="txBudgets", title="List budgets", annotations=READ_ONLY)
-async def tx_budgets() -> str:
+@mcp.tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
+async def list_budgets() -> str:
     """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available."""
     logger.info("Fetching budgets list")
     return await website_or_public(web_budgets, public_tx_budgets)
@@ -699,9 +699,9 @@ def format_repeat(r):
         text += f"\n  Tags: {tags}"
     return text
 
-@mcp.tool(name="txRepeats", title="List repeating transactions", annotations=READ_ONLY)
-async def tx_repeats(search: str = "") -> str:
-    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from txSetSession."""
+@mcp.tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
+async def list_repeats(search: str = "") -> str:
+    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from sign_in."""
     logger.info("Fetching repeating transactions")
     try:
         repeats = await buxfer_apix.fetch_items("reminders")
@@ -750,7 +750,7 @@ def find_by_name(items, name, kind, keys=("name",)):
     if len(ids) == 1:
         return matches[0].get("id")
     if not ids:
-        raise ValueError(f"No {kind} named '{name}' (see tx{kind.title()}s)")
+        raise ValueError(f"No {kind} named '{name}' (see list_{kind}s)")
     raise ValueError(f"More than one {kind} is named '{name}': give the full name or the id")
 
 def web_txn(t):
@@ -771,7 +771,7 @@ def web_txn(t):
     return out
 
 async def web_params(f):
-    """Website filter parameters for tx_transactions' arguments f: (params, type_filter). ValueError if invalid."""
+    """Website filter parameters for list_transactions' arguments f: (params, type_filter). ValueError if invalid."""
     params = {}
     if f["account_id"]:
         params["accountId"] = f["account_id"]
@@ -814,7 +814,7 @@ async def web_params(f):
     return params, type_filter
 
 async def web_transactions(f):
-    """Website listing for the filters f (a dict of tx_transactions' arguments)."""
+    """Website listing for the filters f (a dict of list_transactions' arguments)."""
     try:
         params, type_filter = await web_params(f)
     except ValueError as e:
@@ -901,9 +901,9 @@ async def web_summary(params, by_account=False):
 
 WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
 
-@mcp.tool(name="txTransactions", title="Find transactions", annotations=READ_ONLY)
-async def tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
-    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (txSetSession); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
+@mcp.tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY)
+async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
+    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
@@ -958,7 +958,7 @@ async def check_tags(tags):
     known = {t.get("name", "").lower(): t.get("name") for t in await buxfer_apix.fetch_items("tags")}
     missing = [n for n in names if n.lower() not in known]
     if missing:
-        raise ValueError(f"No tag named {', '.join(repr(m) for m in missing)} (see txTags; give full names such as 'Parent / Child')")
+        raise ValueError(f"No tag named {', '.join(repr(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
     return ",".join(known[n.lower()] for n in names)
 
 def place_accounts(fields, ttype, account_id, from_id, to_id):
@@ -1134,8 +1134,8 @@ async def website_set_transaction(a):
         text += "\n\n" + "\n".join(diffs)
     return text
 
-@mcp.tool(name="txSetTransaction", title="Add or edit a transaction", annotations=WRITE)
-async def tx_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
+@mcp.tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
+async def save_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
     """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
     logger.info(f"Setting transaction: {transaction_id or description}")
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
@@ -1189,7 +1189,7 @@ def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]
     bad = [i for i in ids if not i.isdigit()]
     if bad:
-        raise ValueError(f"'{bad[0]}' isn't a transaction id (a number from txTransactions)")
+        raise ValueError(f"'{bad[0]}' isn't a transaction id (a number from list_transactions)")
     return list(dict.fromkeys(ids))
 
 def delete_line(t):
@@ -1224,7 +1224,7 @@ async def website_delete_transactions(ids, ctx):
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:
-            problems.append(f"{tid}: part of a split (remove it with txDeleteSplits first)")
+            problems.append(f"{tid}: part of a split (remove it with unsplit_transaction first)")
         else:
             found.append(t)
     if problems:
@@ -1274,9 +1274,9 @@ async def website_delete_transactions(ids, ctx):
             text += f"\n\n{left} more were not tried."
     return text
 
-@mcp.tool(name="txDeleteTransactions", title="Delete transactions", annotations=WRITE)
-async def tx_delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from txTransactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (txSetSession)."""
+@mcp.tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
+async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
+    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting transactions")
     try:
         ids = parse_ids(transaction_ids)
@@ -1407,9 +1407,9 @@ async def website_bulk_edit(ids, a, ctx):
         head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"
     return f"{note}{head} (website):\n" + "\n".join(out)
 
-@mcp.tool(name="txSetTransactions", title="Edit several transactions", annotations=WRITE)
-async def tx_set_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
-    """Change several Buxfer transactions at once (comma-separated ids from txTransactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog where the app supports it. Each is read back afterwards. Needs the Buxfer website session (txSetSession)."""
+@mcp.tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
+async def edit_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
+    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog where the app supports it. Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Bulk-editing transactions")
     a = dict(description=description, amount=amount, date=date, status=status, memo=memo, url=url,
              tags_to_add=tags_to_add, tags_to_remove=tags_to_remove)
@@ -1558,9 +1558,9 @@ async def website_set_split(tid, pieces):
         text += "\n\n⚠️ Buxfer's split doesn't read back as asked. Asked for:\n" + "\n".join(split_line(*r) for r in rows)
     return text
 
-@mcp.tool(name="txSetSplit", title="Split a transaction", annotations=WRITE)
-async def tx_set_split(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+@mcp.tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
+async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info(f"Splitting transaction {transaction_id}")
     try:
         tid = parse_ids(transaction_id)
@@ -1604,9 +1604,9 @@ async def website_delete_split(tid):
         text += "\n\n⚠️ Buxfer still marks it as split."
     return text
 
-@mcp.tool(name="txDeleteSplits", title="Remove splits", annotations=WRITE)
-async def tx_delete_splits(transaction_id: str) -> str:
-    """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with txSetTransaction, and it can be split again with txSetSplit. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+@mcp.tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
+async def unsplit_transaction(transaction_id: str) -> str:
+    """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info(f"Removing splits of {transaction_id}")
     try:
         tid = parse_ids(transaction_id)
@@ -1756,12 +1756,12 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     if msg:
         text += f"\nBuxfer says: {msg}"
     text += csv_note
-    text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with txTransactions."
+    text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions."
     return text
 
-@mcp.tool(name="txUpload", title="Upload a statement", annotations=WRITE)
-async def tx_upload(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
-    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (txSetSession)."""
+@mcp.tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
+async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
+    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info("Uploading a statement")
     try:
         if not credentials.get_session():
@@ -1804,9 +1804,9 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
-@mcp.tool(name="txRules", title="List rules", annotations=READ_ONLY)
-async def tx_rules(search: str = "") -> str:
-    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from txSetSession."""
+@mcp.tool(name="list_rules", title="List rules", annotations=READ_ONLY)
+async def list_rules(search: str = "") -> str:
+    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from sign_in."""
     logger.info("Fetching rules")
     try:
         rules = await buxfer_apix.fetch_rules()
@@ -1849,8 +1849,8 @@ async def run_login_script():
 # Signs in: changes only the local keyring, never Buxfer data.
 SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 
-@mcp.tool(name="txSetSession", title="Sign in to Buxfer", annotations=SIGN_IN)
-async def tx_set_session(clear: bool = False) -> str:
+@mcp.tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
+async def sign_in(clear: bool = False) -> str:
     """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
     if clear:
         credentials.clear_session()
@@ -1897,7 +1897,7 @@ if __name__ == "__main__":
     if not credentials.get_token():
         logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
     if not credentials.get_session():
-        logger.info("No Buxfer website session - reads fall back to the public API; writes need txSetSession")
+        logger.info("No Buxfer website session - reads fall back to the public API; writes need sign_in")
     
     try:
         mcp.run(transport='stdio')

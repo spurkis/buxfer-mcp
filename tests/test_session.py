@@ -145,7 +145,7 @@ def test_fetch_rules_pages_until_total():
     assert get.call_args_list[1].args[1] == {"navStart": 3}
 
 
-# === txRules ===
+# === list_rules ===
 
 RULES = [
     {"id": 10, "data": {
@@ -161,7 +161,7 @@ RULES = [
 
 def test_tx_rules_formats_and_searches():
     with patch.object(buxfer_apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(buxfer_server.tx_rules(search="acme"))
+        out = run(buxfer_server.list_rules(search="acme"))
     assert "1 of 2" in out
     assert 'description phrase "Acme Power" AND account equal "Everyday Chequing"' in out
     assert 'tag_add "Home / Utilities / Electricity"' in out
@@ -170,14 +170,14 @@ def test_tx_rules_formats_and_searches():
 
 def test_tx_rules_action_without_display_value():
     with patch.object(buxfer_apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(buxfer_server.tx_rules(search="gas co"))
+        out = run(buxfer_server.list_rules(search="gas co"))
     assert 'tag_add "Cottage / Utilities / Gas"' in out
 
 
 def test_tx_rules_without_session_says_how_to_sign_in():
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.tx_rules())
-    assert "txSetSession" in out
+        out = run(buxfer_server.list_rules())
+    assert "sign_in" in out
 
 
 # === token but no session: today's tools unchanged, details degrade ===
@@ -190,17 +190,17 @@ LISTING = {"response": {"numTransactions": 1, "transactions": [
 def test_transactions_work_without_session():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(buxfer_server.tx_transactions())
+        out = run(buxfer_server.list_transactions())
     assert "Acme Power Co" in out
-    assert "txSetSession" not in out
+    assert "sign_in" not in out
 
 
 def test_transaction_details_without_session_still_list():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(buxfer_server.tx_transactions(details=True))
+        out = run(buxfer_server.list_transactions(details=True))
     assert "Acme Power Co" in out
-    assert "txSetSession" in out
+    assert "sign_in" in out
 
 
 def test_transaction_details_show_memo_and_flags():
@@ -208,7 +208,7 @@ def test_transaction_details_show_memo_and_flags():
               "isSplit": True, "hasAttachment": False}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(buxfer_apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = run(buxfer_server.tx_transactions(details=True))
+        out = run(buxfer_server.list_transactions(details=True))
     assert "Memo: https://drive.google.com/file/d/abc/view" in out
     assert "Flags: split" in out
     assert "Currency" not in out
@@ -217,17 +217,17 @@ def test_transaction_details_show_memo_and_flags():
 def test_transaction_details_partial_failure():
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(buxfer_apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
-        out = run(buxfer_server.tx_transactions(details=True))
+        out = run(buxfer_server.list_transactions(details=True))
     assert "Acme Power Co" in out
     assert "Details unavailable for 1" in out
 
 
-# === txSetSession ===
+# === sign_in ===
 
 def test_set_session_clear():
     kr = FakeKeyring({("buxfer-mcp", "web-session"): "a=1"})
     with patch.object(credentials, "keyring", kr):
-        out = run(buxfer_server.tx_set_session(clear=True))
+        out = run(buxfer_server.sign_in(clear=True))
     assert "removed" in out
     assert kr.store == {}
 
@@ -238,7 +238,7 @@ def test_set_session_already_signed_in_skips_window():
          patch.object(buxfer_apix, "session_user", AsyncMock(return_value=123)), \
          patch.object(buxfer_server, "run_login_script", login), \
          patch.object(buxfer_server, "token_status", AsyncMock(return_value="token ok")):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert "Already signed in" in out
     login.assert_not_called()
 
@@ -248,7 +248,7 @@ def test_set_session_expired_opens_window():
          patch.object(buxfer_apix, "session_user", AsyncMock(side_effect=buxfer_apix.SessionError("x"))), \
          patch.object(buxfer_server, "run_login_script", AsyncMock(return_value=(True, "Signed in"))), \
          patch.object(buxfer_server, "token_status", AsyncMock(return_value="token ok")):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert out.startswith("✅ Signed in\n")
 
 
@@ -271,7 +271,7 @@ def test_raw_with_details_adds_details_key():
     detail = {"id": 7, "memo": "note", "currency": None, "isSplit": False, "account": {"id": 1}, "__ts": 1}
     with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(buxfer_apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = json.loads(run(buxfer_server.tx_transactions(raw=True, details=True)))
+        out = json.loads(run(buxfer_server.list_transactions(raw=True, details=True)))
     d = out["transactions"][0]["details"]
     assert d["memo"] == "note" and "account" not in d and "__ts" not in d
 
@@ -279,9 +279,9 @@ def test_raw_with_details_adds_details_key():
 def test_raw_with_details_without_session_keeps_raw_output():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = json.loads(run(buxfer_server.tx_transactions(raw=True, details=True)))
+        out = json.loads(run(buxfer_server.list_transactions(raw=True, details=True)))
     assert "details" not in out["transactions"][0]
-    assert "txSetSession" in out["detailsNote"]
+    assert "sign_in" in out["detailsNote"]
 
 
 # === sign-in also reports the API token ===
@@ -294,7 +294,7 @@ def test_set_session_reports_missing_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value=""), \
          patch.object(credentials, "get_token", return_value=""):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert "No Buxfer API token" in out
 
 
@@ -302,7 +302,7 @@ def test_set_session_reports_keyring_token_ok():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={"response": {"tags": []}})):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert "API token OK (from the OS keyring)" in out
 
 
@@ -310,7 +310,7 @@ def test_set_session_reports_plain_text_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="config"), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={})):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert "plain text" in out
 
 
@@ -318,7 +318,7 @@ def test_set_session_reports_refused_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(side_effect=ValueError("ERROR: bad token"))):
-        out = run(buxfer_server.tx_set_session())
+        out = run(buxfer_server.sign_in())
     assert "refused" in out and "bad token" not in out
 
 

@@ -11,16 +11,16 @@ Fields: `amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, 
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 1.1 | Create | `txSetTransaction` (public API) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; Buxfer never matches transfers |
-| ✅ | 1.2 | Read | `txTransactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 per request, with no page-size option and no total |
-| ✅ | 1.3 | Update | `txSetTransaction` with `transaction_id` (public API) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
-| ✅ | 1.3.1 | Bulk Update | `txSetTransactions` (website) | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
-| ✅ | 1.4 | Delete | `txDeleteTransactions` (website) | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
+| ✅ | 1.1 | Create | `save_transaction` (public API) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; Buxfer never matches transfers |
+| ✅ | 1.2 | Read | `list_transactions` (public API); `details=true` adds `memo`, `currency`, `isSplit`, `hasAttachment` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 per request, with no page-size option and no total |
+| ✅ | 1.3 | Update | `save_transaction` with `transaction_id` (public API) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
+| ✅ | 1.3.1 | Bulk Update | `edit_transactions` (website) | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
+| ✅ | 1.4 | Delete | `delete_transactions` (website) | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
 | ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` <br> ⚠️ no confirmation step (but restorable for 45 days) |
-| ✅ | 1.5 | Split | `txSetSplit`, `txDeleteSplits` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove <br> ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
+| ✅ | 1.5 | Split | `split_transaction`, `unsplit_transaction` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove <br> ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
 | ✅ | 1.6 | Search: Text |  | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
-| ✅ | 1.7 | Search: Filters | `txTransactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
-| ✅ | 1.8 | Upload (OFX, CSV) | `txUpload` (website) | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
+| ✅ | 1.7 | Search: Filters | `list_transactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.8 | Upload (OFX, CSV) | `upload_statement` (website) | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
 
 ### 2. Repeating Transactions (reminders)
 Fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode`
@@ -39,7 +39,7 @@ Fields: fields: `filters` (`filter`: `description`, `account`, `amount`, `date`,
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 3.1 | Create |  | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; actions also include `description_edit`, `description_remove`, `status_edit`; optional `applyRule` (apply to past transactions) <br> ❌ the new rule’s id is not returned |
-| ✅ | 3.2 | Read | `txRules` (website) | ❌ | ✅ `/apix/rules` |
+| ✅ | 3.2 | Read | `list_rules` (website) | ❌ | ✅ `/apix/rules` |
 | ✅ | 3.3 | Update |  | ❌ | ✅ `/w/rule/add` with `id`: all fields, replaced as a whole; `applyRule` re-applies to past transactions |
 | ✅ | 3.4 | Delete |  | ❌ | ✅ `/w/rule/delete` with `id` <br> ❌ can’t be undone; tags it already added stay |
 | ❌ | 3.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
@@ -50,7 +50,7 @@ Fields: fields: `name` (full path), `relativeName`, `parentId`
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 4.1 | Create |  | ❌ | ✅ `/w/tag/add` <br> ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
-| ✅ | 4.2 | Read | `txTags` (public API) | ✅ `tags` | ✅ `/apix/tags` |
+| ✅ | 4.2 | Read | `list_tags` (public API) | ✅ `tags` | ✅ `/apix/tags` |
 | ✅ | 4.3 | Update |  | ❌ | ✅ `/w/tag/edit`: `name` and parent |
 | ✅ | 4.4 | Delete |  | ❌ | ✅ `/w/tag/delete` <br> ❌ also removes the tag from its transactions and deletes its budgets |
 | ❌ | 4.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
@@ -61,7 +61,7 @@ Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `act
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ the new id is not returned |
-| ✅ | 5.2 | Read | `txBudgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
+| ✅ | 5.2 | Read | `list_budgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
 | ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent |
 | ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones <br> ❌ can’t be undone |
 
@@ -71,7 +71,7 @@ Fields: *n/a*
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 6.1 | Start sync |  | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` <br> ❌ takes minutes: start it and report progress rather than wait |
-| ✅ | 6.2 | Sync status | `txAccounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` <br> ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` <br> ❌ `bank.status` doesn’t show which accounts failed |
+| ✅ | 6.2 | Sync status | `list_accounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` <br> ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` <br> ❌ `bank.status` doesn’t show which accounts failed |
 | ❌ | 6.3 | Sync login interactions | Out of scope: the person signs in to Buxfer to fix it | *Out of scope* | *Out of scope* |
 
 ### 7. Download Data
@@ -147,15 +147,15 @@ Because the public API only supports a small subset of actions users need. Linki
 
 ## Safeguards for destructive actions
 
-- Writes are implemented as separate tools (e.g. `txSet…`).
+- Writes are implemented as separate tools (e.g. `save_transaction`).
 - **Read back after every write** and report any difference. A write counts as done only once its read-back matches.
 - **Fail closed.** If the MCP server's fields don’t match what the Buxfer server expects, the write stops with a clear error and nothing is saved. This avoids risk of data corruption if APIs change.
 - **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. They are set before splitting; to change them later, the server removes the splits, edits, and splits again.
 - **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
 - **Confirm bulk deletes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Deleted transactions can be restored for 45 days.
-- **Check everything before a bulk write.** `txSetTransactions` reads every transaction and checks the write policy first, like a delete, then sends Buxfer's own bulk edit once and reads each transaction back. Changing more than one asks for confirmation like a bulk delete.
-- **Splits add up.** `txSetSplit` refuses pieces that don't add up to the transaction's amount (expenses negative), so Buxfer never keeps a remainder. It splits expenses, income and refunds, not transfers.
-- **Check everything before deleting.** `txDeleteTransactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
+- **Check everything before a bulk write.** `edit_transactions` reads every transaction and checks the write policy first, like a delete, then sends Buxfer's own bulk edit once and reads each transaction back. Changing more than one asks for confirmation like a bulk delete.
+- **Splits add up.** `split_transaction` refuses pieces that don't add up to the transaction's amount (expenses negative), so Buxfer never keeps a remainder. It splits expenses, income and refunds, not transfers.
+- **Check everything before deleting.** `delete_transactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
 - **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
@@ -200,7 +200,7 @@ There are two independent credentials:
 - **Token migration:** on start, if `BUXFER_TOKEN` is set and the keyring has no token, the server copies it into the keyring and logs that the config line can be removed. Nothing is written back to the config.
 - **The password is never stored or read by this server.** The sign-in window lets the person type into Buxfer's own page; the server reads only the resulting cookies.
 
-### Sign-in (`txSetSession`)
+### Sign-in (`sign_in`)
 
 A write tool by the connector naming standard: it creates or replaces the website session.
 
@@ -215,16 +215,16 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** reads use the website API.
-- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`, `summary`) and `txRules`/`txRepeats` ask the person to sign in.
-- **Neither:** tools ask the person to sign in with `txSetSession`.
+- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`, `summary`) and `list_rules`/`list_repeats` ask the person to sign in.
+- **Neither:** tools ask the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
-- **No `playwright`:** `txSetSession` explains how to install it; everything else works.
+- **No `playwright`:** `sign_in` explains how to install it; everything else works.
 
 ### Read tools
 
 All set `readOnlyHint`.
 
-- `txAccounts`, `txTags`, `txBudgets`: one website request each (`/apix/accounts`, `/apix/tags`, `/apix/budgets`).
-- `txRepeats(search="")`: repeating transactions (`/apix/reminders`). Website only.
-- `txRules(search="")`: all rules (`/apix/rules`). Website only.
-- `txTransactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). On the public API, `details=true` adds those fields for the first 50.
+- `list_accounts`, `list_tags`, `list_budgets`: one website request each (`/apix/accounts`, `/apix/tags`, `/apix/budgets`).
+- `list_repeats(search="")`: repeating transactions (`/apix/reminders`). Website only.
+- `list_rules(search="")`: all rules (`/apix/rules`). Website only.
+- `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). On the public API, `details=true` adds those fields for the first 50.

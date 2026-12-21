@@ -103,7 +103,7 @@ def test_parse_form():
     assert fields["isEvenSplit"] == "on" and "unticked" not in fields and "nope" not in fields
 
 
-# === txSetTransaction on the website ===
+# === save_transaction on the website ===
 
 def web_txn(i=7, **extra):
     return {"id": i, "description": "Old & desc", "date": "2026-12-19", "transactionType": "expense",
@@ -145,7 +145,7 @@ def call(site, **kwargs):
     for p in ps:
         p.start()
     try:
-        return run(buxfer_server.tx_set_transaction(**kwargs))
+        return run(buxfer_server.save_transaction(**kwargs))
     finally:
         for p in reversed(ps):
             p.stop()
@@ -266,20 +266,20 @@ def test_create_requires_fields(policy):
 def test_public_fallback_refuses_website_only_fields(policy):
     policy("on", "all")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.tx_set_transaction(transaction_id="7", memo="x"))
+        out = run(buxfer_server.save_transaction(transaction_id="7", memo="x"))
     assert out.startswith("🔒") and "memo" in out
 
 
 def test_public_fallback_edit_needs_all_accounts(policy):
     policy("on", "11")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.tx_set_transaction(transaction_id="7", description="x"))
+        out = run(buxfer_server.save_transaction(transaction_id="7", description="x"))
     assert out.startswith("🔒")
 
 
 def test_write_tool_is_marked_destructive():
     tools = {t.name: t for t in run(buxfer_server.mcp.list_tools())}
-    hints = tools["txSetTransaction"].annotations
+    hints = tools["save_transaction"].annotations
     assert hints.destructive_hint and not hints.read_only_hint
 
 
@@ -296,7 +296,7 @@ def test_policy_by_account_name_pattern(policy):
         for p in ps:
             p.start()
         try:
-            return site, run(buxfer_server.tx_set_transaction(transaction_id="7", memo="m"))
+            return site, run(buxfer_server.save_transaction(transaction_id="7", memo="m"))
         finally:
             for p in reversed(ps):
                 p.stop()
@@ -311,6 +311,6 @@ def test_public_fallback_checks_account_name(policy):
     policy("on", "Loan *")
     with patch.object(buxfer_server, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
          patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
-        assert "✅ ok" in run(buxfer_server.tx_set_transaction(description="d", amount="1", account_name="loan home"))
-        out = run(buxfer_server.tx_set_transaction(description="d", amount="1", account_name="Everyday"))
+        assert "✅ ok" in run(buxfer_server.save_transaction(description="d", amount="1", account_name="loan home"))
+        out = run(buxfer_server.save_transaction(description="d", amount="1", account_name="Everyday"))
     assert "'Everyday' aren't allowed" in out
