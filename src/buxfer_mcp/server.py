@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, credentials, write_policy
 from .app import READ_ONLY, SIGN_IN, WRITE, logger, mcp
+from .formatting import MAX_DISPLAY, fmt_amount, format_detail, format_raw_transactions, format_txn_account, signed_amount
 from .version import USER_AGENT, __version__
 
 
@@ -24,35 +25,6 @@ from .version import USER_AGENT, __version__
 BUXFER_API_BASE = "https://www.buxfer.com/api"
 LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "login.py")
 LOGIN_TIMEOUT = 330  # seconds; the script itself gives up after 300
-
-# === UTILITY FUNCTIONS ===
-
-def fmt_amount(value):
-    """Format a monetary value, tolerating string amounts from the API.
-
-    No currency symbol: the API does not say which currency an account is in.
-    """
-    try:
-        return f"{float(value):,.2f}"
-    except (TypeError, ValueError):
-        return str(value)
-
-def signed_amount(txn):
-    """Amount as Buxfer's UI shows it: the API sends expenses unsigned, the UI shows them negative."""
-    amount = txn.get("amount", 0)
-    if txn.get("type") == "expense":
-        try:
-            return -float(amount)
-        except (TypeError, ValueError):
-            pass
-    return amount
-
-def format_txn_account(txn):
-    """Account name, or 'From --> To' for transfers (which have no accountName)."""
-    source, target = txn.get("fromAccount"), txn.get("toAccount")
-    if source or target:
-        return f"{(source or {}).get('name', 'Unknown')} --> {(target or {}).get('name', 'Unknown')}"
-    return txn.get("accountName", "Unknown")
 
 def format_account(account):
     """Format a single account for display."""
@@ -85,22 +57,6 @@ def format_transaction(txn, detail=None):
         result += format_detail(detail)
 
     return result
-
-def format_detail(detail):
-    """Extra lines from the website API: memo, currency, split and attachment flags."""
-    lines = ""
-    if detail.get("memo"):
-        lines += f"\n  Memo: {detail['memo']}"
-    if detail.get("currency"):
-        lines += f"\n  Currency: {detail['currency']}"
-    flags = []
-    if detail.get("isSplit"):
-        flags.append("split")
-    if detail.get("hasAttachment"):
-        flags.append("has attachment")
-    if flags:
-        lines += f"\n  Flags: {', '.join(flags)}"
-    return lines
 
 MAX_DETAILS = 50  # website-API lookups per list_transactions call
 
@@ -305,32 +261,6 @@ async def public_tx_accounts() -> str:
         return f"❌ Error: {str(e)}"
 
 MAX_AUTO_PAGES = 60  # safety cap when auto-paginating client-side filters (~6000 txns)
-MAX_DISPLAY = 200    # cap on how many transactions to render in one response
-
-RAW_DETAIL_SKIP = {"account", "fromAccount", "toAccount", "accessControl", "requireCaptcha", "__ts"}
-
-def format_raw_transactions(transactions, num_total, truncated=False, details=None, details_note=""):
-    """Render transactions exactly as Buxfer returned them, with every field.
-
-    details maps transaction id to its website-API record; when given, it is added
-    under a "details" key (minus account objects and page metadata)."""
-    shown = transactions[:MAX_DISPLAY]
-    if details:
-        shown = [
-            {**t, "details": {k: v for k, v in details[t.get("id")].items() if k not in RAW_DETAIL_SKIP}}
-            if t.get("id") in details else t
-            for t in shown
-        ]
-    out = {
-        "numTransactions": num_total,
-        "returned": len(shown),
-        "matching": len(transactions),
-        "scanTruncated": truncated,
-    }
-    if details_note:
-        out["detailsNote"] = details_note.strip()
-    out["transactions"] = shown
-    return json.dumps(out, indent=2, ensure_ascii=False)
 
 async def fetch_all_transactions(params):
     """Fetch all pages for the given server-side filters. Returns (transactions, num_total, truncated)."""

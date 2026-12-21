@@ -13,7 +13,7 @@ pytestmark = pytest.mark.usefixtures("allow_writes")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials
+from buxfer_mcp import apix, server, credentials, formatting
 
 
 def run(coro):
@@ -23,16 +23,16 @@ def run(coro):
 # === fmt_amount ===
 
 def test_fmt_amount_float():
-    assert server.fmt_amount(1234.5) == "1,234.50"
+    assert formatting.fmt_amount(1234.5) == "1,234.50"
 
 
 def test_fmt_amount_string():
-    assert server.fmt_amount("1234.5") == "1,234.50"
+    assert formatting.fmt_amount("1234.5") == "1,234.50"
 
 
 def test_fmt_amount_garbage():
-    assert server.fmt_amount("N/A") == "N/A"
-    assert server.fmt_amount(None) == "None"
+    assert formatting.fmt_amount("N/A") == "N/A"
+    assert formatting.fmt_amount(None) == "None"
 
 
 # === token never leaks via HTTP errors ===
