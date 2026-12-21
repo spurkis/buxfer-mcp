@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, public_api
+from buxfer_mcp import apix, server, credentials, public_api, tools
 
 
 def run(coro):
@@ -188,7 +188,7 @@ LISTING = {"response": {"numTransactions": 1, "transactions": [
 def test_transactions_work_without_session():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(server.list_transactions())
+        out = run(tools.transactions.list_transactions())
     assert "Acme Power Co" in out
     assert "sign_in" not in out
 
@@ -196,7 +196,7 @@ def test_transactions_work_without_session():
 def test_transaction_details_without_session_still_list():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(server.list_transactions(details=True))
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Acme Power Co" in out
     assert "sign_in" in out
 
@@ -206,7 +206,7 @@ def test_transaction_details_show_memo_and_flags():
               "isSplit": True, "hasAttachment": False}
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = run(server.list_transactions(details=True))
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Memo: https://drive.google.com/file/d/abc/view" in out
     assert "Flags: split" in out
     assert "Currency" not in out
@@ -215,7 +215,7 @@ def test_transaction_details_show_memo_and_flags():
 def test_transaction_details_partial_failure():
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
-        out = run(server.list_transactions(details=True))
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Acme Power Co" in out
     assert "Details unavailable for 1" in out
 
@@ -269,7 +269,7 @@ def test_raw_with_details_adds_details_key():
     detail = {"id": 7, "memo": "note", "currency": None, "isSplit": False, "account": {"id": 1}, "__ts": 1}
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = json.loads(run(server.list_transactions(raw=True, details=True)))
+        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
     d = out["transactions"][0]["details"]
     assert d["memo"] == "note" and "account" not in d and "__ts" not in d
 
@@ -277,7 +277,7 @@ def test_raw_with_details_adds_details_key():
 def test_raw_with_details_without_session_keeps_raw_output():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = json.loads(run(server.list_transactions(raw=True, details=True)))
+        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
     assert "details" not in out["transactions"][0]
     assert "sign_in" in out["detailsNote"]
 

@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, write_policy, public_api, writes
+from buxfer_mcp import apix, server, credentials, write_policy, public_api, writes, tools
 
 
 def run(coro):
@@ -155,7 +155,7 @@ def call(site, **kwargs):
     for p in ps:
         p.start()
     try:
-        return run(server.save_transaction(**kwargs))
+        return run(tools.transactions.save_transaction(**kwargs))
     finally:
         for p in reversed(ps):
             p.stop()
@@ -276,14 +276,14 @@ def test_create_requires_fields(policy):
 def test_public_fallback_refuses_website_only_fields(policy):
     policy("on", "all")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(server.save_transaction(transaction_id="7", memo="x"))
+        out = run(tools.transactions.save_transaction(transaction_id="7", memo="x"))
     assert out.startswith("🔒") and "memo" in out
 
 
 def test_public_fallback_edit_needs_all_accounts(policy):
     policy("on", "11")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(server.save_transaction(transaction_id="7", description="x"))
+        out = run(tools.transactions.save_transaction(transaction_id="7", description="x"))
     assert out.startswith("🔒")
 
 
@@ -306,7 +306,7 @@ def test_policy_by_account_name_pattern(policy):
         for p in ps:
             p.start()
         try:
-            return site, run(server.save_transaction(transaction_id="7", memo="m"))
+            return site, run(tools.transactions.save_transaction(transaction_id="7", memo="m"))
         finally:
             for p in reversed(ps):
                 p.stop()
@@ -321,6 +321,6 @@ def test_public_fallback_checks_account_name(policy):
     policy("on", "Loan *")
     with patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
-        assert "✅ ok" in run(server.save_transaction(description="d", amount="1", account_name="loan home"))
-        out = run(server.save_transaction(description="d", amount="1", account_name="Everyday"))
+        assert "✅ ok" in run(tools.transactions.save_transaction(description="d", amount="1", account_name="loan home"))
+        out = run(tools.transactions.save_transaction(description="d", amount="1", account_name="Everyday"))
     assert "'Everyday' aren't allowed" in out

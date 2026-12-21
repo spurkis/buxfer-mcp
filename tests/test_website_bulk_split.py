@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, writes
+from buxfer_mcp import apix, server, credentials, writes, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -330,5 +330,5 @@ def test_split_with_unreadable_pieces_is_refused():
 
 def test_list_refuses_several_accounts():
     with patch.object(credentials, "get_session", return_value="s=1"):
-        out = run(server.list_transactions(account_id="1,2"))
+        out = run(tools.transactions.list_transactions(account_id="1,2"))
     assert "one account when listing" in out
