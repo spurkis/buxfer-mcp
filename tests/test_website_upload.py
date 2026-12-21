@@ -142,3 +142,11 @@ def test_dialog_for_another_account_stops():
 def test_upload_id_parsing():
     assert buxfer_apix.UPLOAD_ID_RE.search("<script>parent.FileUploader.finishUpload('ui-upload', 'abc123');</script>")
     assert "<token>" in buxfer_apix._redact("x v2:48247e9efabcdef0123456789 y")
+
+
+def test_upload_options_object_parsing():
+    reply = ('<script>parent.FileUploader.finishUpload({"idPrefix":"ui-upload","inputName":"uploadId",'
+             '"uploadId":"f-42","fileName":"s.ofx"});</script>')
+    m = buxfer_apix.UPLOAD_ID_RE.search(reply)
+    options = dict(buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1)))
+    assert options["uploadId"] == "f-42" and options["fileName"] == "s.ofx"

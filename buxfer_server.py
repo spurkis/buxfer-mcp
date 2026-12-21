@@ -1691,7 +1691,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     fields = {k: v for k, v in fields.items() if k}
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
-    body = await buxfer_apix.post_form_body(action, token, fields)
+    try:
+        body = await buxfer_apix.post_form_body(action, token, fields)
+    except buxfer_apix.BuxferError as e:
+        raise buxfer_apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
     _, mapping = buxfer_apix.parse_form(body.get("html"))
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
