@@ -155,6 +155,7 @@ class _FormParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
+        self.options, self._option = {}, None  # select name -> [(value, label)]
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -182,16 +183,22 @@ class _FormParser(HTMLParser):
         elif tag == "option" and self._select:
             if "selected" in a or not self.fields.get(self._select):
                 self.fields[self._select] = a.get("value", "")
+            self.options.setdefault(self._select, []).append([a.get("value", ""), ""])
+            self._option = self.options[self._select][-1]
 
     def handle_endtag(self, tag):
         if tag == "textarea":
             self._textarea = None
         elif tag == "select":
             self._select = None
+        if tag in ("option", "select"):
+            self._option = None
 
     def handle_data(self, data):
         if self._textarea:
             self.fields[self._textarea] += data
+        if self._option is not None:
+            self._option[1] = (self._option[1] + data).strip()
 
 
 def parse_form(html):
@@ -199,6 +206,13 @@ def parse_form(html):
     p = _FormParser()
     p.feed(html or "")
     return p.action, p.fields
+
+
+def parse_form_options(html):
+    """{select name: [(value, label)]} of the first form in html."""
+    p = _FormParser()
+    p.feed(html or "")
+    return {k: [tuple(o) for o in v] for k, v in p.options.items()}
 
 
 def _site_headers(cookie):

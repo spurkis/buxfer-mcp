@@ -1656,7 +1656,7 @@ def read_statement(file_path, content, file_name):
 
 def csv_map_lines(fields):
     cols = sorted((int(k[6:]), v) for k, v in fields.items() if k.startswith("field-") and k[6:].isdigit())
-    return [f"column {n + 1}: {CSV_NAMES.get(str(v), v)}" for n, v in cols]
+    return [f"column {n + 1}: {CSV_NAMES.get(str(v), v) or '(not set)'}" for n, v in cols]
 
 async def website_upload(account_id, account_name, upload_type, file_path, content, file_name, csv_columns, date_format):
     if account_name:
@@ -1711,19 +1711,25 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         csv_note = ""
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
+        formats = buxfer_apix.parse_form_options(body.get("html")).get("dateFormat", [])
+        labels = {v: (l or v) for v, l in formats}
         if not columns:
             return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
                     + "\n".join(f"• {line}" for line in csv_map_lines(mapping))
-                    + f"\n• date format: {mapping.get('dateFormat', '?')}\n\n"
+                    + f"\n• date format: {labels.get(mapping.get('dateFormat'), mapping.get('dateFormat') or '?')}"
+                    + (f" (choices: {', '.join(labels.values())})" if labels else "") + "\n\n"
                     "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
-                    "and date_format if it's wrong.")
+                    "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
         if len(columns) != n_cols:
             raise ValueError(f"csv_columns names {len(columns)} columns, but the file has {n_cols}; nothing was imported")
         for n, c in enumerate(columns):
             mapping[f"field-{n}"] = CSV_COLUMNS[c]
         if date_format:
-            mapping["dateFormat"] = date_format
+            match = [v for v, l in formats if date_format.strip().lower() in (v.lower(), (l or "").lower())]
+            if formats and not match:
+                raise ValueError(f"date_format {date_format!r} isn't one of Buxfer's: {', '.join(labels.values())}; nothing was imported")
+            mapping["dateFormat"] = match[0] if match else date_format
         mapping = {k: v for k, v in mapping.items() if k}
         mapping.pop("shouldCreateReminder", None)
         mapping.update({"accountId": str(account_id), "uploadId": upload_id})

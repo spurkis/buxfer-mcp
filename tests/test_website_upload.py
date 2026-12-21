@@ -47,7 +47,7 @@ class Site:
     async def post_form_body(self, action, token, fields):
         self.posts.append(dict(fields))
         if self.csv and len(self.posts) == 1:
-            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><input name="dateFormat" value="YYYY/MM/DD"/>'
+            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><select name="dateFormat"><option value="0">Auto</option><option value="3" selected>YYYY/MM/DD</option><option value="1">MM/DD/YYYY</option></select>'
                     '<input name="field-0" value="1"/><input name="field-1" value="2"/><input name="field-2" value="3"/></form>')
             return {"status": "OK", "html": html, "authToken": "tok2"}
         self.total += self.added
@@ -103,6 +103,7 @@ def test_csv_with_columns_posts_the_map():
     assert len(site.posts) == 2
     m = site.posts[1]
     assert (m["field-0"], m["field-1"], m["field-2"]) == ("1", "9", "3") and m["uploadId"] == "up-1" and m["accountId"] == "11"
+    assert m["dateFormat"] == "3"  # the label was matched to Buxfer's value
     assert out.startswith("✅") and "(5 → 6)" in out
 
 
@@ -161,3 +162,12 @@ def test_upload_options_object_parsing():
 
 def test_redact_url_encoded_token():
     assert "fcda" not in buxfer_apix._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")
+
+
+def test_csv_suggestion_lists_date_formats_and_refuses_an_unknown_one():
+    site = Site(csv=True)
+    out = site.call(account_id="11", content=CSV, file_name="s.csv")
+    assert "date format: YYYY/MM/DD (choices: Auto, YYYY/MM/DD, MM/DD/YYYY)" in out
+    site = Site(csv=True)
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date, memo, amount", date_format="DD.MM.YY")
+    assert "isn't one of Buxfer's" in out and len(site.posts) == 1 and site.total == 5
