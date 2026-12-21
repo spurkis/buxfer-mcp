@@ -148,5 +148,11 @@ def test_upload_options_object_parsing():
     reply = ('<script>parent.FileUploader.finishUpload({"idPrefix":"ui-upload","inputName":"uploadId",'
              '"uploadId":"f-42","fileName":"s.ofx"});</script>')
     m = buxfer_apix.UPLOAD_ID_RE.search(reply)
-    options = dict(buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1)))
+    options = {k: q or b for k, q, b in buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "f-42" and options["fileName"] == "s.ofx"
+    # Buxfer's real reply (2026-12): the id is a bare number
+    real = ('window.top.FileUploader.finishUpload({"uploadId":1161856,"idPrefix":"ui-upload","inputName":"uploadId",'
+            '"shouldAutoSubmit":false,"allowMultiple":false});')
+    m = buxfer_apix.UPLOAD_ID_RE.search(real)
+    options = {k: q or b for k, q, b in buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1))}
+    assert options["uploadId"] == "1161856" and options["shouldAutoSubmit"] == "false"

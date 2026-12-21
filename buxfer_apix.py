@@ -273,7 +273,7 @@ async def post_for_form(path, token, data):
 
 UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
 # key/value pairs of the options object Buxfer passes to finishUpload({...})
-UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*[\"']([^\"']*)[\"']")
+UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|([\w.-]+))")
 
 
 def _redact(text):
@@ -308,7 +308,8 @@ async def upload_file(file_name, data):
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
     m = UPLOAD_ID_RE.search(r.text)
-    options = dict(UPLOAD_OPTION_RE.findall(m.group(1))) if m else {}
+    # e.g. finishUpload({"uploadId":1161856,"idPrefix":"ui-upload",...}): the id is a bare number
+    options = {k: q or b for k, q, b in UPLOAD_OPTION_RE.findall(m.group(1))} if m else {}
     upload_id = options.get("uploadId")
     if not upload_id and m:
         # positional form, e.g. finishUpload('prefix', 'id')
@@ -321,7 +322,7 @@ async def upload_file(file_name, data):
     info = {**{"idPrefix": fields["idPrefix"], "inputName": "uploadId"}, **options, "uploadId": upload_id}
     await asyncio.sleep(PAGE_DELAY)
     body = await _site_request("GET", "/upload/file/info", info)
-    if body.get("status") != "OK":
+    if body.get("status") != "OK" or parse_form(f'<form action="x">{body.get("html") or ""}</form>')[1].get("uploadId") != upload_id:
         raise BuxferError("Buxfer didn't accept the staged file: " + str(body.get("mesg") or "no reason given").strip()
                           + "; nothing was imported")
     return upload_id
