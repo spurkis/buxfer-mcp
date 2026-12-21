@@ -117,10 +117,13 @@ def fake_ctx(confirm=True):
 
 def test_tag_policy_patterns(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
-    assert write_policy.tag_allowed("Sample") and write_policy.tag_allowed("Sample / Sub")
-    assert write_policy.tag_allowed("sample/sub") and not write_policy.tag_allowed("Samples")
+    assert write_policy.tag_allowed("sample") and not write_policy.tag_allowed("Sample / Sub")
+    assert not write_policy.tag_allowed("Samples") and not write_policy.tag_allowed("A Sample")
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample, Sample / *")
+    assert write_policy.tag_allowed("Sample") and write_policy.tag_allowed("sample/sub")
+    assert not write_policy.tag_allowed("Samples")
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "S*")
-    assert write_policy.tag_allowed("Sample") and not write_policy.tag_allowed("Other")
+    assert write_policy.tag_allowed("Sample / Sub") and not write_policy.tag_allowed("A Sample")
 
 
 # --- tags ---

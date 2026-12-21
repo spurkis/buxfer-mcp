@@ -107,7 +107,7 @@ def tag_allowed(name, entries=None):
     name = " / ".join(p.strip() for p in str(name).split("/")).lower()
     for e in entries:
         e = " / ".join(p.strip() for p in e.split("/")).lower()
-        if _matches(e, name) or name.startswith(e + " / "):
+        if _matches(e, name):
             return True
     return False
 
