@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, write_policy
+from buxfer_mcp import apix, server, credentials, write_policy, public_api
 
 
 def run(coro):
@@ -319,8 +319,8 @@ def test_policy_by_account_name_pattern(policy):
 
 def test_public_fallback_checks_account_name(policy):
     policy("on", "Loan *")
-    with patch.object(server, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
-         patch.object(server, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
+    with patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
         assert "✅ ok" in run(server.save_transaction(description="d", amount="1", account_name="loan home"))
         out = run(server.save_transaction(description="d", amount="1", account_name="Everyday"))
     assert "'Everyday' aren't allowed" in out

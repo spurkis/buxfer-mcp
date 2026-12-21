@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials
+from buxfer_mcp import apix, server, credentials, public_api
 
 
 def run(coro):
@@ -61,7 +61,7 @@ def web_item(i, **extra):
 def test_accounts_from_website_when_signed_in():
     public = AsyncMock(side_effect=AssertionError("public API used"))
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS)),
-             patch.object(server, "make_buxfer_request", public)):
+             patch.object(public_api, "make_buxfer_request", public)):
         out = run(server.list_accounts())
     assert "Everyday Chequing (Some Bank)" in out
     assert "Balance: 1,234.50\n" in out and "Last Synced: 2026-12-18" in out
@@ -73,7 +73,7 @@ def test_accounts_from_website_when_signed_in():
 def test_expired_session_falls_back_to_public_with_note():
     public = {"response": {"accounts": [{"id": 1, "name": "Checking", "bank": "Bank", "balance": 1}]}}
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(side_effect=apix.SessionError("expired"))),
-             patch.object(server, "make_buxfer_request", AsyncMock(return_value=public))):
+             patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public))):
         out = run(server.list_accounts())
     assert out.startswith("ℹ️ The Buxfer website session has expired")
     assert "Checking (Bank)" in out
@@ -96,7 +96,7 @@ def test_no_session_no_token_asks_to_sign_in():
 def test_no_session_uses_public_api():
     public = {"response": {"tags": [{"id": 9, "name": "Food", "parentId": -1}]}}
     with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(server, "make_buxfer_request", AsyncMock(return_value=public)):
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
         out = run(server.list_tags())
     assert "• Food" in out
 
