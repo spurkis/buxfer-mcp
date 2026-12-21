@@ -1,9 +1,19 @@
 # BUXFER MCP SERVER - CLAUDE INTEGRATION GUIDE
 
 ## Overview
-This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through seventeen tools: save_transaction, save_tag, delete_tags, save_rule, delete_rules, edit_transactions, split_transaction, upload_statement, delete_transactions, unsplit_transaction, list_accounts, list_transactions, list_budgets, list_tags, list_rules, list_repeats and sign_in. Tool names are snake_case verb + noun, as most MCP servers do: a read is `list_` + a plural noun, a create-or-change is `save_` + a noun (the id decides), a delete is `delete_` + a noun, and other actions name their verb (`upload_statement`, `split_transaction`, `sign_in`). MCP itself only asks for unique names. They replaced the `tx…` names inherited from upstream. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `buxfer_server.py`). `save_transaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `delete_transactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `edit_transactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `split_transaction` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `unsplit_transaction` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `upload_statement` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `buxfer_apix.py`; a missing or expired website session must never break the public-API tools.
+This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through seventeen tools: save_transaction, save_tag, delete_tags, save_rule, delete_rules, edit_transactions, split_transaction, upload_statement, delete_transactions, unsplit_transaction, list_accounts, list_transactions, list_budgets, list_tags, list_rules, list_repeats and sign_in. Tool names are snake_case verb + noun, as most MCP servers do: a read is `list_` + a plural noun, a create-or-change is `save_` + a noun (the id decides), a delete is `delete_` + a noun, and other actions name their verb (`upload_statement`, `split_transaction`, `sign_in`). MCP itself only asks for unique names. They replaced the `tx…` names inherited from upstream. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `website.py`). `save_transaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `delete_transactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `edit_transactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `split_transaction` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `unsplit_transaction` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `upload_statement` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `apix.py`; public-API calls stay in `public_api.py`; a missing or expired website session must never break the public-API tools.
 
 ## Architecture
+
+### Code layout
+The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install -e .`) do the same.
+- `server.py`: `main()`; importing `tools/` registers every tool
+- `app.py`: the `MCPServer` object, logger and tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`)
+- `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
+- `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: shared formatters
+- `public_api.py`: everything that calls the public API (`/api`). The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way
+- `apix.py` (website-API client), `credentials.py` (keyring), `write_policy.py`, `login.py` (the sign-in window, run in its own process), `default_browser.py`, `version.py`
+- Tests patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `public_api.make_buxfer_request`, `writes.WRITE_DELAY`, `writes.read_url`) rather than importing those names
 
 ### Technology Stack
 - **Language**: Python 3.11
@@ -14,7 +24,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 
 ### Security Features
 - **Keyring Credentials**: API token and website session in the OS keyring (`credentials.py`); `BUXFER_TOKEN` / `BUXFER_SESSION_COOKIE` env vars are a plain-text fallback
-- **No Password Handling**: the server never reads or stores the Buxfer password; the person types it into Buxfer's own page (`buxfer_login.py`)
+- **No Password Handling**: the server never reads or stores the Buxfer password; the person types it into Buxfer's own page (`login.py`)
 - **HTTPS Only**: All API communications encrypted
 
 ## Implementation Details
@@ -23,7 +33,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 1. User obtains a token via POST to `/api/login` (README step 4) and saves it in the OS keyring (service `buxfer-mcp`, entry `api-token`)
 2. Server reads it on every request (so keyring changes apply without a restart) from the keyring, else from `BUXFER_TOKEN` (copied into the keyring once on start when possible)
 3. Token appended as query parameter to all public API requests
-4. Website session: `sign_in` runs `buxfer_login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `buxfer_apix.py` sends them as a `Cookie` header. `sign_in` then checks the API token (`GET /api/tags`) and reports where it comes from
+4. Website session: `sign_in` runs `login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `buxfer_apix.py` sends them as a `Cookie` header. `sign_in` then checks the API token (`GET /api/tags`) and reports where it comes from
 
 ### API Communication Pattern
 ```python
@@ -81,7 +91,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Status filtering (pending/cleared/reconciled)
 - Transfers show as `From --> To`; expenses show as negative
 - `raw=true` returns the unmodified Buxfer JSON
-- `summary=true` returns counts by status instead of the list, from the total on the website's list page (`buxfer_apix.fetch_total`, `/a/transactions`); `by_account=true` adds a row per account (website only)
+- `summary=true` returns counts by status instead of the list, from the total on the website's list page (`apix.fetch_total`, `/a/transactions`); `by_account=true` adds a row per account (website only)
 - The public API does not return the memo seen in the Buxfer web UI; `details=true` adds it (with currency, split and attachment flags) from the website API
 
 **Filter Combinations**:
@@ -288,10 +298,12 @@ All tools return formatted strings with:
 
 To add a new tool:
 
-1. **Define the tool function**:
+1. **Define the tool function** in the `tools/` module for its kind (or a new module, added to `tools/__init__.py`):
 ```python
-@mcp.tool()
-async def new_tool(param: str = "") -> str:
+from ..app import READ_ONLY, mcp
+
+@mcp.tool(name="list_things", title="List things", annotations=READ_ONLY)
+async def list_things(param: str = "") -> str:
     """Single-line description of the tool."""
     # Implementation
     return "Formatted result"
@@ -299,7 +311,7 @@ async def new_tool(param: str = "") -> str:
 
 2. **Add API call**:
 ```python
-result = await make_buxfer_request("GET", "endpoint", params={})
+result = await apix.fetch_items("things")  # website API; public_api.make_buxfer_request for the public API
 ```
 
 3. **Format response**:
