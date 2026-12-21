@@ -1,6 +1,7 @@
 """Write policy: hard limits on Buxfer writes, set in environment variables the model can't change.
 
-BUXFER_WRITES=on turns writes on (they are off otherwise). BUXFER_WRITE_ACCOUNTS lists the
+BUXFER_WRITES says which kinds of write are on: `on` or `all` for every kind, or a comma-separated
+list of KINDS (e.g. `transactions, tags`). Unset, empty or `off`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
 `*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, empty, `all` or `*` allows
 every account. Set both in the `env` block of the Claude config; changes apply after restarting Claude.
@@ -9,6 +10,25 @@ import os
 import re
 
 ALL = {"all", "*"}
+ON = {"on", "all", "*"}
+KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
+
+
+def writes_on(kind="transactions"):
+    """Whether BUXFER_WRITES turns on this kind of write."""
+    raw = os.environ.get("BUXFER_WRITES", "")
+    entries = {e.strip().lower() for e in raw.split(",") if e.strip()}
+    return bool(entries & ON) or kind in entries
+
+
+def check_on(kind="transactions"):
+    raw = os.environ.get("BUXFER_WRITES", "")
+    unknown = sorted({e.strip().lower() for e in raw.split(",") if e.strip()} - ON - set(KINDS) - {"off"})
+    if unknown:
+        raise PolicyError(f"BUXFER_WRITES has {', '.join(repr(u) for u in unknown)}: use on, off or a list of "
+                          f"{', '.join(KINDS)} ({HOW_TO}).")
+    if not writes_on(kind):
+        raise PolicyError(f"Buxfer {kind} writes are off: BUXFER_WRITES isn't on and doesn't list {kind} ({HOW_TO}).")
 HOW_TO = "see the README, 'Allow writes'"
 
 
@@ -45,13 +65,12 @@ def is_allowed(account_id, name=None, entries=None):
     return bool(name) and any(_matches(e, name) for e in entries if not e.isdigit())
 
 
-def check(accounts):
-    """Raise PolicyError unless writes are on and every account is allowed.
+def check(accounts, kind="transactions"):
+    """Raise PolicyError unless this kind of write is on and every account is allowed.
 
     accounts: {account id: account name or None}, or a set of ids.
     """
-    if os.environ.get("BUXFER_WRITES", "").strip().lower() != "on":
-        raise PolicyError(f"Buxfer writes are off: BUXFER_WRITES isn't set to on ({HOW_TO}).")
+    check_on(kind)
     entries = allowed()
     if entries is None:
         return
@@ -93,10 +112,9 @@ def tag_allowed(name, entries=None):
     return False
 
 
-def check_tags(names):
-    """Raise PolicyError unless writes are on and every tag name is allowed."""
-    if os.environ.get("BUXFER_WRITES", "").strip().lower() != "on":
-        raise PolicyError(f"Buxfer writes are off: BUXFER_WRITES isn't set to on ({HOW_TO}).")
+def check_tags(names, kind="tags"):
+    """Raise PolicyError unless this kind of write is on and every tag name is allowed."""
+    check_on(kind)
     entries = allowed_tags()
     if entries is None:
         return

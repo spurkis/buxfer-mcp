@@ -973,7 +973,7 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
-async def check_policy(ids, public=False):
+async def check_policy(ids, public=False, kind="transactions"):
     """write_policy.check with account names looked up, when the policy names accounts."""
     names = {}
     if write_policy.needs_names():
@@ -983,7 +983,7 @@ async def check_policy(ids, public=False):
         else:
             items = await buxfer_apix.fetch_items("accounts")
         names = {str(i.get("id")): i.get("name") for i in items}
-    write_policy.check({str(i): names.get(str(i)) for i in ids})
+    write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
 def txn_accounts(t):
     """Account ids a website transaction touches."""
@@ -2090,14 +2090,14 @@ def rule_scope(rule):
 async def check_rule_policy(account_ids, tag_names):
     """A rule changes transactions in every account it reaches, so with a restricted
     BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter."""
+    write_policy.check_on("rules")
     limited = {i for i, m in account_ids if m == "equal"}
     if not write_policy.all_accounts_allowed() and not limited:
-        write_policy.check({})  # writes off says so first
         raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
                                        f"for an allowed account ({write_policy.HOW_TO}).")
-    await check_policy({i for i, _ in account_ids} or set())
+    await check_policy({i for i, _ in account_ids} or set(), kind="rules")
     if tag_names:
-        write_policy.check_tags(tag_names)
+        write_policy.check_tags(tag_names, kind="rules")
 
 async def website_save_rule(rule_id, filters, actions, apply_to_past):
     accounts = await buxfer_apix.fetch_items("accounts")

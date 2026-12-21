@@ -134,8 +134,11 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 | Variable | Values | Default |
 | --- | --- | --- |
-| `BUXFER_WRITES` | `on` allows writes; anything else keeps them off | off |
-| `BUXFER_WRITE_ACCOUNTS` | the accounts writes may change, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account | every account |
+| `BUXFER_WRITES` | which kinds of write are on: `on` (or `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` or unset: none | off |
+| `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them | every account |
+| `BUXFER_WRITE_TAGS` | the tags tag writes, budgets and rules may create, change, delete or add, comma-separated: full tag names or `*` patterns. A name covers the tags under it (`Test` covers `Test / Sub`). `all` or `*` means every tag | every tag |
+
+`BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test *"`, `"BUXFER_WRITE_TAGS": "Test"`.
 
 Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
 
