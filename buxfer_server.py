@@ -8,6 +8,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import sys
 
 import httpx
@@ -1654,6 +1655,16 @@ def read_statement(file_path, content, file_name):
         return os.path.basename(file_name), data
     raise ValueError("Give file_path (a file on the computer running the Buxfer server) or content")
 
+def date_format_hint(html):
+    """Buxfer's date-format control when it isn't a plain select: the HTML around it, for diagnosis."""
+    html = html or ""
+    i = html.find("dateFormat")
+    if i < 0:
+        return " (no date-format control found)"
+    snippet = re.sub(r"\s+", " ", html[max(0, i - 300): i + 900])
+    return f" (date-format control, raw: {buxfer_apix._redact(snippet, 1200)!r})"
+
+
 def csv_map_lines(fields):
     cols = sorted((int(k[6:]), v) for k, v in fields.items() if k.startswith("field-") and k[6:].isdigit())
     return [f"column {n + 1}: {CSV_NAMES.get(str(v), v) or '(not set)'}" for n, v in cols]
@@ -1717,7 +1728,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
                     + "\n".join(f"• {line}" for line in csv_map_lines(mapping))
                     + f"\n• date format: {labels.get(mapping.get('dateFormat'), mapping.get('dateFormat') or '?')}"
-                    + (f" (choices: {', '.join(labels.values())})" if labels else "") + "\n\n"
+                    + (f" (choices: {', '.join(labels.values())})" if labels else date_format_hint(body.get("html"))) + "\n\n"
                     "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
                     "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
@@ -1863,10 +1874,11 @@ async def tx_set_session(clear: bool = False) -> str:
 TOKEN_HELP = "see the README, 'Save your API token'"
 
 async def token_status():
-    """One line on the API token used by the other tools: present, where from, and valid."""
+    """One line on the API token (the public-API fallback): present, where from, and valid."""
     source = credentials.token_source()
     if not source:
-        return f"⚠️ No Buxfer API token, so the other Buxfer tools won't work ({TOKEN_HELP})."
+        return ("ℹ️ No Buxfer API token. That's fine while you're signed in: every tool uses the website session. "
+                f"The token is only a fallback for when the session has expired ({TOKEN_HELP}).")
     try:
         await make_buxfer_request("GET", "tags")
     except Exception:
@@ -1881,9 +1893,9 @@ if __name__ == "__main__":
     
     credentials.migrate_token_from_env()
     if not credentials.get_token():
-        logger.warning("No Buxfer API token - the public-API tools will report an error")
+        logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
     if not credentials.get_session():
-        logger.info("No Buxfer website session - txRules and transaction details need txSetSession")
+        logger.info("No Buxfer website session - reads fall back to the public API; writes need txSetSession")
     
     try:
         mcp.run(transport='stdio')
