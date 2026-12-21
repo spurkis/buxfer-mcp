@@ -139,8 +139,8 @@ REPEATS = [
 
 def test_repeats_list_and_search():
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=REPEATS))):
-        out = run(server.list_repeats())
-        found = run(server.list_repeats(search="cabin"))
+        out = run(tools.repeats.list_repeats())
+        found = run(tools.repeats.list_repeats(search="cabin"))
     assert "Repeats every month from 2026-01-01 | Next: 2027-01-01" in out
     assert "Repeats every 2 weeks from 2026-01-05 until 2027-01-05" in out
     assert "Account: 11" in out
@@ -149,7 +149,7 @@ def test_repeats_list_and_search():
 
 def test_repeats_without_session():
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(server.list_repeats())
+        out = run(tools.repeats.list_repeats())
     assert out.startswith("🔒") and "sign_in" in out
 
 
