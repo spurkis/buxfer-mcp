@@ -1695,7 +1695,16 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         body = await buxfer_apix.post_form_body(action, token, fields)
     except buxfer_apix.BuxferError as e:
         raise buxfer_apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
-    _, mapping = buxfer_apix.parse_form(body.get("html"))
+    map_action, mapping = buxfer_apix.parse_form(body.get("html"))
+    if is_csv and not any(k.startswith("field-") for k in mapping):
+        # Buxfer didn't ask for a column map; say what it answered so the flow can be fixed
+        script = buxfer_apix._redact(str(body.get("script") or ""))[:300]
+        logger.info("CSV upload: no column map in Buxfer's reply")
+        csv_note = (f"\nℹ️ Buxfer didn't ask for a CSV column map. Its reply: form {map_action or 'none'} "
+                    f"with fields {', '.join(sorted(k for k in mapping if k and k != '__authToken')) or 'none'}"
+                    + (f"; script {script!r}" if script else "") + ".")
+    else:
+        csv_note = ""
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
         if not columns:
@@ -1723,6 +1732,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     text = f"✅ Uploaded {name} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
     if msg:
         text += f"\nBuxfer says: {msg}"
+    text += csv_note
     text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with txTransactions."
     return text
 
