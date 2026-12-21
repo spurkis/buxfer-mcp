@@ -256,6 +256,12 @@ async def _site_request(method, path, params=None, data=None):
 
 async def get_form(path, params=None):
     """GET a website dialog: (authToken, action, fields). Raises BuxferError if it holds no form."""
+    token, action, fields, _ = await get_form_page(path, params)
+    return token, action, fields
+
+
+async def get_form_page(path, params=None):
+    """As get_form, plus the dialog's HTML (for its dropdowns' choices)."""
     body = await _site_request("GET", path, params)
     if body.get("status") != "OK":
         msg = str(body.get("mesg") or "").strip()
@@ -265,7 +271,7 @@ async def get_form(path, params=None):
     action, fields = parse_form(body.get("html"))
     if not action or not body.get("authToken"):
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
-    return body["authToken"], action, fields
+    return body["authToken"], action, fields, body.get("html") or ""
 
 
 async def post_form(action, token, fields):

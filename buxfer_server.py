@@ -973,7 +973,7 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
-async def check_policy(ids, public=False):
+async def check_policy(ids, public=False, kind="transactions"):
     """write_policy.check with account names looked up, when the policy names accounts."""
     names = {}
     if write_policy.needs_names():
@@ -983,7 +983,7 @@ async def check_policy(ids, public=False):
         else:
             items = await buxfer_apix.fetch_items("accounts")
         names = {str(i.get("id")): i.get("name") for i in items}
-    write_policy.check({str(i): names.get(str(i)) for i in ids})
+    write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
 def txn_accounts(t):
     """Account ids a website transaction touches."""
@@ -1825,6 +1825,387 @@ async def list_rules(search: str = "") -> str:
 
     heading = f"⚙️ **Buxfer Rules** ({len(rules)} of {total}" + (f" matching '{search}'" if search else "") + ")\n\n"
     return heading + "\n\n".join(format_rule(r) for r in rules)
+
+# === TAGS: create, rename/move, delete (website) ===
+
+TAG_PART_MAX = 100
+
+def tag_path(name):
+    """A full tag name, tidied ('A/ B' -> 'A / B'), after checking what Buxfer accepts."""
+    parts = [p.strip() for p in str(name).split("/")]
+    if not name or not all(parts):
+        raise ValueError(f"{name!r} isn't a tag name (give the full name, e.g. 'Parent / Child')")
+    for p in parts:
+        if "," in p or '"' in p:
+            raise ValueError(f"Tag names can't hold a comma or a double quote: {p!r}")
+        if len(p) > TAG_PART_MAX:
+            raise ValueError(f"Each part of a tag name is at most {TAG_PART_MAX} characters: {p[:20]!r}...")
+    return " / ".join(parts)
+
+def split_tag(path):
+    """'A / B / C' -> ('A / B', 'C')."""
+    head, _, last = path.rpartition(" / ")
+    return head, last
+
+async def tags_by_name():
+    tags = await buxfer_apix.fetch_items("tags")
+    return {str(t.get("name", "")).lower(): t for t in tags}, tags
+
+def find_tag(by_name, tags, ref):
+    """A tag by id or full name."""
+    ref = str(ref).strip()
+    if ref.isdigit():
+        for t in tags:
+            if str(t.get("id")) == ref:
+                return t
+        raise ValueError(f"No tag with id {ref} (see list_tags)")
+    t = by_name.get(tag_path(ref).lower())
+    if not t:
+        raise ValueError(f"No tag named {ref!r} (see list_tags; give the full name)")
+    return t
+
+async def website_save_tag(name, tag_id, new_name):
+    by_name, tags = await tags_by_name()
+    if tag_id or new_name:
+        tag = find_tag(by_name, tags, tag_id or name)
+        old = tag.get("name")
+        new = tag_path(new_name or name if tag_id else new_name)
+        write_policy.check_tags([old, new])
+        if new.lower() == str(old).lower():
+            return f"ℹ️ Tag '{old}' already has that name; nothing changed."
+        if new.lower() in by_name:
+            raise ValueError(f"There's already a tag named '{by_name[new.lower()].get('name')}'")
+        parent, last = split_tag(new)
+        if parent and parent.lower() not in by_name:
+            raise ValueError(f"No parent tag named '{parent}': create it first")
+        token, action, fields = await buxfer_apix.get_form("/tag/edit", {"id": tag.get("id")})
+        if str(fields.get("id")) != str(tag.get("id")):
+            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
+        fields.update({"newName": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
+        await buxfer_apix.post_form(action, token, fields)
+        await asyncio.sleep(WRITE_DELAY)
+        by_name, _ = await tags_by_name()
+        got = by_name.get(new.lower())
+        if not got or str(got.get("id")) != str(tag.get("id")):
+            raise buxfer_apix.BuxferError(f"Buxfer accepted the change, but no tag '{new}' with id {tag.get('id')} reads back")
+        return f"✅ Renamed tag '{old}' to '{got.get('name')}' (ID {got.get('id')}). Its transactions, rules and budgets follow it."
+    path = tag_path(name)
+    write_policy.check_tags([path])
+    if path.lower() in by_name:
+        t = by_name[path.lower()]
+        return f"ℹ️ Tag '{t.get('name')}' already exists (ID {t.get('id')}); nothing changed."
+    parent, last = split_tag(path)
+    if parent and parent.lower() not in by_name:
+        raise ValueError(f"No parent tag named '{parent}': create it first")
+    token, action, fields = await buxfer_apix.get_form("/tag/add")
+    fields.update({"name": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
+    await buxfer_apix.post_form(action, token, fields)
+    await asyncio.sleep(WRITE_DELAY)
+    by_name, _ = await tags_by_name()
+    got = by_name.get(path.lower())
+    if not got:
+        raise buxfer_apix.BuxferError(f"Buxfer accepted the new tag, but '{path}' doesn't read back")
+    return f"✅ Created tag '{got.get('name')}' (ID {got.get('id')})."
+
+@mcp.tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
+async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
+    """Create a Buxfer tag, or rename or move one. To create: name is the full new name, e.g. 'Home / Garden' (the parent must exist). To rename or move: give the tag (tag_id, or its full name as name) and new_name, its full new name; its transactions, rules and budgets keep it. A comma, a double quote or an empty part is refused, and ' / ' always means nesting. Only works when the server's config allows writes to the tag (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+    logger.info("Saving a tag")
+    try:
+        if not (name or tag_id):
+            return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_save_tag(name, tag_id, new_name), "website")
+    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error saving a tag: {e}")
+        return f"❌ Error: {str(e)}"
+
+class ConfirmGo(BaseModel):
+    confirm: bool = Field(description="Go ahead? This can't be undone.")
+
+async def confirm_items(ctx, heading, lines):
+    """confirm_bulk for things other than transactions. Returns (go_ahead, note)."""
+    session = ctx.request_context.session if ctx else None
+    if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
+        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
+                      "its tool approval alone.\n\n")
+    result = await ctx.elicit(heading + "\n" + "\n".join(lines), ConfirmGo)
+    return result.action == "accept" and result.data.confirm, ""
+
+def split_refs(text):
+    return list(dict.fromkeys(r.strip() for r in str(text).split(",") if r.strip()))
+
+async def website_delete_tags(refs, ctx):
+    by_name, tags = await tags_by_name()
+    found = [find_tag(by_name, tags, r) for r in refs]
+    write_policy.check_tags([t.get("name") for t in found])
+    ids = {str(t.get("id")) for t in found}
+    parents = [t for t in found if any(str(c.get("parentId")) == str(t.get("id")) and str(c.get("id")) not in ids for c in tags)]
+    if parents:
+        raise ValueError(f"Tag '{parents[0].get('name')}' has tags under it: delete or move them first")
+    lines = [f"• {t.get('name')} (ID {t.get('id')})" for t in found]
+    note = ""
+    if len(found) > 1:
+        go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? Their transactions lose them and their budgets are deleted.", lines)
+        if not go:
+            return "🛑 Not confirmed, so nothing was deleted."
+    # children before parents
+    found.sort(key=lambda t: -str(t.get("name", "")).count(" / "))
+    deleted = []
+    for n, t in enumerate(found):
+        if n:
+            await asyncio.sleep(WRITE_DELAY)
+        token, action, fields = await buxfer_apix.get_form("/tag/delete", {"id": t.get("id")})
+        if str(fields.get("id")) != str(t.get("id")):
+            raise buxfer_apix.BuxferError(f"Buxfer's delete form is for a different tag; stopped before '{t.get('name')}'"
+                                          + (f" (deleted: {', '.join(deleted)})" if deleted else ""))
+        await buxfer_apix.post_form(action, token, fields)
+        deleted.append(str(t.get("name")))
+    await asyncio.sleep(WRITE_DELAY)
+    _, after = await tags_by_name()
+    left = [t.get("name") for t in after if str(t.get("id")) in ids]
+    if left:
+        raise buxfer_apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete")
+    return (note + f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
+            "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
+
+@mcp.tool(name="delete_tags", title="Delete tags", annotations=WRITE)
+async def delete_tags(tags: str, ctx: Context = None) -> str:
+    """Delete Buxfer tags, by id or full name (comma-separated, up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+    logger.info("Deleting tags")
+    try:
+        refs = split_refs(tags)
+        if not refs:
+            return "❌ Error: Give at least one tag"
+        if len(refs) > DELETE_MAX:
+            return f"❌ Error: At most {DELETE_MAX} tags per call"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_delete_tags(refs, ctx), "website")
+    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error deleting tags: {e}")
+        return f"❌ Error: {str(e)}"
+
+# === RULES: create, replace, delete (website) ===
+
+RULE_ROWS = 5
+RULE_FILTERS = {"description": None, "amount": "amount", "date": "amount", "account": "account", "transaction_type": "account"}
+RULE_ACTIONS = ("tag_add", "description_edit", "description_remove", "type_edit", "status_edit",
+                "transfer_set_source", "transfer_set_destination")
+EQUALITY = {"=": "equal", "equal": "equal", "is": "equal", "!=": "not_equal", "not_equal": "not_equal", "is not": "not_equal"}
+
+class RuleFilter(BaseModel):
+    field: str = Field(description="description, amount, date, account or transaction_type")
+    match: str = Field(default="", description="description: any, phrase, exact, starts_with or wildcard; amount/date: =, >, >=, < or <=; account/transaction_type: = or !=")
+    value: str = Field(description="The text, amount, date (YYYY-MM-DD), account name or id, or type")
+
+class RuleAction(BaseModel):
+    action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination")
+    value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the new text, type, status or account for the others")
+
+def match_choice(options, field, value):
+    """A dropdown's value for what the caller gave (a value or a label); unchanged when the form has no choices."""
+    # the form may list a dropdown's choices on its first row only
+    choices = options.get(field) or options.get(re.sub(r"-\d+$", "-0", field)) or []
+    if not choices:
+        return value
+    low = str(value).strip().lower()
+    for v, label in choices:
+        if low in (str(v).lower(), str(label).strip().lower()):
+            return v
+    raise ValueError(f"{value!r} isn't one of Buxfer's choices for {field}: {', '.join(l or v for v, l in choices)}")
+
+async def rule_fields(filters, actions, options, accounts):
+    """The rule form's filter-N/action-N fields, checked."""
+    if not filters or not actions:
+        raise ValueError("A rule needs at least one filter and one action")
+    if len(filters) > RULE_ROWS or len(actions) > RULE_ROWS:
+        raise ValueError(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
+    out, account_ids, tag_names = {}, set(), []
+    for n, f in enumerate(filters):
+        kind = f.field.strip().lower()
+        if kind not in RULE_FILTERS:
+            raise ValueError(f"Filter field must be one of {', '.join(RULE_FILTERS)}")
+        style = RULE_FILTERS[kind]
+        if style is None:
+            match = MATCH_TYPES.get((f.match or "any").strip().lower())
+        elif style == "amount":
+            match = AMOUNT_MATCHES.get((f.match or "=").strip().lower())
+        else:
+            match = EQUALITY.get((f.match or "=").strip().lower())
+        if not match:
+            raise ValueError(f"Filter {n + 1}: {f.match!r} isn't a match type for {kind}")
+        value = f.value.strip()
+        if kind == "account":
+            value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
+            account_ids.add((value, match))
+        elif kind == "date":
+            value = web_date(value)
+        elif kind == "amount":
+            value = check_amount(value)
+        out[f"filter-{n}"] = kind
+        out[f"matchType-{kind}-filter-{n}"] = match_choice(options, f"matchType-{kind}-filter-{n}", match)
+        out[f"value-{kind}-filter-{n}"] = match_choice(options, f"value-{kind}-filter-{n}", value) if kind != "account" else value
+    for n, a in enumerate(actions):
+        kind = a.action.strip().lower()
+        if kind not in RULE_ACTIONS:
+            raise ValueError(f"Action must be one of {', '.join(RULE_ACTIONS)}")
+        value = a.value.strip()
+        if kind == "tag_add":
+            value = await check_tags(value)
+            if not value:
+                raise ValueError("tag_add needs at least one tag")
+            tag_names += value.split(",")
+        elif kind in ("transfer_set_source", "transfer_set_destination"):
+            value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
+            account_ids.add((value, "equal"))
+        elif kind != "description_remove" and not value:
+            raise ValueError(f"Action {kind} needs a value")
+        out[f"action-{n}"] = kind
+        if kind != "description_remove":
+            out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
+    return out, account_ids, tag_names
+
+def rule_scope(rule):
+    """(account ids a rule is limited to, tag names it adds) from /apix/rules data."""
+    data = rule.get("data") or {}
+    accounts = {(str(f.get("value")), f.get("matchType")) for f in data.get("filters") or [] if f.get("filter") == "account"}
+    tags = []
+    for a in data.get("actions") or []:
+        if a.get("action") == "tag_add":
+            raw = a.get("value")
+            items = raw if isinstance(raw, list) else [raw]
+            tags += [str(v.get("name") if isinstance(v, dict) else v) for v in items if v]
+    return accounts, tags
+
+async def check_rule_policy(account_ids, tag_names):
+    """A rule changes transactions in every account it reaches, so with a restricted
+    BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter."""
+    write_policy.check_on("rules")
+    limited = {i for i, m in account_ids if m == "equal"}
+    if not write_policy.all_accounts_allowed() and not limited:
+        raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
+                                       f"for an allowed account ({write_policy.HOW_TO}).")
+    await check_policy({i for i, _ in account_ids} or set(), kind="rules")
+    if tag_names:
+        write_policy.check_tags(tag_names, kind="rules")
+
+async def website_save_rule(rule_id, filters, actions, apply_to_past):
+    accounts = await buxfer_apix.fetch_items("accounts")
+    before = await buxfer_apix.fetch_rules()
+    old = None
+    if rule_id:
+        old = next((r for r in before if str(r.get("id")) == str(rule_id)), None)
+        if not old:
+            raise ValueError(f"No rule with id {rule_id} (see list_rules)")
+        await check_rule_policy(*rule_scope(old))
+        token, action, fields, html = await buxfer_apix.get_form_page("/rule/edit", {"id": rule_id})
+        if str(fields.get("id")) != str(rule_id):
+            raise buxfer_apix.BuxferError("Buxfer's edit form is for a different rule; nothing was changed")
+    else:
+        token, action, fields, html = await buxfer_apix.get_form_page("/rule/add")
+    options = buxfer_apix.parse_form_options(html)
+    new, account_ids, tag_names = await rule_fields(filters, actions, options, accounts)
+    await check_rule_policy(account_ids, tag_names)
+    # start from the form, without its filter and action rows
+    fields = {k: v for k, v in fields.items()
+              if k and not re.match(r"(filter|action|matchType|value)-", k) and k != "applyRule"}
+    fields.update(new)
+    if apply_to_past:
+        fields["applyRule"] = "on"
+    await buxfer_apix.post_form(action, token, fields)
+    await asyncio.sleep(WRITE_DELAY)
+    after = await buxfer_apix.fetch_rules()
+    if rule_id:
+        got = next((r for r in after if str(r.get("id")) == str(rule_id)), None)
+    else:
+        known = {str(r.get("id")) for r in before}
+        fresh = [r for r in after if str(r.get("id")) not in known]
+        got = fresh[0] if len(fresh) == 1 else None
+    if not got:
+        raise buxfer_apix.BuxferError("Buxfer accepted the rule, but it doesn't read back as expected; check list_rules")
+    data = got.get("data") or {}
+    if len(data.get("filters") or []) != len(filters) or len(data.get("actions") or []) != len(actions):
+        return "⚠️ Saved, but the rule reads back differently:\n" + format_rule(got)
+    verb = "Replaced" if rule_id else "Created"
+    past = " It was also applied to past transactions." if apply_to_past else ""
+    return f"✅ {verb} rule {got.get('id')}.{past}\n" + format_rule(got)
+
+@mcp.tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
+async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
+    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination. apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
+    logger.info("Saving a rule")
+    try:
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        if rule_id and not str(rule_id).strip().isdigit():
+            return "❌ Error: rule_id is a number from list_rules"
+        return with_source(await website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past), "website")
+    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error saving a rule: {e}")
+        return f"❌ Error: {str(e)}"
+
+async def website_delete_rules(ids, ctx):
+    rules = {str(r.get("id")): r for r in await buxfer_apix.fetch_rules()}
+    missing = [i for i in ids if i not in rules]
+    if missing:
+        raise ValueError(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
+    for i in ids:
+        await check_rule_policy(*rule_scope(rules[i]))
+    lines = [format_rule(rules[i]) for i in ids]
+    note = ""
+    if len(ids) > 1:
+        go, note = await confirm_items(ctx, f"Delete these {len(ids)} Buxfer rules? This can't be undone.", lines)
+        if not go:
+            return "🛑 Not confirmed, so nothing was deleted."
+    for n, i in enumerate(ids):
+        if n:
+            await asyncio.sleep(WRITE_DELAY)
+        token, action, fields = await buxfer_apix.get_form("/rule/delete", {"id": i})
+        if str(fields.get("id")) != i or "all" in str(action).lower():
+            raise buxfer_apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; stopped")
+        await buxfer_apix.post_form(action, token, fields)
+    await asyncio.sleep(WRITE_DELAY)
+    left = [r for r in await buxfer_apix.fetch_rules() if str(r.get("id")) in ids]
+    if left:
+        raise buxfer_apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete")
+    return (note + f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
+            "tags they already added stay):\n" + "\n".join(lines))
+
+@mcp.tool(name="delete_rules", title="Delete rules", annotations=WRITE)
+async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
+    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account). Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Needs the Buxfer website session (sign_in)."""
+    logger.info("Deleting rules")
+    try:
+        ids = split_refs(rule_ids)
+        bad = [i for i in ids if not i.isdigit()]
+        if bad or not ids:
+            return f"❌ Error: Give rule ids (numbers from list_rules){': ' + repr(bad[0]) if bad else ''}"
+        if len(ids) > DELETE_MAX:
+            return f"❌ Error: At most {DELETE_MAX} rules per call"
+        if not credentials.get_session():
+            return f"🔒 {buxfer_apix.SIGN_IN_MESSAGE}"
+        return with_source(await website_delete_rules(ids, ctx), "website")
+    except (buxfer_apix.SessionError, write_policy.PolicyError) as e:
+        return f"🔒 {e}"
+    except (ValueError, buxfer_apix.BuxferError) as e:
+        return f"❌ Error: {e}"
+    except Exception as e:
+        logger.error(f"Error deleting rules: {e}")
+        return f"❌ Error: {str(e)}"
 
 async def run_login_script():
     """Run buxfer_login.py in its own process; returns (ok, message)."""

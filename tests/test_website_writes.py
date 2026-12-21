@@ -37,8 +37,21 @@ def test_policy_defaults_to_writes_off():
 
 def test_policy_needs_on(policy):
     policy("yes", "all")
+    with pytest.raises(write_policy.PolicyError, match="BUXFER_WRITES has 'yes'"):
+        write_policy.check({"1"})
+    policy("off", "all")
     with pytest.raises(write_policy.PolicyError, match="writes are off"):
         write_policy.check({"1"})
+
+
+def test_policy_kinds(policy):
+    policy("transactions, Tags", "all")
+    write_policy.check({"1"})
+    write_policy.check_tags(["Any"])
+    with pytest.raises(write_policy.PolicyError, match="rules writes are off"):
+        write_policy.check({"1"}, kind="rules")
+    policy("all", "all")
+    write_policy.check({"1"}, kind="budgets")
 
 
 def test_policy_allowlist(policy):
