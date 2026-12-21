@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, writes, tools
+from buxfer_mcp import apix, credentials, writes, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -30,7 +30,7 @@ def txn(i, account=11, **extra):
 def split_form(tid, rows=(), top_type="3:-", amount="10"):
     f = {"tid": str(tid), "transactionDate": "19 Dec", "transaction-type": top_type, "transaction-amount": amount,
          "description": f"Txn {tid}", "tags": "Other"}
-    for i in range(server.SPLIT_ROWS):
+    for i in range(tools.splits.SPLIT_ROWS):
         f.update({f"date-{i}": "19 Dec", f"transaction-{i}-type": top_type, f"transaction-{i}-amount": "",
                   f"desc-{i}": "", f"tags-{i}": ""})
     for i, (code, amt, desc, tags, pid) in enumerate(rows):
@@ -107,7 +107,7 @@ class Site:
             tid = fields["tid"]
             self.splits[tid] = [self.piece(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
                                            fields[f"desc-{i}"], fields[f"tags-{i}"], fields.get(f"parentTid-{i}", ""))
-                                for i in range(server.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
+                                for i in range(tools.splits.SPLIT_ROWS) if fields[f"transaction-{i}-amount"]]
         elif action == "/w/split/remove":
             self.splits.pop(fields["tid"], None)
         return ""
@@ -207,12 +207,12 @@ def test_bulk_edit_not_confirmed():
 
 # === split_transaction ===
 
-P = server.SplitPiece
+P = tools.splits.SplitPiece
 
 
 def test_split_fills_the_form_and_reads_back():
     site = Site([txn(7)])
-    out = site.call(server.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4.00", description="Part", tags="Other")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4.00", description="Part", tags="Other")])
     [(action, f)] = site.posts
     assert action == "/w/transaction/split" and f["tid"] == "7"
     assert (f["transaction-0-amount"], f["desc-0"], f["tags-0"], f["transaction-0-type"]) == ("6.00", "Txn 7", "Sample", "3:-")
@@ -223,7 +223,7 @@ def test_split_fills_the_form_and_reads_back():
 
 def test_split_mixes_types_when_they_add_up():
     site = Site([txn(7)])
-    out = site.call(server.split_transaction, "7", [P(amount="12"), P(amount="2", transaction_type="refund")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="12"), P(amount="2", transaction_type="refund")])
     assert site.posts and site.posts[0][1]["transaction-1-type"] == "9:+" and out.startswith("✅")
 
 
@@ -236,13 +236,13 @@ def test_split_mixes_types_when_they_add_up():
 ])
 def test_split_refuses_bad_pieces(pieces, message):
     site = Site([txn(7)])
-    out = site.call(server.split_transaction, "7", pieces)
+    out = site.call(tools.splits.split_transaction, "7", pieces)
     assert message in out and site.posts == []
 
 
 def test_changing_a_split_shows_what_it_was():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
-    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert out.startswith("✅ Split changed") and "Was:\n• 101: -5.00 A" in out and "• 101: -7.00 Txn 7" in out
     posted = site.posts[0][1]
     assert posted["transaction-1-amount"] == "3.00" and posted["desc-1"] == "Txn 7" and posted["parentTid-1"] == "102"
@@ -250,7 +250,7 @@ def test_changing_a_split_shows_what_it_was():
 
 def test_fewer_pieces_remakes_the_split():
     site = Site([txn(7)], splits={"7": [("3:-", "4", "A", ""), ("3:-", "3", "B", ""), ("3:-", "3", "C", "")]})
-    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert [a for a, _ in site.posts] == ["/w/split/remove", "/w/transaction/split"]
     posted = site.posts[1][1]
     assert "parentTid-0" not in posted and posted["transaction-1-amount"] == "3.00"
@@ -259,14 +259,14 @@ def test_fewer_pieces_remakes_the_split():
 
 def test_split_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
-    out = site.call(server.split_transaction, "102", [P(amount="7"), P(amount="3")])
+    out = site.call(tools.splits.split_transaction, "102", [P(amount="7"), P(amount="3")])
     assert out.startswith("✅ Split changed (website): 7 Txn 7") and site.posts[0][1]["tid"] == "7"
 
 
 def test_split_policy_uses_the_pieces_account(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=12)
-    out = site.call(server.split_transaction, "7", [P(amount="7"), P(amount="3")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="7"), P(amount="3")])
     assert out.startswith("🔒") and site.posts == []
 
 
@@ -280,13 +280,13 @@ def test_split_refuses_transfers():
             f["transaction-type"] = "6:-"
         return token, action, f
     site.get_form = get_form
-    out = site.call(server.split_transaction, "7", [P(amount="5"), P(amount="5")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="5"), P(amount="5")])
     assert "can only split expenses, income and refunds" in out and site.posts == []
 
 
 def test_split_warns_when_it_does_not_read_back():
     site = Site([txn(7)], apply=False)
-    out = site.call(server.split_transaction, "7", [P(amount="6"), P(amount="4")])
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="6"), P(amount="4")])
     assert "doesn't read back as asked" in out
 
 
@@ -294,27 +294,27 @@ def test_split_warns_when_it_does_not_read_back():
 
 def test_delete_splits_removes_and_reads_back():
     site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]})
-    out = site.call(server.unsplit_transaction, "7")
+    out = site.call(tools.splits.unsplit_transaction, "7")
     assert site.posts == [("/w/split/remove", {"tid": "7"})]
     assert out.startswith("✅ Splits removed") and "Removed pieces:\n• 101: -6.00 A | expense | Sample" in out
 
 
 def test_delete_splits_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "6", "A", ""), ("3:-", "4", "B", "")]})
-    out = site.call(server.unsplit_transaction, "101")
+    out = site.call(tools.splits.unsplit_transaction, "101")
     assert site.posts == [("/w/split/remove", {"tid": "7"})] and out.startswith("✅ Splits removed")
 
 
 def test_delete_splits_on_a_whole_transaction_does_nothing():
     site = Site([txn(7)])
-    out = site.call(server.unsplit_transaction, "7")
+    out = site.call(tools.splits.unsplit_transaction, "7")
     assert site.posts == [] and out.startswith("ℹ️ This transaction isn't split")
 
 
 def test_delete_splits_checks_the_policy(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "12")
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]}, piece_account=11)
-    out = site.call(server.unsplit_transaction, "7")
+    out = site.call(tools.splits.unsplit_transaction, "7")
     assert out.startswith("🔒") and site.posts == []
 
 
@@ -322,7 +322,7 @@ def test_split_with_unreadable_pieces_is_refused():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     for pid in ("101", "102"):
         del site.txns[pid]
-    out = site.call(server.unsplit_transaction, "7")
+    out = site.call(tools.splits.unsplit_transaction, "7")
     assert out.startswith("❌") and site.posts == []
 
 
