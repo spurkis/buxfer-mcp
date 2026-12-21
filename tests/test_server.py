@@ -13,7 +13,7 @@ pytestmark = pytest.mark.usefixtures("allow_writes")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, formatting, public_api
+from buxfer_mcp import apix, server, credentials, formatting, public_api, tools
 
 
 def run(coro):
@@ -166,7 +166,7 @@ def test_tx_accounts_string_balance():
         {"id": 2, "name": "Savings", "bank": "Bank", "balance": 50},
     ]}}
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(server.list_accounts())
+        out = run(tools.accounts.list_accounts())
     assert "Balance: 100.25" in out
     assert "$" not in out
     assert "Total" not in out  # balances may be in different currencies

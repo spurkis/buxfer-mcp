@@ -14,7 +14,7 @@ from mcp.server.mcpserver import Context
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, credentials, public_api, write_policy, writes
+from . import apix, credentials, public_api, tools, write_policy, writes
 from .app import READ_ONLY, SIGN_IN, WRITE, logger, mcp
 from .formatting import fmt_amount
 from .public_api import format_transaction
@@ -22,6 +22,11 @@ from .website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, w
 from .version import __version__
 from .writes import (BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare,
                      confirm_items, parse_ids, readback, split_refs, txn_accounts, web_date)
+
+# Importing tools registers every tool with mcp.
+__all__ = ["main", "mcp", "tools"]
+
+
 # Configuration
 LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "login.py")
 LOGIN_TIMEOUT = 330  # seconds; the script itself gives up after 300
@@ -29,33 +34,6 @@ LOGIN_TIMEOUT = 330  # seconds; the script itself gives up after 300
 def amount_of(value):
     """The number inside a budget amount ({amountType, amount}) or a plain value."""
     return value.get("amount") if isinstance(value, dict) else value
-
-def format_web_account(a):
-    bank = (a.get("bank") or {}).get("name") or "N/A"
-    text = f"• {a.get('name', 'Unknown')} ({bank})\n"
-    text += f"  ID: {a.get('id', 'N/A')} | Type: {a.get('typeName', 'N/A')}\n"
-    text += f"  Balance: {fmt_amount(a.get('balance', 0))}"
-    if a.get("currency"):
-        text += f" {a['currency']}"
-    if a.get("canSync"):
-        text += f"\n  Last Synced: {a.get('lastSynced') or 'Never'}"
-    if a.get("status") and a.get("status") != "active":
-        text += f"\n  Status: {a['status']}"
-    return text
-
-async def web_accounts():
-    accounts = await apix.fetch_items("accounts")
-    if not accounts:
-        return "ℹ️ No accounts found"
-    # No grand total: accounts may be in different currencies
-    return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
-            "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
-
-@mcp.tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
-async def list_accounts() -> str:
-    """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
-    logger.info("Fetching accounts list")
-    return await website_or_public(web_accounts, public_api.public_tx_accounts)
 
 def format_tag(tag):
     text = f"• {tag.get('name', 'Unknown')}\n  ID: {tag.get('id', 'N/A')}"
