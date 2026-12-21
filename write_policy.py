@@ -88,8 +88,9 @@ def check(accounts, kind="transactions"):
 # --- tags: BUXFER_WRITE_TAGS ---
 # Tags belong to no account, and deleting one strips it from every transaction and deletes its
 # budgets, so tag writes (and budgets, and rules that add tags) have their own limit: full tag
-# names or `*` patterns, comma-separated (e.g. `Test`). An entry also covers the tags under it
-# (`Test` covers `Test / Sub`). Unset, empty, `all` or `*` allows every tag.
+# names or `*` patterns, comma-separated, matched like account names: the whole name, case ignored,
+# `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it).
+# Unset, empty, `all` or `*` allows every tag.
 
 def allowed_tags():
     """The BUXFER_WRITE_TAGS entries; None means every tag."""
