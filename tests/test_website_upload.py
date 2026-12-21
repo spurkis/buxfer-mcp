@@ -93,6 +93,7 @@ def test_csv_without_columns_returns_the_suggestion_and_imports_nothing():
     site = Site(csv=True)
     out = site.call(account_id="11", content=CSV, file_name="s.csv")
     assert len(site.posts) == 1 and site.total == 5
+    assert "shouldUsePreviousFieldMap" not in site.posts[0]  # always ask for the map
     assert "Nothing was imported yet" in out and "column 1: date" in out and "date format: YYYY/MM/DD" in out
 
 
@@ -156,3 +157,7 @@ def test_upload_options_object_parsing():
     m = buxfer_apix.UPLOAD_ID_RE.search(real)
     options = {k: q or b for k, q, b in buxfer_apix.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "1161856" and options["shouldAutoSubmit"] == "false"
+
+
+def test_redact_url_encoded_token():
+    assert "fcda" not in buxfer_apix._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")

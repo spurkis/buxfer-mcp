@@ -1690,6 +1690,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         raise buxfer_apix.BuxferError("Buxfer's upload dialog is for another account; nothing was imported")
     fields = {k: v for k, v in fields.items() if k}
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
+    if is_csv:
+        # A saved map makes Buxfer skip the column map and can import nothing; always see it
+        fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
     try:
         body = await buxfer_apix.post_form_body(action, token, fields)
@@ -1700,7 +1703,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         # Buxfer didn't ask for a column map; say what it answered so the flow can be fixed
         script = buxfer_apix._redact(str(body.get("script") or ""))[:300]
         logger.info("CSV upload: no column map in Buxfer's reply")
-        csv_note = (f"\nℹ️ Buxfer didn't ask for a CSV column map. Its reply: form {map_action or 'none'} "
+        form_path = (map_action or "none").split("?")[0]  # the query holds an auth token: never show it
+        csv_note = (f"\nℹ️ Buxfer didn't ask for a CSV column map. Its reply: form {form_path} "
                     f"with fields {', '.join(sorted(k for k in mapping if k and k != '__authToken')) or 'none'}"
                     + (f"; script {script!r}" if script else "") + ".")
     else:

@@ -278,7 +278,7 @@ UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|(
 
 def _redact(text):
     """Drop anything token-like before quoting Buxfer's reply in an error."""
-    return re.sub(r"v\d:[0-9a-fA-F:]{16,}", "<token>", text)[:300]
+    return re.sub(r"v\d(?::|%3[Aa])[0-9a-fA-F:%]{16,}", "<token>", text)[:300]
 
 
 async def upload_file(file_name, data):
