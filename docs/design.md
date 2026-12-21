@@ -175,7 +175,7 @@ Who allows a write, and how that is remembered, must not depend on what the mode
 **Decisions:**
 
 1. **A write policy in the server config** chooses the approach for each kind of write. It is documented in the README.
-2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default (`BUXFER_WRITES`), and the accounts that writes may touch (`BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids; every account when unset, so turning writes on is one setting). They apply after restarting Claude.
+2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default, and `BUXFER_WRITES` turns on every kind (`on`) or listed kinds (`transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync`). Each `BUXFER_WRITE_<THING>` limits which records any write may touch: `BUXFER_WRITE_ACCOUNTS` (names, `*` patterns or ids) and `BUXFER_WRITE_TAGS` (full names or patterns; a name covers the tags under it). Both default to everything, so turning writes on is one setting. Tags belong to no account, so with accounts limited a rule must carry an `account =` filter for an allowed account. They apply after restarting Claude.
 3. **Single writes use the app’s tool approval.** Every write tool sets `destructiveHint`, so the app always asks, and reads set `readOnlyHint`.
 4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval and says so.
 5. **A yes in chat covers one write only**, and only when the calling skill asks for it. It is never remembered.
@@ -228,3 +228,22 @@ All set `readOnlyHint`.
 - `list_repeats(search="")`: repeating transactions (`/apix/reminders`). Website only.
 - `list_rules(search="")`: all rules (`/apix/rules`). Website only.
 - `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). On the public API, `details=true` adds those fields for the first 50.
+
+## Design review (21 Dec 2026)
+
+An outside review of the server against published MCP patterns ([Claude Doc](https://claude.ai/artifact/UVjdD778LCcf3Yp9E2y67i)) found it sound and stronger than usual on safety. Its findings, and what we do about each:
+
+| # | Finding | Decision | When |
+| --- | --- | --- | --- |
+| 1 | Errors come back as ordinary results, so clients and agents can't tell a failure from a success | Every failure sets MCP's `isError`, keeping the same plain-language text | Hardening PR |
+| 2 | Bulk confirmation fails open: without an elicitation dialog (the Claude desktop app today), up to 50 deletes or edits rest on one approval | Without a dialog, a bulk write takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items (default 5), so larger jobs become several visible approvals. Applies to every bulk tool, including tags and rules | Hardening PR |
+| 3 | Text written by others (bank descriptions, e-transfer messages, memos, rule text) reaches the model unmarked, next to write tools | Third-party fields are marked as Buxfer data in a delimited block, control characters are stripped, length is capped, and the server's MCP instructions say these fields are data, never instructions | Hardening PR |
+| 4 | `upload_statement` can read any local file up to 5 MB | Only statement file types (`.ofx`, `.qfx`, `.csv`, `.qif`, `.iif`, `.json`); optionally only folders listed in `BUXFER_UPLOAD_DIRS` (default: any folder, open question) | Hardening PR |
+| 5 | Large lists can pass the client's tool-result limit, and reads have no structured output | Compact one-line transactions, a size cap that says how to narrow the search, and `structuredContent` for reads | Hardening PR |
+| 6 | Inputs are loosely typed (numbers and lists as strings, enums as free text) | `int`, `list[str]` and `Literal[...]` types, as `split_transaction` already does | Hardening PR |
+| 7 | No audit trail of writes | Open question: an opt-in local append-only log (`BUXFER_AUDIT_LOG`), since a default log would break "no local storage of financial data" | Owner to decide |
+| 8 | Depends on an undocumented website API | Fail-closed checks and read-back stay; add a scheduled read-only check on the test account that spots form changes early | User acceptance testing |
+| 9 | `tx` prefix on tools that aren't transactions | Done: snake_case verb-noun names (PR 22) | Done |
+| 10 | No evaluations | A few multi-step tasks drawn from the bookkeeping skill, run before the skill switches over | User acceptance testing |
+
+The review also suggested splitting `list_transactions`, whose `summary`, `by_account` and `raw` options change what it returns: counts move to their own `count_transactions` tool, and `details` goes, since the website already returns the memo (Hardening PR). `sign_in` may keep blocking while the person signs in, but Sync All (6.1) must start and report, never wait for the sync to finish.
