@@ -131,10 +131,11 @@ def test_set_transaction_key_decides_endpoint():
 
 # === tool names (snake_case verb + noun; see CLAUDE.md) ===
 
-def test_tool_names_follow_connector_standard():
+def test_tool_names():
     names = {t.name for t in run(buxfer_server.mcp.list_tools())}
     assert names == {"save_transaction", "list_accounts", "list_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
-                     "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement"}
+                     "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
+                     "save_tag", "delete_tags", "save_rule", "delete_rules"}
 
 
 def test_every_tool_has_hints():
@@ -142,7 +143,8 @@ def test_every_tool_has_hints():
     for t in run(buxfer_server.mcp.list_tools()):
         a = t.annotations
         assert a is not None, t.name
-        if t.name in ("save_transaction", "delete_transactions", "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement"):
+        if t.name in ("save_transaction", "delete_transactions", "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
+                      "save_tag", "delete_tags", "save_rule", "delete_rules"):
             assert a.read_only_hint is False and a.destructive_hint is True, t.name
         elif t.name == "sign_in":
             assert a.read_only_hint is False and a.destructive_hint is False

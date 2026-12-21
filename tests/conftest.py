@@ -16,6 +16,7 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_SESSION_COOKIE", raising=False)
     monkeypatch.delenv("BUXFER_WRITES", raising=False)  # writes off
     monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS", raising=False)
+    monkeypatch.delenv("BUXFER_WRITE_TAGS", raising=False)
 
 
 @pytest.fixture

@@ -64,3 +64,47 @@ def check(accounts):
     if blocked:
         raise PolicyError(
             f"Writes to account {', '.join(blocked)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({HOW_TO}).")
+
+
+# --- tags: BUXFER_WRITE_TAGS ---
+# Tags belong to no account, and deleting one strips it from every transaction and deletes its
+# budgets, so tag writes (and budgets, and rules that add tags) have their own limit: full tag
+# names or `*` patterns, comma-separated (e.g. `Test`). An entry also covers the tags under it
+# (`Test` covers `Test / Sub`). Unset, empty, `all` or `*` allows every tag.
+
+def allowed_tags():
+    """The BUXFER_WRITE_TAGS entries; None means every tag."""
+    raw = os.environ.get("BUXFER_WRITE_TAGS", "")
+    entries = [t.strip() for t in raw.split(",") if t.strip()]
+    if not entries or ALL & {e.lower() for e in entries}:
+        return None
+    return entries
+
+
+def tag_allowed(name, entries=None):
+    entries = allowed_tags() if entries is None else entries
+    if entries is None:
+        return True
+    name = " / ".join(p.strip() for p in str(name).split("/")).lower()
+    for e in entries:
+        e = " / ".join(p.strip() for p in e.split("/")).lower()
+        if _matches(e, name) or name.startswith(e + " / "):
+            return True
+    return False
+
+
+def check_tags(names):
+    """Raise PolicyError unless writes are on and every tag name is allowed."""
+    if os.environ.get("BUXFER_WRITES", "").strip().lower() != "on":
+        raise PolicyError(f"Buxfer writes are off: BUXFER_WRITES isn't set to on ({HOW_TO}).")
+    entries = allowed_tags()
+    if entries is None:
+        return
+    blocked = sorted({str(n) for n in names if n and not tag_allowed(n, entries)})
+    if blocked:
+        raise PolicyError(f"Writes to tag {', '.join(repr(b) for b in blocked)} aren't allowed: "
+                          f"not in BUXFER_WRITE_TAGS ({HOW_TO}).")
+
+
+def all_accounts_allowed():
+    return allowed() is None
