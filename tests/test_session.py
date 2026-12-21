@@ -159,7 +159,7 @@ RULES = [
 
 def test_tx_rules_formats_and_searches():
     with patch.object(apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(server.list_rules(search="acme"))
+        out = run(tools.rules.list_rules(search="acme"))
     assert "1 of 2" in out
     assert 'description phrase "Acme Power" AND account equal "Everyday Chequing"' in out
     assert 'tag_add "Home / Utilities / Electricity"' in out
@@ -168,13 +168,13 @@ def test_tx_rules_formats_and_searches():
 
 def test_tx_rules_action_without_display_value():
     with patch.object(apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(server.list_rules(search="gas co"))
+        out = run(tools.rules.list_rules(search="gas co"))
     assert 'tag_add "Cottage / Utilities / Gas"' in out
 
 
 def test_tx_rules_without_session_says_how_to_sign_in():
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(server.list_rules())
+        out = run(tools.rules.list_rules())
     assert "sign_in" in out
 
 
