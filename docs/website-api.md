@@ -55,7 +55,7 @@ Measured limits (Buxfer doesn't publish them):
 
 - `memo`: at most 1,000 characters ("Memo can't be longer than 1000 characters.").
 - `description`: 5,000 characters saved whole; blank is accepted.
-- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; dates more than 30 days ahead save but drop out of default lists (year 3000 saves and is then never listed by default).
+- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; dates more than 30 days ahead save, but the default date filter hides them (year 3000 saves, and shows only when a date range reaches it).
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
 - Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (`toAccountId` reads back as `0`). With neither: "Accounts entered for the transfer are identical".
 
