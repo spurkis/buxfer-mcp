@@ -6,53 +6,19 @@ import asyncio
 import calendar
 import datetime
 import json
-import logging
 import os
 import re
 import sys
 
 import httpx
-from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import ClientCapabilities, ElicitationCapability, Icon, ToolAnnotations
+from mcp.server.mcpserver import Context
+from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
 from . import apix, credentials, write_policy
+from .app import READ_ONLY, SIGN_IN, WRITE, logger, mcp
 from .version import USER_AGENT, __version__
 
-# Configure logging to stderr
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    stream=sys.stderr
-)
-logger = logging.getLogger("buxfer-server")
-
-# Initialize MCP server - NO PROMPT PARAMETER!
-def server_icons():
-    """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
-    import base64
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets")
-    icons = []
-    for name, mime, sizes in (("icon.svg", "image/svg+xml", ["any"]), ("icon.png", "image/png", ["128x128"])):
-        try:
-            with open(os.path.join(here, name), "rb") as f:
-                data = base64.b64encode(f.read()).decode()
-        except OSError:
-            continue
-        icons.append(Icon(src=f"data:{mime};base64,{data}", mime_type=mime, sizes=sizes))
-    return icons or None
-
-mcp = MCPServer(
-    "buxfer",
-    icons=server_icons(),
-    title="Buxfer",
-    description="Read and update your Buxfer accounts, transactions, tags, budgets, rules and repeats.",
-    website_url="https://github.com/spurkis/buxfer-mcp",
-    version=__version__,
-)
-
-# Reads never change Buxfer, so apps can run them without asking.
-READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
 # Configuration
 BUXFER_API_BASE = "https://www.buxfer.com/api"
@@ -922,8 +888,6 @@ async def list_transactions(account_id: str = "", account_name: str = "", tag_na
     return await website_or_public(website, public)
 
 # === WRITES: transactions on the website, public API as the fallback ===
-
-WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -2224,9 +2188,6 @@ async def run_login_script():
         return bool(status.get("ok")), str(status.get("message", ""))
     except (IndexError, ValueError):
         return False, f"The sign-in helper stopped unexpectedly (exit code {proc.returncode})."
-
-# Signs in: changes only the local keyring, never Buxfer data.
-SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 
 @mcp.tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def sign_in(clear: bool = False) -> str:
