@@ -11,9 +11,10 @@ import httpx
 import pytest
 
 import buxfer_mcp
-from buxfer_mcp import apix, credentials, pacing, public_api, tools, website
+from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools, website
 
 from test_after_sending import Buxfer
+from test_website_deletes import Site as DeleteSite, txn
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
 REAL_SLEEP = asyncio.sleep
@@ -107,11 +108,11 @@ def test_the_delay_setting_only_slows_down(clock, monkeypatch, raw, read, write)
     assert (pacing.request_delay(False), pacing.request_delay(True)) == (read, write)
 
 
-@pytest.mark.parametrize("raw", ["slow", "-1", "nan", "inf", "61"])
-def test_a_bad_delay_setting_is_ignored_and_warned_about_once(clock, monkeypatch, caplog, raw):
+@pytest.mark.parametrize("raw, delay", [("slow", 0.1), ("-1", 0.1), ("nan", 0.1), ("inf", 5), ("60", 5)])
+def test_a_bad_delay_setting_is_replaced_and_warned_about_once(clock, monkeypatch, caplog, raw, delay):
     pacing._slowdown.cache_clear()
     monkeypatch.setenv("BUXFER_REQUEST_DELAY", raw)
-    assert [pacing.request_delay(False) for _ in range(3)] == [0.1] * 3
+    assert [pacing.request_delay(False) for _ in range(3)] == [delay] * 3
     assert caplog.text.count("BUXFER_REQUEST_DELAY") == 1
 
 
@@ -208,6 +209,21 @@ def test_pauses_add_up_over_one_tool_call(clock):
     run(go(False))
 
 
+def test_pauses_met_by_other_calls_are_not_counted(clock):
+    """A call left open at a confirmation dialog while others wait for Buxfer keeps its own 30 s."""
+    site = Server(clock, (429, "20"), 200, (429, "15"))
+
+    async def other():
+        with pacing.tool_call():
+            await pacing.read(site)
+
+    async def go():
+        with pacing.tool_call():
+            await asyncio.create_task(other())
+            assert (await pacing.read(site)).status_code == 200
+    run(go())
+
+
 def test_a_write_is_never_sent_twice(clock):
     site = Server(clock, 429)
     with pytest.raises(pacing.BusyError) as e:
@@ -265,6 +281,61 @@ def test_a_cancelled_call_frees_the_gate(clock, cancel_during, monkeypatch):
         monkeypatch.setattr(pacing, "sleep", clock.sleep)
         assert (await asyncio.wait_for(pacing.read(site), 1)).status_code == 200
         assert len(site.sent) == 1
+    run(go())
+
+
+# --- a stalled Buxfer (these use real time, with the limits cut to a fraction of a second) ---
+
+async def never():
+    await asyncio.Event().wait()
+
+
+async def trickle():
+    """Something arrives often enough that httpx's own timeout would never fire."""
+    while True:
+        await REAL_SLEEP(0.005)
+
+
+@pytest.mark.parametrize("stall", [never, trickle])
+def test_a_stalled_request_is_cut_off_and_frees_the_gate(monkeypatch, stall):
+    monkeypatch.setattr(pacing, "REQUEST_LIMIT", 0.05)
+
+    async def go():
+        with pytest.raises(httpx.ReadTimeout):
+            await asyncio.wait_for(pacing.read(stall), 2)
+        assert not pacing.gate._lock.locked()
+    run(go())
+
+
+def test_an_upload_gets_longer(monkeypatch):
+    monkeypatch.setattr(pacing, "REQUEST_LIMIT", 0.01)
+
+    async def slow():
+        await REAL_SLEEP(0.05)
+        return httpx.Response(200)
+    assert run(pacing.write(slow, limit=5)).status_code == 200
+
+
+@pytest.mark.parametrize("send, unsent", [(pacing.read, False), (pacing.write, True)])
+def test_the_queue_behind_a_stalled_request_gives_up(monkeypatch, send, unsent):
+    monkeypatch.setattr(pacing, "MAX_QUEUE", 0.05)
+    sent = []
+
+    async def request():
+        sent.append(1)
+        return httpx.Response(200)
+
+    async def go():
+        holder = asyncio.create_task(pacing.read(never))
+        await REAL_SLEEP(0)
+        results = await asyncio.wait_for(asyncio.gather(*(send(request) for _ in range(3)), return_exceptions=True), 2)
+        for e in results:
+            assert isinstance(e, pacing.BusyError) and not e.sent and ("wasn't sent" in str(e)) is unsent
+            assert "still waiting for an answer" in str(e) and "HTTP" not in str(e)
+        assert sent == []
+        holder.cancel()
+        await asyncio.gather(holder, return_exceptions=True)
+        assert (await asyncio.wait_for(send(request), 2)).status_code == 200  # no turn was lost
     run(go())
 
 
@@ -337,7 +408,31 @@ class TestSave:
         assert is_error and "at least 300 s" in text and "may" not in text
         assert site.posts == 0 and len(site.requests) == 0 and site.public == 0
 
-    def test_a_save_held_back_at_the_gate_says_it_was_not_sent(self, clock):
+    @pytest.mark.parametrize("session", ["s=1", ""])
+    def test_a_stalled_save_says_it_may_be_saved(self, monkeypatch, log, session):
+        monkeypatch.setattr(pacing, "REQUEST_LIMIT", 0.1)
+        site = BusyBuxfer(None)
+        real = site.handle
+
+        async def handle(transport, request):
+            r = await real(transport, request)
+            if request.method == "POST":
+                await never()
+            return r
+        site.handle = handle
+        text, is_error = site.create(session=session)
+        assert is_error and "ReadTimeout" in text and "before sending it again" in text and "wasn't sent" not in text
+        assert ("may or may not have gone through" if session else "may have been saved") in text
+        assert site.posts == 1 and log()[0]["result"] == "error" and not pacing.gate._lock.locked()
+
+    def test_a_public_api_save_held_back_says_it_was_not_sent(self, clock, log):
+        site = BusyBuxfer(None)
+        pacing.gate._pause_until, pacing.gate._status = 300, 429
+        text, is_error = site.create(session="")
+        assert is_error and "This change wasn't sent" in text and "may have been saved" not in text
+        assert site.posts == 0 and log()[0]["result"] == "not sent"
+
+    def test_a_save_held_back_at_the_gate_says_it_was_not_sent(self, clock, log):
         """Another call meets a busy Buxfer after this one has read the form."""
         site = BusyBuxfer(None)
         real = site.handle
@@ -350,7 +445,7 @@ class TestSave:
         site.handle = handle
         text, is_error = site.create()
         assert is_error and "This change wasn't sent" in text and "may or may not" not in text
-        assert site.posts == 0 and site.public == 0
+        assert site.posts == 0 and site.public == 0 and log()[0]["result"] == "not sent"
 
     def test_busy_during_the_read_back_is_a_warning(self, clock, log):
         site = BusyBuxfer("list")
@@ -400,6 +495,45 @@ def test_the_pause_limit_covers_a_whole_tool_call(clock):
         patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
         patch.object(credentials, "get_session", return_value="s=1")])
     assert is_error and "at least 20 s" in text and sent == ["1", "1", "11"]
+
+
+def test_the_log_only_says_not_sent_when_nothing_went_out(clock):
+    """A split made again is two writes: once the first is out, the log mustn't say nothing was sent."""
+    site = Server(clock, 200, (429, "300"))
+
+    async def go():
+        audit.write(["7"])
+        await pacing.write(site)
+        with pytest.raises(pacing.BusyError):
+            await pacing.read(site)
+        with pytest.raises(pacing.BusyError):
+            await pacing.write(site)
+    with audit.recording("sample") as entry:
+        run(go())
+    assert entry.failure == "error"
+
+
+def test_a_bulk_delete_stopped_at_the_gate_logs_not_sent(clock, allow_writes, log):
+    site = DeleteSite([txn(7), txn(8)])
+    real = site.post_form
+
+    async def post_form(action, token, fields):
+        if fields["id"] == "8":
+            pacing.gate._pause_until, pacing.gate._status = clock.now + 300, 429
+        await pacing.write(AsyncMock(return_value=httpx.Response(200)))
+        return await real(action, token, fields)
+    site.post_form = post_form
+    text, is_error = call("delete_transactions", {"transaction_ids": "7,8"}, site.patches())
+    assert is_error and "Stopped after deleting 1 of 2" in text and "This change wasn't sent" in text
+    assert log()[0]["ids"] == ["7", "8"] and log()[0]["result"] == "not sent"
+
+
+def test_sign_in_does_not_doubt_the_token_when_buxfer_is_busy(clock):
+    busy = AsyncMock(side_effect=pacing.BusyError(429, 60, sent=True, write=False))
+    with patch.object(credentials, "token_source", return_value="keyring"), \
+         patch.object(public_api, "make_buxfer_request", busy):
+        text = run(tools.sign_in.token_status())
+    assert "at least 60 s" in text and "refused" not in text and "README" not in text
 
 
 def busy_transport(sent, status=429, wait="300"):

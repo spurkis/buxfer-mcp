@@ -65,7 +65,7 @@ def tool(name, title, annotations):
                 text = await fn(*args, **kwargs)
                 failed = text.startswith(FAILED)
                 if failed:
-                    entry.result = "error"
+                    entry.result = entry.failure
             if not entry.saved:
                 text += "\n\n⚠️ This write couldn't be saved to the audit log (see BUXFER_AUDIT_LOG in the README)."
             if failed:

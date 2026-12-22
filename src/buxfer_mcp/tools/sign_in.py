@@ -69,6 +69,8 @@ async def token_status():
                 f"The token is only a fallback for when the session has expired ({TOKEN_HELP}).")
     try:
         await public_api.make_buxfer_request("GET", "tags")
+    except pacing.BusyError as e:  # says nothing about the token
+        return f"⚠️ Couldn't check the Buxfer API token: {e}"
     except Exception:
         return f"⚠️ The Buxfer API token was refused or couldn't be checked ({TOKEN_HELP})."
     if source == "keyring":

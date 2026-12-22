@@ -365,7 +365,8 @@ async def upload_file(file_name, data):
             r = await pacing.write(lambda: client.post(
                 f"{SITE}/w/upload/file", data=fields,
                 files={"fileName[]": (file_name, data, "application/octet-stream")},
-                headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"}))
+                headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"}),
+                limit=pacing.UPLOAD_LIMIT)
     except pacing.BusyError as e:
         raise BuxferError(f"{e} The file was at most staged; nothing was imported") from None
     except httpx.HTTPError as e:

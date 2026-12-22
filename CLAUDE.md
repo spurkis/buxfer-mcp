@@ -148,7 +148,7 @@ All tools return formatted strings with:
 - No credentials are needed in `env` when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
 - Writes need `"BUXFER_WRITES"` in `env`: `on` for every kind, or a list of kinds (`transactions, tags, rules, repeats, budgets, sync`); `"BUXFER_WRITE_ACCOUNTS"` limits every write to account names, `*` patterns or ids, and `"BUXFER_WRITE_TAGS"` limits tag writes, budgets and rules' tags to tag names or patterns (defaults: all).
 - `"BUXFER_BULK_MAX_WITHOUT_DIALOG"` (default 5) caps a bulk write when the app has no confirmation dialog; `"BUXFER_AUDIT_LOG"` (a folder, or `off`) and `"BUXFER_AUDIT_LOG_VALUES"` set the log of writes.
-- `"BUXFER_REQUEST_DELAY"` (seconds, up to 60) lengthens the gap after every request to Buxfer, e.g. for live tests.
+- `"BUXFER_REQUEST_DELAY"` (seconds, up to 5) lengthens the gap after every request to Buxfer, e.g. for live tests.
 - Server name "buxfer" can be customized.
 
 ## Usage Patterns

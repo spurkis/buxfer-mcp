@@ -140,7 +140,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
 | `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
-| `BUXFER_REQUEST_DELAY` | the fewest seconds (up to 60) to leave after each request to Buxfer, to slow the server down | 0.1 after a read, 0.5 after a write |
+| `BUXFER_REQUEST_DELAY` | the fewest seconds (up to 5) to leave after each request to Buxfer, to slow the server down. A save takes seven or more requests, so 3 makes it take about half a minute | 0.1 after a read, 0.5 after a write |
 
 `BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test *"`, `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
 

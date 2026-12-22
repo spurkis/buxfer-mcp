@@ -29,7 +29,9 @@ class Entry:
         self.ids, self.fields = [], []
         self.extra = {}        # other keys that hold no financial data (action, account, source, ...)
         self.before, self.after = {}, {}
-        self.result = "ok"     # ok, check (didn't read back as asked), error or interrupted
+        self.result = "ok"     # ok, check (didn't read back as asked), error, not sent or interrupted
+        self.failure = "error"  # the result if the call fails
+        self.reached = False   # a request went out since the last write()
         self.saved = True      # False when the line couldn't be written
 
 
@@ -44,6 +46,7 @@ def write(ids=(), fields=(), before=None, **extra):
     entry = _entry.get()
     if entry:
         entry.sent = True
+        entry.reached, entry.failure = False, "error"
         _add(entry, ids, fields, extra)
         entry.before.update(before or {})
 
@@ -56,6 +59,20 @@ def done(ids=(), after=None, matches=True, **extra):
         entry.after.update(after or {})
         if not matches:
             entry.result = "check"
+
+
+def sending():
+    """pacing.py: a write is leaving for Buxfer."""
+    entry = _entry.get()
+    if entry:
+        entry.reached = True
+
+
+def held_back():
+    """pacing.py: a write was given up on before it left. If nothing went out since write(), say so in the log."""
+    entry = _entry.get()
+    if entry and entry.sent and not entry.reached:
+        entry.failure = "not sent"
 
 
 def nothing_written():
