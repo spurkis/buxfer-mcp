@@ -167,7 +167,8 @@ Because the public API only supports a small subset of actions users need. Linki
 - **Nothing private in the server's own log.** `httpx` logs request addresses, which can hold the API token or a description, so its logging is limited to warnings.
 - **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
 - **Every write is logged** (see Audit log).
-- **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of lists, even with a date range, until the date is near. A write with such a date says so, and that a keyword search finds it. The read-back after a new one searches by description as well as date.
+- **Question a date far ahead.** A write dated more than 30 days ahead says to check the date, and that a keyword search finds it: Buxfer leaves future dates out of lists by date.
+- **Find a new transaction again.** Buxfer doesn't return a new transaction's id, so the server looks for one that wasn't there before the save, with the same description. It looks by date and by keyword, up to four times over about 7 seconds, because the keyword search lags. It only reads, and saves run one at a time so that two alike can't be mixed up.
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.

@@ -189,13 +189,17 @@ async def website_delete_split(tid):
         return "ℹ️ This transaction isn't split, so nothing was changed."
     await check_policy(await split_accounts(fields))
     audit.write([tid], ["pieces"], before={tid: before})
-    await remove_split(tid)
+    pieces = "\n\nPieces before:\n" + "\n".join(split_line(*r) for r in before)
+    try:
+        await remove_split(tid)
+    except apix.UnsureError as e:
+        raise apix.BuxferError(f"{e}{pieces}") from None
     await asyncio.sleep(writes.WRITE_DELAY)
     try:
         after = await apix.fetch_transaction(tid)
     except Exception as e:  # a transaction that is still split can't be read either
         return (writes.unchecked(e, f"It may still be split: look at transaction {tid} in Buxfer first.")
-                + "\n\nPieces before:\n" + "\n".join(split_line(*r) for r in before))
+                + pieces)
     text = (f"✅ Splits removed (website): the transaction is whole again\n\n{format_transaction(web_txn(after), after)}"
             "\n\nRemoved pieces:\n" + "\n".join(split_line(*r) for r in before))
     audit.done(after={tid: []}, matches=not after.get("isSplit"))

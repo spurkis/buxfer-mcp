@@ -10,7 +10,7 @@ The fakes should copy what Buxfer really does, and cover at least:
 
 - The add form (`GET /transaction/add?__mode=async`): JSON with a minimal `html` form and an `authToken`.
 - Posting it (`POST /w/transaction/add?__mode=async`): `status=OK` for valid input, and `status=ERROR` with Buxfer's exact messages for a memo over 1,000 characters, a date before 1980, a negative amount, and a transfer with neither account. The request must carry `__authToken`, `x-requested-with` and `periodUnit=never`.
-- Reading back (`GET /apix/transactions`): pages of 10 with a per-page `numTotalItems`, a transfer (`fromAccount` and `toAccount`), a one-sided transfer, a zero amount, and no rows more than 30 days ahead unless the query has `keywords`, even with a date range.
+- Reading back (`GET /apix/transactions`): pages of 10 with a per-page `numTotalItems`, a transfer (`fromAccount` and `toAccount`), a one-sided transfer, a zero amount, and no future rows unless the query has `keywords`, even with a date range. A keyword search may miss a row for about a second after it's saved.
 - The edit form (`GET /transaction/edit?id=&__mode=async`): `url`, `memo`, `status` and a future date; and the generic error page for an unknown id.
 - An expired session: Buxfer's generic "Sorry, an error was encountered" page, which the server must report as a sign-in problem, not a failed write.
 

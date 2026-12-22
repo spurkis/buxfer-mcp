@@ -201,6 +201,9 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
+# One save at a time: two at once with the same description could each find the other's transaction
+SAVING = asyncio.Lock()
+
 async def website_set_transaction(a):
     """Create or change a transaction on the website. a: the tool's arguments."""
     tid = a["transaction_id"]
@@ -265,11 +268,10 @@ async def website_set_transaction(a):
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
-        if writes.days_ahead(query["startDate"]) > writes.HIDDEN_AFTER - 2:  # 2: Buxfer's day may differ from ours
-            # Buxfer leaves these out of a date range unless there's a keyword. Any word may match: read_saved
-            # compares the whole description
-            query.update({"keywords": wanted["description"], "keywords-matchType": "contains_text"})
-        existing = {t.get("id") for t in (await apix.fetch_transactions(query, 200))[0]}
+        existing = set()
+        for q in new_queries(query, wanted["description"]):
+            existing |= {t.get("id") for t in (await apix.fetch_transactions(q, 200))[0]}
+            await asyncio.sleep(apix.PAGE_DELAY)
         token, action, fields = await apix.get_form(
             "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
 
@@ -304,6 +306,25 @@ async def website_set_transaction(a):
         what = f"'{wanted.get('description')}' on {query['startDate']}" if not tid else f"transaction {tid}"
         return writes.unchecked(e, f"Look for {what} with list_transactions first.") + date_note(wanted.get("date"))
 
+def new_queries(query, description):
+    """The two lists a new transaction can be in. Buxfer leaves future dates out of a list by date, but not
+    out of a keyword search. Any word may match, as find_new compares the whole description; the start of a
+    long one will do, and keeps the address short."""
+    return query, {**query, "keywords": description[:200], "keywords-matchType": "contains_text"}
+
+async def find_new(query, existing, description):
+    """The transactions with this description that weren't there before the save. Looks again for a few
+    seconds, as Buxfer's keyword search lags behind a save. Only reads: the save is never sent again."""
+    for wait in writes.FIND_WAITS:
+        await asyncio.sleep(wait)
+        for q in new_queries(query, description):
+            found, _ = await apix.fetch_transactions(q, 200)
+            new = [t for t in found if t.get("id") not in existing and t.get("description") == description]
+            if new:
+                return new
+            await asyncio.sleep(apix.PAGE_DELAY)
+    return []
+
 async def read_saved(tid, wanted, before, query=None, existing=()):
     """Read a saved transaction back, and say what was saved and what didn't save as asked."""
     if tid:
@@ -311,9 +332,7 @@ async def read_saved(tid, wanted, before, query=None, existing=()):
         heading = "✅ Transaction updated (website)"
         status_line = f"Status: {before.get('status')} → {after.get('status')}"
     else:
-        found, _ = await apix.fetch_transactions(query, 200)
-        new = [t for t in found if t.get("id") not in existing
-               and t.get("description") == wanted["description"]]
+        new = await find_new(query, existing, wanted["description"])
         if len(new) != 1:
             audit.done(matches=False)
             return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
@@ -345,7 +364,8 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
     try:
         if credentials.get_session():
             try:
-                return with_source(await website_set_transaction(a), "website")
+                async with SAVING:
+                    return with_source(await website_set_transaction(a), "website")
             except apix.SessionError as e:
                 if not credentials.get_token():
                     return f"🔒 {e}"

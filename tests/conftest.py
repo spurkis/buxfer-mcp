@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from buxfer_mcp import credentials
+from buxfer_mcp import credentials, writes
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +20,7 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_BULK_MAX_WITHOUT_DIALOG", raising=False)
     monkeypatch.delenv("BUXFER_AUDIT_LOG_VALUES", raising=False)
     monkeypatch.setenv("BUXFER_AUDIT_LOG", "off")
+    monkeypatch.setattr(writes, "FIND_WAITS", (0,) * len(writes.FIND_WAITS))  # no real waiting
 
 
 @pytest.fixture

@@ -15,6 +15,8 @@ from buxfer_mcp import apix, audit, credentials, public_api, server, tools, webs
 from test_website_deletes import Site, txn
 from test_website_tags_rules import Site as TagSite
 
+REAL_WAITS = writes.FIND_WAITS  # before conftest.py removes the waiting
+
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
 
@@ -248,17 +250,24 @@ def test_audit_never_holds_tag_names(log):
     assert "Sample" not in json.dumps([created, deleted])
 
 
-# --- creating far ahead: Buxfer lists such rows only in a keyword search ---
+# --- creating in the future: Buxfer lists such rows only in a keyword search, which lags a save ---
 
-def far_site(rows, saved_ids=(9,)):
-    """The website for one create: rows are there already; saving adds one row per id in saved_ids."""
-    rows, posts = list(rows), []
+def ahead(days):
+    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+
+
+def far_site(rows, saved_ids=(9,), lag=0):
+    """The website for one create: rows are there already; saving adds one row per id in saved_ids. Keyword
+    searches miss them for the first lag looks."""
+    rows, posts, looks = list(rows), [], []
 
     async def fetch_transactions(params, limit, start=1):
         words = set(params.get("keywords", "").lower().split())
-        near = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+        if posts and words:
+            looks.append(params)
         return [t for t in rows if params["startDate"] <= t["date"] <= params["endDate"]
-                and (words & set(t["description"].lower().split()) if words else t["date"] <= near)], False
+                and (words & set(t["description"].lower().split()) and (t["id"] not in saved_ids or len(looks) > lag)
+                     if words else t["date"] <= ahead(0))], False
 
     async def post_form(action, token, fields):
         posts.append(fields)
@@ -276,29 +285,74 @@ def far_site(rows, saved_ids=(9,)):
                    patch.object(apix, "post_form", post_form)]
 
 
-def ahead(days):
-    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+def create(patches, days, description="Sample plan"):
+    return call("save_transaction", {"description": description, "amount": "4", "account_id": "11", "date": ahead(days)},
+                patches)
 
 
-@pytest.mark.parametrize("days, warned", [(0, False), (30, False), (31, True), (60, True)])
-def test_create_far_ahead_is_found_and_flagged(log, days, warned):
+@pytest.mark.parametrize("lag", [0, 1, 3])
+@pytest.mark.parametrize("days, warned", [(-40, False), (0, False), (1, False), (7, False), (30, False), (31, True), (60, True)])
+def test_create_is_found_whatever_its_date(log, days, warned, lag):
     # An older twin and a row sharing a word must not be taken for the new one
     rows = [txn(5, description="Sample plan", date=ahead(days)), txn(6, description="Sample other", date=ahead(days))]
-    posts, patches = far_site(rows)
-    text, is_error = call("save_transaction", {"description": " Sample plan ", "amount": "4", "account_id": "11",
-                                               "date": ahead(days)}, patches)
+    posts, patches = far_site(rows, lag=lag)
+    text, is_error = create(patches, days, " Sample plan ")
     assert not is_error and text.startswith("✅ Transaction added") and "ID: 9" in text and len(posts) == 1
     assert ("more than 30 days ahead" in text) is warned
     assert log()[0]["ids"] == ["9"] and log()[0]["result"] == "ok"
 
 
-@pytest.mark.parametrize("saved_ids", [(), (9, 10)])
-def test_create_that_cannot_be_told_apart_says_not_to_save_again(log, saved_ids):
-    _, patches = far_site([], saved_ids)
-    text, is_error = call("save_transaction", {"description": "Sample plan", "amount": "4", "account_id": "11",
-                                               "date": ahead(60)}, patches)
-    assert not is_error and f"{len(saved_ids)} matches" in text and "Don't save it again" in text
-    assert log()[0]["result"] == "check"
+def test_the_real_waits_outlast_the_lag():
+    assert REAL_WAITS[0] == 0 and 3 <= sum(REAL_WAITS) <= 10  # the lag was under a second
+
+
+def test_create_with_an_accent_and_two_spaces_is_found():
+    _, patches = far_site([], lag=1)
+    text, _ = create(patches, 60, "Café  & test")
+    assert "ID: 9" in text
+
+
+@pytest.mark.parametrize("saved_ids, lag", [((), 0), ((9, 10), 0), ((9,), 99)])
+def test_create_that_cannot_be_told_apart_says_not_to_save_again(log, saved_ids, lag):
+    posts, patches = far_site([], saved_ids, lag)
+    text, is_error = create(patches, 60)
+    matches = 0 if lag else len(saved_ids)
+    assert not is_error and f"{matches} matches" in text and "Don't save it again" in text
+    assert len(posts) == 1 and log()[0]["result"] == "check"
+
+
+def test_a_long_description_keeps_the_search_short():
+    query, words = tools.transactions.new_queries({"accountId": "11"}, "word " * 1000)
+    assert "keywords" not in query and len(words["keywords"]) == 200
+
+
+def test_saves_run_one_at_a_time():
+    """Two alike at once: each must get its own id."""
+    rows, posts = [], []
+
+    async def fetch_transactions(params, limit, start=1):
+        found = list(rows) if "keywords" in params else []
+        await asyncio.sleep(0)
+        return found, False
+
+    async def post_form(action, token, fields):
+        posts.append(fields)
+        rows.append(txn(len(rows) + 1, description=fields["description"], date=ahead(9)))
+        await asyncio.sleep(0.01)
+
+    async def fetch_transaction(tid):
+        return next(t for t in rows if t["id"] == tid)
+
+    async def both():
+        args = dict(description="Same", amount="4", account_id="11", date=ahead(9))
+        return await asyncio.gather(*(tools.transactions.save_transaction(**args) for _ in range(2)))
+    with patch.object(tools.transactions, "SAVING", asyncio.Lock()), \
+         patch.object(credentials, "get_session", return_value="s=1"), \
+         patch.object(apix, "fetch_transactions", fetch_transactions), patch.object(apix, "post_form", post_form), \
+         patch.object(apix, "fetch_transaction", fetch_transaction), \
+         patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", dict(FORM)))):
+        first, second = asyncio.run(both())
+    assert "ID: 1" in first and "ID: 2" in second and len(posts) == 2
 
 
 def test_create_refuses_a_blank_description():

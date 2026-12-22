@@ -20,18 +20,17 @@ def web_date(iso):
         raise ValueError(f"Date {iso} is outside what Buxfer keeps (1980 to 2999)")
     return d.strftime("%d %b %Y")
 
-HIDDEN_AFTER = 30  # days ahead: Buxfer saves later dates, but only lists them in a keyword search
-
-def days_ahead(iso):
-    return (datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date() - datetime.date.today()).days
+FAR_AHEAD = 30  # days: a later date is more likely a mistake, so a write says so
 
 def date_note(iso):
-    """A line to add to a write's answer when its date hides the transaction from lists."""
-    if not iso or days_ahead(iso) <= HIDDEN_AFTER:
+    """A line to add to a write's answer when its date is far ahead."""
+    if not iso:
         return ""
-    return (f"\n\n⚠️ {iso.strip()} is more than {HIDDEN_AFTER} days ahead: Buxfer saves it, but leaves it out of lists, "
-            "even with a date range, until the date is near. Only a keyword search finds it (list_transactions with "
-            "keywords). Check the date is right.")
+    day = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
+    if (day - datetime.date.today()).days <= FAR_AHEAD:
+        return ""
+    return (f"\n\n⚠️ {day} is more than {FAR_AHEAD} days ahead: check the date is right. Buxfer leaves future dates out "
+            "of lists by date, so search for it with keywords (list_transactions).")
 
 def check_amount(amount):
     try:
@@ -106,6 +105,7 @@ async def read_url(transaction_id):
     return fields.get("url", "")
 
 DELETE_MAX = BULK_MAX = 50     # per call
+FIND_WAITS = (0, 1, 2, 4)  # seconds before each look for a new transaction: Buxfer's keyword search lags about 1 s
 WRITE_DELAY = 1.0 / 2   # 0.5 s between write requests (2 a second, one at a time): a respectful Buxfer client
 
 def parse_ids(text):

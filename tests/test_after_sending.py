@@ -105,15 +105,6 @@ def test_public_api_write_without_a_clear_answer_says_it_may_be_saved(how):
     assert is_error and "may have been saved" in text and "made-up-token" not in text
 
 
-@pytest.mark.parametrize("days, searched", [(27, False), (28, False), (29, True), (30, True)])
-def test_lookup_uses_the_description_a_little_before_the_cut_off(days, searched):
-    """Buxfer's day may be ahead of or behind this computer's."""
-    site = Buxfer()
-    site.create(days)
-    lists = [q for _, path, q in site.requests if path == "/apix/transactions"]
-    assert len(lists) == 2 and all((q.get("keywords") == "Private words") is searched for q in lists)
-
-
 @pytest.mark.parametrize("session", ["s=1", ""])
 def test_request_addresses_stay_out_of_the_log(caplog, session):
     """They hold the description (a far-ahead lookup) and the API token."""
@@ -272,6 +263,16 @@ def test_split_form_lost_after_removing_says_what_was_lost(error):
     site = FlakySplits([split_txn(7)], splits=OLD).break_after_post("get_form", error)
     out = site.call(tools.splits.split_transaction, "7", TWO)
     assert out.startswith("❌") and "whole again" in out and "Third" in out
+
+
+def test_unsplit_without_a_clear_answer_lists_the_pieces():
+    site = SplitSite([split_txn(7)], splits=OLD)
+
+    async def post_form(action, token, fields):
+        raise apix.UnsureError("sample.")
+    site.post_form = post_form
+    out = site.call(tools.splits.unsplit_transaction, "7")
+    assert out.startswith("❌") and "may or may not have gone through" in out and "Third" in out
 
 
 def test_split_and_unsplit_not_read_back_are_warnings():

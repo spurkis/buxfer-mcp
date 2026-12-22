@@ -140,12 +140,11 @@ class FakeSite:
             return ""
 
         fetch_tx = AsyncMock(side_effect=[self.before, self.after] if self.before else [self.after])
-        listings = iter(self.listing)
         return [patch.object(credentials, "get_session", return_value="s=1"),
                 patch.object(apix, "get_form", get_form),
                 patch.object(apix, "post_form", post_form),
                 patch.object(apix, "fetch_transaction", fetch_tx),
-                patch.object(apix, "fetch_transactions", AsyncMock(side_effect=lambda *a, **k: (next(listings), False))),
+                patch.object(apix, "fetch_transactions", AsyncMock(side_effect=lambda *a, **k: (self.listing[1 if self.posted else 0], False))),
                 patch.object(apix, "fetch_items", AsyncMock(return_value=[
                     {"id": 1, "name": "Groceries"}, {"id": 2, "name": "Home / Repairs"}]))]
 
