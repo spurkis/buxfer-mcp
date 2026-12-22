@@ -3,13 +3,12 @@ import asyncio
 import json
 
 from mcp.server.mcpserver import Context
-from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from .. import apix, credentials, write_policy, writes
-from ..app import WRITE, logger, mcp
-from ..website import web_txn, with_source
-from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, parse_ids, readback, txn_accounts, web_date
+from .. import apix, audit, credentials, write_policy, writes
+from ..app import WRITE, logger, tool
+from ..website import web_txn, with_note, with_source
+from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
 from .transactions import FORM_FIELDS
 
 # === DELETE: transactions on the website ===
@@ -28,16 +27,8 @@ def delete_line(t):
     return f"• {w['id']}: {w.get('date')} {w.get('description')} | {w.get('type')} {w.get('amount')} | {account} | {w.get('status')}"
 
 async def confirm_bulk(ctx, lines, verb="Delete"):
-    """Ask the person in the app's own dialog (MCP elicitation). Returns (go_ahead, note)."""
-    session = ctx.request_context.session if ctx else None
-    if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
-        return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
-                      "its tool approval alone.\n\n")
-    result = await ctx.elicit(f"{verb} these {len(lines)} Buxfer transactions?\n" + "\n".join(lines),
-                              ConfirmDelete if verb == "Delete" else ConfirmChange)
-    if result.action == "accept" and result.data.confirm:
-        return True, ""
-    return False, ""
+    return await writes.confirm_items(ctx, f"{verb} these {len(lines)} Buxfer transactions?", lines,
+                                      ConfirmDelete if verb == "Delete" else ConfirmChange)
 
 async def website_delete_transactions(ids, ctx):
     found, problems = [], []
@@ -70,41 +61,42 @@ async def website_delete_transactions(ids, ctx):
         if not go:
             return "🛑 Not confirmed, so nothing was deleted."
 
-    deleted, failed = [], []
+    deleted = []
     for n, t in enumerate(found):
         tid = str(t.get("id"))
         if n:
             await asyncio.sleep(writes.WRITE_DELAY)
+        accepted = False
         try:
             token, action, fields = await apix.get_form("/transaction/delete", {"id": tid})
             if str(fields.get("id")) != tid or str(fields.get("tid", tid)) != tid:
                 raise apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
+            audit.write([tid], before=snapshot(t))
             await apix.post_form(action, token, fields)
+            accepted = True
             await asyncio.sleep(writes.WRITE_DELAY)
-            try:
-                await apix.get_form("/transaction/edit", {"id": tid})
-                raise apix.BuxferError("Buxfer still shows it after the delete")
-            except apix.BuxferError as e:
-                if "deleted" not in str(e).lower():
-                    raise
-            deleted.append(lines[n])
-        except apix.BuxferError as e:
-            failed.append(f"{lines[n]}\n  ❌ {e}")
-            break  # stop at the first surprise: the website may have changed
+            await check_deleted(tid)
+        except Exception as e:  # stop at the first surprise: the website may have changed
+            if accepted:
+                e = f"Buxfer accepted the delete, but it couldn't be confirmed: {e}"
+            return with_note(note, writes.stopped(len(found), lines[n], e, deleted))
+        deleted.append(lines[n])
+    return (f"{note}🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} "
+            "(Buxfer can restore them for 45 days):\n" + "\n".join(deleted))
 
-    text = note
-    if deleted:
-        text += f"🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} (Buxfer can restore them for 45 days):\n" + "\n".join(deleted)
-    if failed:
-        text += ("\n\n" if deleted else "") + "Stopped at:\n" + "\n".join(failed)
-        left = len(found) - len(deleted) - len(failed)
-        if left:
-            text += f"\n\n{left} more were not tried."
-    return text
+async def check_deleted(tid):
+    """Raise unless Buxfer says the transaction is deleted."""
+    try:
+        await apix.get_form("/transaction/edit", {"id": tid})
+    except apix.BuxferError as e:
+        if "deleted" in str(e).lower():
+            return
+        raise
+    raise apix.BuxferError("Buxfer still shows it after the delete")
 
-@mcp.tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
+@tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
 async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting transactions")
     try:
         ids = parse_ids(transaction_ids)
@@ -245,17 +237,26 @@ async def website_bulk_edit(ids, a, ctx):
         fields = single_edit_fields(found[0], fields, wanted, add, remove_set)
     else:
         token, action, fields = await bulk_edit_form(token, ids, wanted, add, remove)
+    changed = list(wanted) + (["tags"] if add or remove else [])
+    audit.write(ids, changed, before={k: v for t in found for k, v in snapshot(t).items()})
     await apix.post_form(action, token, fields)
 
     out, bad = [], 0
     for n, t in enumerate(found):
         await asyncio.sleep(apix.PAGE_DELAY)
-        after = await apix.fetch_transaction(str(t.get("id")))
-        url = await writes.read_url(after.get("id")) if "url" in wanted else None
+        try:
+            after = await apix.fetch_transaction(str(t.get("id")))
+            url = await writes.read_url(after.get("id")) if "url" in wanted else None
+        except Exception as e:
+            text = writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.")
+            if out:
+                text += "\n\nChecked:\n" + "\n".join(out)
+            return note + text + date_note(wanted.get("date"))
         diffs = compare(wanted, readback(after, url))
         tags = tag_set(after)
         diffs += [f"⚠️ tag {x!r} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
         diffs += [f"⚠️ tag {x!r} is still there" for x in remove.split(",") if x and x.lower() in tags]
+        audit.done(after=snapshot(after, url), matches=not diffs)
         if diffs:
             bad += 1
         status = f" | status {t.get('status')} → {after.get('status')}"
@@ -263,11 +264,11 @@ async def website_bulk_edit(ids, a, ctx):
     head = f"✅ Changed {len(found)} transaction{'s' if len(found) != 1 else ''}"
     if bad:
         head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"
-    return f"{note}{head} (website):\n" + "\n".join(out)
+    return f"{note}{head} (website):\n" + "\n".join(out) + date_note(wanted.get("date"))
 
-@mcp.tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
+@tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
 async def edit_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
-    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog where the app supports it. Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
+    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Bulk-editing transactions")
     a = dict(description=description, amount=amount, date=date, status=status, memo=memo, url=url,
              tags_to_add=tags_to_add, tags_to_remove=tags_to_remove)

@@ -1,5 +1,6 @@
 mcp[cli]==2.4.0
 httpx==0.28.1
 keyring==25.7.0
+platformdirs==4.16.0
 # Only for txSetSession (the Buxfer website sign-in window)
 playwright==1.66.0

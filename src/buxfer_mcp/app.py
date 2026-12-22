@@ -1,11 +1,13 @@
 """The MCP server object, its logger and the tool annotations shared by every tool module."""
+import functools
 import logging
 import os
 import sys
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import Icon, ToolAnnotations
+from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 
+from . import audit
 from .version import __version__
 
 # Configure logging to stderr
@@ -15,6 +17,9 @@ logging.basicConfig(
     stream=sys.stderr
 )
 logger = logging.getLogger("buxfer-server")
+# At INFO these log every request's address, which can hold the API token or a transaction's description
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 # Initialize MCP server - NO PROMPT PARAMETER!
 def server_icons():
@@ -47,3 +52,26 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_
 
 # Signs in: changes only the local keyring, never Buxfer data.
 SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
+FAILED = ("❌", "🔒")  # how the text of every failed call starts
+
+def tool(name, title, annotations):
+    """Register a tool. Its function returns plain text; text that starts with a FAILED mark goes out with
+    MCP's isError set. Any write it makes is saved to the audit log. The function itself is unchanged."""
+    def register(fn):
+        @functools.wraps(fn)
+        async def call(*args, **kwargs):
+            with audit.recording(name) as entry:
+                text = await fn(*args, **kwargs)
+                failed = text.startswith(FAILED)
+                if failed:
+                    entry.result = "error"
+            if not entry.saved:
+                text += "\n\n⚠️ This write couldn't be saved to the audit log (see BUXFER_AUDIT_LOG in the README)."
+            if failed:
+                # Returned, not raised as ToolError: the SDK would add a prefix and log the text
+                return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+            return text
+        mcp.tool(name=name, title=title, annotations=annotations)(call)
+        return fn
+    return register

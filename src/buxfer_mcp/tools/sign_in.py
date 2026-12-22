@@ -4,8 +4,8 @@ import json
 import os
 import sys
 
-from .. import apix, credentials, public_api
-from ..app import SIGN_IN, logger, mcp
+from .. import apix, audit, credentials, public_api
+from ..app import SIGN_IN, logger, tool
 
 # Configuration
 LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "login.py")
@@ -33,7 +33,7 @@ async def run_login_script():
     except (IndexError, ValueError):
         return False, f"The sign-in helper stopped unexpectedly (exit code {proc.returncode})."
 
-@mcp.tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
+@tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def sign_in(clear: bool = False) -> str:
     """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
     if clear:
@@ -55,7 +55,7 @@ async def sign_in(clear: bool = False) -> str:
         ok, message = await run_login_script()
         session_text = ("✅ " if ok else "❌ ") + message
 
-    return session_text + "\n" + await token_status()
+    return "\n".join((session_text, await token_status(), audit.status_line()))
 
 TOKEN_HELP = "see the README, 'Save your API token'"
 

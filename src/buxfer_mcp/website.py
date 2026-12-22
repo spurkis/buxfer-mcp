@@ -3,7 +3,7 @@ transaction details, name lookups and the transaction-search vocabulary."""
 import asyncio
 
 from . import apix, credentials
-from .app import logger
+from .app import FAILED, logger
 
 MAX_DETAILS = 50  # website-API lookups per list_transactions call
 
@@ -49,9 +49,15 @@ FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes f
 
 def with_source(text, source):
     """Say which API answered (design principle 5), except on errors and raw JSON."""
-    if text.startswith(("❌", "🔒")) or text.lstrip().startswith("{"):
+    if text.startswith(FAILED) or text.lstrip().startswith("{"):
         return text
     return f"{text.rstrip()}\n\n_Source: Buxfer {source}_"
+
+def with_note(note, text):
+    """Put a note before an answer, or after a failure, which must start with its mark."""
+    if note and text.startswith(FAILED):
+        return f"{text}\n\n{note.strip()}"
+    return note + text
 
 async def website_or_public(website, public):
     """Run the website read when signed in; otherwise, or if the session has expired, the public one.
@@ -64,7 +70,7 @@ async def website_or_public(website, public):
             if not credentials.get_token():
                 return f"🔒 {e}"
             logger.info("Website session expired; using the public API")
-            return with_source(FALLBACK_NOTE + await public(), "public API")
+            return with_source(with_note(FALLBACK_NOTE, await public()), "public API")
         except Exception as e:
             logger.error(f"Website read failed: {e}")
             return f"❌ Error: {str(e)}"

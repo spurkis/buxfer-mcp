@@ -141,13 +141,13 @@ def test_wrong_delete_form_fails_closed():
     site = Site([txn(7), txn(8)], delete_form_id="99")
     ctx, _ = fake_ctx()
     out = call(site, "7,8", ctx)
-    assert site.deleted == [] and "different transaction" in out and "1 more were not tried" in out
+    assert site.deleted == [] and "different transaction" in out and "1 more was not tried" in out
 
 
 def test_read_back_catches_a_delete_that_did_not_happen():
     site = Site([txn(7)], still_there=True)
     out = call(site, "7")
-    assert "Stopped at" in out and "still shows it" in out and "Deleted" not in out
+    assert out.startswith("❌ Stopped after deleting 0 of 1") and "still shows it" in out and "Deleted" not in out
 
 
 @pytest.mark.parametrize("ids, msg", [("", "at least one"), ("7,abc", "isn't a transaction id"),

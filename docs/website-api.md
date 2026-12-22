@@ -27,7 +27,7 @@ All return JSON. Lists return `{items, numTotalItems, navStart, listSize, ...}`.
 | Path | Returns | Notes |
 |---|---|---|
 | `GET /apix/session` | current user | see above |
-| `GET /apix/transactions?navStart=1` | transaction list | each item adds `memo`, `currency`, `isSplit`, `canSplit`, `amounts {total, spent}`, `amountType`, `hasAttachment`, `fromAccount` (full account object) to the public fields. Pages hold 10 items: `navStart` is 1, 11, 21 and so on, `listSize` is ignored, and `numTotalItems` is the count on that page, not the total. `accountId` filters. **Transactions more than 30 days ahead are left out**: like the web app's lists, the default view includes a 30-day forecast and nothing later, unless the query gives a date range that reaches them. The list has no `url`; the edit form (below) does. |
+| `GET /apix/transactions?navStart=1` | transaction list | each item adds `memo`, `currency`, `isSplit`, `canSplit`, `amounts {total, spent}`, `amountType`, `hasAttachment`, `fromAccount` (full account object) to the public fields. Pages hold 10 items: `navStart` is 1, 11, 21 and so on, `listSize` is ignored, and `numTotalItems` is the count on that page, not the total. `accountId` filters. **Future transactions are left out of a list by date** (`startDate`/`endDate` without `keywords`), even when the range reaches them: seen at 7, 14, 21, 28, 29, 30 and 60 days ahead (22 Dec 2026); 1 to 6 days ahead weren't tried. A query with `keywords` returns them. The list has no `url`; the edit form (below) does. |
 | `GET /apix/transaction?id=<id>` | one transaction | same fields as a list item, plus `account` and `sharers`. `/apix/transaction/<id>` returns HTTP 400. |
 | `GET /apix/rules?navStart=1` | all rules (several hundred came back in one page) | each `{id, data: {filters[], actions[]}}`. Filter: `{filter, matchType, value, valueForDisplay}`, e.g. `description`/`phrase`, `account`/`equal` (value is the account id). Action: `{action, value, valueForDisplay}`, e.g. `tag_add` with a list of `{id, name, relativeName, parentId}` tags. |
 | `GET /apix/accounts?navStart=1` | accounts | adds `type`, `typeName`, `sectionName`, `bank`, `currency` (via ts-client), `balanceInDefaultCurrency`. |
@@ -55,7 +55,7 @@ Measured limits (Buxfer doesn't publish them):
 
 - `memo`: at most 1,000 characters ("Memo can't be longer than 1000 characters.").
 - `description`: 5,000 characters saved whole; blank is accepted.
-- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; dates more than 30 days ahead save, but the default date filter hides them (year 3000 saves, and shows only when a date range reaches it).
+- `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; future dates save (year 3000 too), but a list by date leaves them out unless the query has `keywords`.
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
 - Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (`toAccountId` reads back as `0`). With neither: "Accounts entered for the transfer are identical".
 
@@ -103,7 +103,8 @@ The search box and the advanced search both load the transaction list, and `/api
 
 - `keywords` searches `description` and `memo`, ignoring case. `keywords-matchType` is `contains_text` (any word matches, the default), `phrase`, `exact_match` (the whole field), `starts_with` (behaves like a word prefix) or `regexp` (a `*` wildcard per word).
 - Filters: `accountId`, `tagId` (or `tags`), `transactionType` (3 expense, 4 income, ...), `status` (0 cleared, 1 pending), `startDate` and `endDate` (`YYYY-MM-DD`), and `amount` with `amount-matchType` (`equal`, `gt`, `gte`, `lt`, `lte`, on the absolute amount).
-- A keyword search also returns transactions beyond the 30-day forecast window.
+- A keyword search also returns future transactions; a date range alone doesn't. To find one after saving it, send its date and its description as `keywords`.
+- **The keyword search lags a save by up to about a second:** of five new rows, one was found at once and all five after 0.8 s (22 Dec 2026). Accents, `&` and double spaces in a description are kept and found.
 - `tagId=0` returns untagged transactions. `status` also takes `reconciled` (or `2`).
 - Pages are always 10: `listSize`, `pageSize`, `numItems`, `limit`, `count`, `perPage` and `rows` are all ignored (2026-12-19).
 - **Unknown parameters are ignored, not refused** (for example `tagName`): the request returns the unfiltered list. A tool must check its own parameter names.

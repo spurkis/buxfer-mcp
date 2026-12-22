@@ -1,11 +1,13 @@
 """Checks and helpers shared by the write tools: amounts, dates, tags, the write
 policy, reading a write back, ids and confirmation dialogs."""
 import datetime
+import os
 
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, public_api, write_policy
+from . import apix, audit, public_api, write_policy
+from .app import logger
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -17,6 +19,18 @@ def web_date(iso):
     if not 1980 <= d.year <= 2999:
         raise ValueError(f"Date {iso} is outside what Buxfer keeps (1980 to 2999)")
     return d.strftime("%d %b %Y")
+
+FAR_AHEAD = 30  # days: a later date is more likely a mistake, so a write says so
+
+def date_note(iso):
+    """A line to add to a write's answer when its date is far ahead."""
+    if not iso:
+        return ""
+    day = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
+    if (day - datetime.date.today()).days <= FAR_AHEAD:
+        return ""
+    return (f"\n\n⚠️ {day} is more than {FAR_AHEAD} days ahead: check the date is right. Buxfer leaves future dates out "
+            "of lists by date, so search for it with keywords (list_transactions).")
 
 def check_amount(amount):
     try:
@@ -79,11 +93,19 @@ def readback(t, url):
             "date": t.get("date"), "type": t.get("transactionType"), "status": t.get("status"),
             "memo": t.get("memo") or "", "url": url, "tags": t.get("tagNames") or []}
 
+def snapshot(t, url=None):
+    """A transaction's values for the audit log, by id (kept only with BUXFER_AUDIT_LOG_VALUES=on)."""
+    values = readback(t, url)
+    if url is None:  # not read: only the edit form has it
+        del values["url"]
+    return {str(t.get("id")): {**values, "accounts": sorted(str(i) for i in txn_accounts(t))}}
+
 async def read_url(transaction_id):
     _, _, fields = await apix.get_form("/transaction/edit", {"id": transaction_id})
     return fields.get("url", "")
 
 DELETE_MAX = BULK_MAX = 50     # per call
+FIND_WAITS = (0, 1, 2, 4)  # seconds before each look for a new transaction: Buxfer's keyword search lags about 1 s
 WRITE_DELAY = 1.0 / 2   # 0.5 s between write requests (2 a second, one at a time): a respectful Buxfer client
 
 def parse_ids(text):
@@ -96,14 +118,51 @@ def parse_ids(text):
 class ConfirmGo(BaseModel):
     confirm: bool = Field(description="Go ahead? This can't be undone.")
 
-async def confirm_items(ctx, heading, lines):
-    """confirm_bulk for things other than transactions. Returns (go_ahead, note)."""
+BULK_WITHOUT_DIALOG = 5  # default for BUXFER_BULK_MAX_WITHOUT_DIALOG
+
+def max_without_dialog():
+    """How many items one call may change when the app can't show a confirmation dialog."""
+    raw = os.environ.get("BUXFER_BULK_MAX_WITHOUT_DIALOG", "").strip()
+    if not raw:
+        return BULK_WITHOUT_DIALOG
+    if not raw.isdecimal():
+        logger.warning(f"BUXFER_BULK_MAX_WITHOUT_DIALOG isn't a whole number; using {BULK_WITHOUT_DIALOG}")
+        return BULK_WITHOUT_DIALOG
+    return int(raw)
+
+async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
+    """Ask the person in the app's own dialog (MCP elicitation) before a bulk write. Returns (go_ahead, note).
+    Without a dialog the app's tool approval is the only yes, so a larger bulk write is refused."""
     session = ctx.request_context.session if ctx else None
     if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
+        most = max_without_dialog()
+        if len(lines) > most:
+            how = f"at most {most} items per call" if most > 1 else "one item per call"
+            raise ValueError(f"This app can't show a confirmation dialog (MCP elicitation), so the server takes {how} "
+                             f"and this has {len(lines)}. Nothing was changed. Make several smaller calls, so the "
+                             "person can approve each one (limit: BUXFER_BULK_MAX_WITHOUT_DIALOG).")
         return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
                       "its tool approval alone.\n\n")
-    result = await ctx.elicit(heading + "\n" + "\n".join(lines), ConfirmGo)
+    result = await ctx.elicit(heading + "\n" + "\n".join(lines), schema)
     return result.action == "accept" and result.data.confirm, ""
+
+def unchecked(error, look):
+    """The answer when Buxfer accepted a write but reading it back failed. A warning, not a failure:
+    an agent that takes it for a failure would send the write again."""
+    audit.done(matches=False)
+    logger.warning(f"Read-back failed: {type(error).__name__}")
+    return f"⚠️ Buxfer accepted this, but it couldn't be checked: {error}\n\nDon't send it again. {look}"
+
+def stopped(total, line, error, deleted):
+    """The answer when a bulk delete stops part-way. deleted: what was said of the ones already deleted."""
+    count = len(deleted)
+    text = f"❌ Stopped after deleting {count} of {total}, at:\n{line}\n  ❌ {error}"
+    if deleted:
+        text += "\n\n🗑️ Already deleted:\n" + "\n".join(deleted)
+    left = total - count - 1
+    if left:
+        text += f"\n\n{left} more {'was' if left == 1 else 'were'} not tried."
+    return text
 
 def split_refs(text):
     return list(dict.fromkeys(r.strip() for r in str(text).split(",") if r.strip()))

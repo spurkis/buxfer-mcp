@@ -3,18 +3,24 @@ import asyncio
 import os
 import re
 
-from .. import apix, credentials, write_policy, writes
-from ..app import WRITE, logger, mcp
+from .. import apix, audit, credentials, write_policy, writes
+from ..app import WRITE, logger, tool
 from ..website import find_by_name, with_source
 from ..writes import check_policy
 
 # === UPLOAD: a statement file into one account, on the website ===
 
 UPLOAD_TYPES = ("auto", "ofx", "qfx", "csv", "qif", "iif", "json")
+UPLOAD_ENDINGS = (".ofx", ".qfx", ".csv", ".qif", ".iif", ".json")
 UPLOAD_MAX = 5 * 1024 * 1024
 CSV_COLUMNS = {"date": "1", "description": "2", "amount": "3", "tags": "4", "debit": "5", "credit": "6",
                "balance": "7", "type": "8", "memo": "9", "ignore": "-1", "": "-1"}
 CSV_NAMES = {v: k for k, v in CSV_COLUMNS.items() if k}
+
+def check_ending(name):
+    """Only statement files, so a mistaken or tricked call can't send Buxfer some other file."""
+    if not name.lower().endswith(UPLOAD_ENDINGS):
+        raise ValueError(f"Only statement files can be uploaded: the name must end in {', '.join(UPLOAD_ENDINGS)}")
 
 def read_statement(file_path, content, file_name):
     """(name, bytes) of the statement, from a path on this computer or from the text given."""
@@ -22,6 +28,8 @@ def read_statement(file_path, content, file_name):
         raise ValueError("Give file_path or content, not both")
     if file_path:
         path = os.path.expanduser(file_path)
+        check_ending(path)
+        check_ending(os.path.realpath(path))  # a link called .csv can point at any file
         if not os.path.isfile(path):
             raise ValueError(f"No file at {file_path} on the computer running the Buxfer server")
         if os.path.getsize(path) > UPLOAD_MAX:
@@ -34,6 +42,7 @@ def read_statement(file_path, content, file_name):
             raise ValueError("The content is over 5 MB")
         if not file_name:
             raise ValueError("Give file_name (e.g. statement.ofx) with content, so Buxfer knows the format")
+        check_ending(file_name)
         return os.path.basename(file_name), data
     raise ValueError("Give file_path (a file on the computer running the Buxfer server) or content")
 
@@ -86,8 +95,11 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         # A saved map makes Buxfer skip the column map and can import nothing; always see it
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
+    audit.write(account=str(account_id), before={"file": name})
     try:
         body = await apix.post_form_body(action, token, fields)
+    except apix.UnsureError:
+        raise
     except apix.BuxferError as e:
         raise apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
     map_action, mapping = apix.parse_form(body.get("html"))
@@ -106,6 +118,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         formats = apix.parse_form_options(body.get("html")).get("dateFormat", [])
         labels = {v: (l or v) for v, l in formats}
         if not columns:
+            audit.nothing_written()
             return ("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:\n"
                     + "\n".join(f"• {line}" for line in csv_map_lines(mapping))
                     + f"\n• date format: {labels.get(mapping.get('dateFormat')) or ('(not set)' if labels else mapping.get('dateFormat') or '?')}"
@@ -130,8 +143,12 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         await asyncio.sleep(writes.WRITE_DELAY)
         body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
     await asyncio.sleep(writes.WRITE_DELAY)
-    after = await apix.fetch_total({"accountId": account_id})
+    try:
+        after = await apix.fetch_total({"accountId": account_id})
+    except Exception as e:
+        return writes.unchecked(e, "See what was imported with list_transactions first.")
     added = after - before
+    audit.done(added=added)
     msg = str(body.get("mesg") or "").strip()
     text = f"✅ Uploaded {name} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
     if msg:
@@ -140,7 +157,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     text += "\nRows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions."
     return text
 
-@mcp.tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
+@tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
     """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info("Uploading a statement")

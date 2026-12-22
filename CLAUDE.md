@@ -8,7 +8,8 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 ### Code layout
 The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install -e .`) do the same.
 - `server.py`: `main()`; importing `tools/` registers every tool
-- `app.py`: the `MCPServer` object, logger and tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`)
+- `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log
+- `audit.py`: the log of writes. A write tool calls `audit.write(ids, fields, before=...)` just before sending and `audit.done(...)` after reading back; values passed as `before`/`after` are kept only with `BUXFER_AUDIT_LOG_VALUES=on`, so never put them in other arguments
 - `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
 - `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: shared formatters
 - `public_api.py`: everything that calls the public API (`/api`). The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way
@@ -110,7 +111,7 @@ The server implements comprehensive error handling:
 2. **HTTP Errors**: Catches and reports connection/timeout issues
 3. **API Errors**: Parses Buxfer API error responses
 4. **Parameter Validation**: Validates required parameters
-5. **Graceful Degradation**: Returns user-friendly error messages
+5. **Graceful Degradation**: Returns user-friendly error messages, starting with ❌ or 🔒 so that `@tool` marks them with `isError`. Start every failure that way, and never a write that Buxfer accepted: once a write's POST is answered `OK`, catch every read-back failure and return `writes.unchecked` (⚠️). A POST without a clear answer raises `apix.UnsureError`
 
 ### Response Formatting
 
@@ -145,6 +146,7 @@ All tools return formatted strings with:
 - `command` should point at the Python interpreter that has the dependencies installed (a `.venv` is recommended).
 - No credentials are needed in `env` when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
 - Writes need `"BUXFER_WRITES"` in `env`: `on` for every kind, or a list of kinds (`transactions, tags, rules, repeats, budgets, sync`); `"BUXFER_WRITE_ACCOUNTS"` limits every write to account names, `*` patterns or ids, and `"BUXFER_WRITE_TAGS"` limits tag writes, budgets and rules' tags to tag names or patterns (defaults: all).
+- `"BUXFER_BULK_MAX_WITHOUT_DIALOG"` (default 5) caps a bulk write when the app has no confirmation dialog; `"BUXFER_AUDIT_LOG"` (a folder, or `off`) and `"BUXFER_AUDIT_LOG_VALUES"` set the log of writes.
 - Server name "buxfer" can be customized.
 
 ## Usage Patterns
@@ -300,9 +302,9 @@ To add a new tool:
 
 1. **Define the tool function** in the `tools/` module for its kind (or a new module, added to `tools/__init__.py`):
 ```python
-from ..app import READ_ONLY, mcp
+from ..app import READ_ONLY, tool
 
-@mcp.tool(name="list_things", title="List things", annotations=READ_ONLY)
+@tool(name="list_things", title="List things", annotations=READ_ONLY)
 async def list_things(param: str = "") -> str:
     """Single-line description of the tool."""
     # Implementation
@@ -332,7 +334,7 @@ return format_new_data(result)
 ### Data Privacy
 - All data stays between user, Claude, and Buxfer
 - No third-party data sharing
-- No data persistence (no local storage of financial data)
+- No local storage of financial data, unless `BUXFER_AUDIT_LOG_VALUES=on`; the audit log otherwise holds ids and field names only
 - Logs contain no sensitive information
 
 ### Best Practices

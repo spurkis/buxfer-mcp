@@ -4,11 +4,11 @@ import calendar
 import datetime
 import json
 
-from .. import apix, credentials, public_api, write_policy, writes
-from ..app import READ_ONLY, WRITE, logger, mcp
+from .. import apix, audit, credentials, public_api, write_policy, writes
+from ..app import FAILED, READ_ONLY, WRITE, logger, tool
 from ..public_api import format_transaction
-from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_source
-from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, readback, txn_accounts, web_date
+from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
+from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, readback, snapshot, txn_accounts, web_date
 
 # --- transactions ---
 
@@ -159,9 +159,9 @@ async def web_summary(params, by_account=False):
 
 WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
 
-@mcp.tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY)
+@tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY)
 async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
-    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
+    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out of a list by date: give keywords to find them. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
@@ -187,6 +187,8 @@ async def list_transactions(account_id: str = "", account_name: str = "", tag_na
 FORM_FIELDS = ("transType", "description", "amount", "accountId", "fromAccountId", "toAccountId",
                "tagNames", "date", "memo", "url", "status")
 
+ACCOUNT_ARGS = ("account_id", "account_name", "from_account_id", "to_account_id")
+
 def place_accounts(fields, ttype, account_id, from_id, to_id):
     """Put the account ids where the form expects them for this type."""
     if ttype == "transfer":
@@ -199,17 +201,20 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
+# One save at a time: two at once with the same description could each find the other's transaction
+SAVING = asyncio.Lock()
+
 async def website_set_transaction(a):
     """Create or change a transaction on the website. a: the tool's arguments."""
     tid = a["transaction_id"]
     wanted = {}
-    if a["description"]:
-        wanted["description"] = a["description"]
+    if a["description"].strip():
+        wanted["description"] = a["description"].strip()
     if a["amount"]:
         wanted["amount"] = check_amount(a["amount"])
     if a["date"]:
         web_date(a["date"])
-        wanted["date"] = a["date"]
+        wanted["date"] = datetime.datetime.strptime(a["date"].strip(), "%Y-%m-%d").date().isoformat()  # '2026-1-5' too
     if a["transaction_type"]:
         if a["transaction_type"].lower() not in apix.TYPE_CODES:
             return f"❌ Error: transaction_type must be one of {', '.join(apix.TYPE_CODES)}"
@@ -263,7 +268,18 @@ async def website_set_transaction(a):
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
-        existing = {t.get("id") for t in (await apix.fetch_transactions(query, 200))[0]}
+        by_date, by_keyword = new_queries(query, wanted["description"])
+        existing = {t.get("id") for t in (await apix.fetch_transactions(by_date, 200))[0]}
+        await asyncio.sleep(apix.PAGE_DELAY)
+        queries = (by_date, by_keyword)
+        try:
+            existing |= {t.get("id") for t in (await apix.fetch_transactions(by_keyword, 200))[0]}
+        except ValueError as e:
+            if query["startDate"] > datetime.date.today().isoformat():
+                raise apix.BuxferError(f"Buxfer couldn't search for this description, and a future transaction can't be "
+                                       f"checked without that, so nothing was saved. Try again, or change the "
+                                       f"description. ({e})") from None
+            queries = (by_date,)  # enough up to today
         token, action, fields = await apix.get_form(
             "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
 
@@ -273,6 +289,7 @@ async def website_set_transaction(a):
     if "periodUnit" in fields:
         fields["periodUnit"] = "never"  # any other value makes a repeating transaction
 
+    old_url = fields["url"]
     fields["transType"] = str(apix.TYPE_CODES[ttype])
     if wanted.get("type") or account_id or a["from_account_id"] or a["to_account_id"]:
         if tid and not (account_id or a["from_account_id"] or a["to_account_id"]):
@@ -287,25 +304,67 @@ async def website_set_transaction(a):
     # Always send the full date: the form shows this year's dates without a year
     fields["date"] = web_date(wanted.get("date") or (before.get("date") if tid else datetime.date.today().isoformat()))
 
-    await apix.post_form(action, token, fields)
+    changed = list(wanted) + [k for k in ACCOUNT_ARGS if a[k]]
+    audit.write([tid] if tid else [], changed, before=snapshot(before, old_url) if tid else None,
+                action="edit" if tid else "create", source="website")
+    look = f"Look for transaction {tid} in Buxfer first." if tid else how_to_find(query, wanted["description"])
+    try:
+        await apix.post_form(action, token, fields)
+    except apix.UnsureError as e:
+        raise apix.BuxferError(f"{e} {look}") from None
+    try:
+        return await read_saved(tid, wanted, *((before,) if tid else (None, query, existing, queries)))
+    except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
+        return writes.unchecked(e, look) + date_note(wanted.get("date"))
 
+def how_to_find(query, description):
+    """How to look for a new transaction that couldn't be checked. Listing its date alone isn't enough: Buxfer
+    leaves future dates out, so it would look unsaved."""
+    return (f"Look for it first, with list_transactions (keywords '{description[:200]}', start_date and end_date "
+            f"{query['startDate']}). Give the keywords: a list by date alone leaves out future transactions.")
+
+def new_queries(query, description):
+    """The two lists a new transaction can be in. Buxfer leaves future dates out of a list by date, but not
+    out of a keyword search. Any word may match, as find_new compares the whole description; the start of a
+    long one will do, and keeps the address short."""
+    return query, {**query, "keywords": description[:200], "keywords-matchType": "contains_text"}
+
+async def find_new(queries, existing, wanted, date):
+    """The transactions like the one saved that weren't there before. Looks again for a few seconds, as
+    Buxfer's keyword search lags behind a save. Only reads: the save is never sent again.
+
+    The amount and date must match too: because of the lag, one saved elsewhere just before (the web app,
+    another copy of this server) can turn up now with the same description."""
+    asked = {"description": wanted["description"], "amount": wanted["amount"], "date": date}
+    for wait in writes.FIND_WAITS:
+        await asyncio.sleep(wait)
+        for q in queries:
+            found, _ = await apix.fetch_transactions(q, 200)
+            new = [t for t in found if t.get("id") not in existing and not compare(asked, readback(t, None))]
+            if new:
+                return new
+            await asyncio.sleep(apix.PAGE_DELAY)
+    return []
+
+async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
+    """Read a saved transaction back, and say what was saved and what didn't save as asked."""
     if tid:
         after = await apix.fetch_transaction(tid)
         heading = "✅ Transaction updated (website)"
         status_line = f"Status: {before.get('status')} → {after.get('status')}"
     else:
-        found, _ = await apix.fetch_transactions(query, 200)
-        new = [t for t in found if t.get("id") not in existing
-               and t.get("description") == wanted["description"]]
+        new = await find_new(queries, existing, wanted, query["startDate"])
         if len(new) != 1:
+            audit.done(matches=False)
             return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
-                    f"({len(new)} matches). Look in {query['startDate']} for '{wanted['description']}'.")
+                    f"({len(new)} matches). Don't save it again. {how_to_find(query, wanted['description'])}")
         after = await apix.fetch_transaction(new[0]["id"])
         heading = "✅ Transaction added (website)"
         status_line = ""
     url = await writes.read_url(after.get("id")) if ("url" in wanted or not tid) else None
     got = readback(after, url)
     diffs = compare(wanted, got)
+    audit.done([after.get("id")], after=snapshot(after, url), matches=not diffs)
     text = f"{heading}\n\n{format_transaction(web_txn(after), after)}"
     if status_line:
         text += f"\n  {status_line}"
@@ -313,19 +372,20 @@ async def website_set_transaction(a):
         text += f"\n  URL: {url}"
     if diffs:
         text += "\n\n" + "\n".join(diffs)
-    return text
+    return text + date_note(wanted.get("date"))
 
-@mcp.tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
+@tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
     """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
-    logger.info(f"Setting transaction: {transaction_id or description}")
+    logger.info("Saving a transaction")
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
              status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
     try:
         if credentials.get_session():
             try:
-                return with_source(await website_set_transaction(a), "website")
+                async with SAVING:
+                    return with_source(await website_set_transaction(a), "website")
             except apix.SessionError as e:
                 if not credentials.get_token():
                     return f"🔒 {e}"
@@ -337,6 +397,8 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         # Public API fallback: fewer fields
         if memo or url or status.lower() == "reconciled":
             return f"🔒 memo, url and reconciled status need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
+        if date:
+            web_date(date)
         accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
         if transaction_id:
             accounts |= {"unknown"}  # the public API can't say which account it's in
@@ -344,9 +406,15 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         if account_name and not write_policy.is_allowed("", account_name):
             raise write_policy.PolicyError(
                 f"Writes to account '{account_name}' aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
-        return with_source(note + await public_api.public_set_transaction(
+        changed = [{"transaction_type": "type"}.get(k, k) for k, v in a.items() if v and k != "transaction_id"]
+        audit.write([transaction_id] if transaction_id else [], changed, source="public API",
+                    action="edit" if transaction_id else "create")
+        text = await public_api.public_set_transaction(
             transaction_id, description, amount, account_id, account_name, date, tags, transaction_type,
-            status, from_account_id, to_account_id), "public API")
+            status, from_account_id, to_account_id)
+        if not text.startswith(FAILED):
+            text += date_note(date)
+        return with_source(with_note(note, text), "public API")
     except write_policy.PolicyError as e:
         return f"🔒 {e}"
     except (ValueError, apix.BuxferError) as e:
