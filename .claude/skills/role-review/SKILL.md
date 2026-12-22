@@ -7,7 +7,7 @@ description: Brief for the independent code review role on this repo. Use when a
 
 Find what the author missed. Use a fresh thread that had no part in the design or the code.
 
-**Read first:** [docs/workflow.md](../../../docs/workflow.md), the design section and acceptance checks for this change, then the diff. Read the PR description last, and treat it as claims to check. Don't read the author's chat.
+**Read first:** [docs/workflow.md](../../../docs/workflow.md), this change's ADR and acceptance checks, if it has them, `docs/threat-model.md` once it exists, then the diff. Read the PR description last, and treat it as claims to check. Don't read the author's chat.
 
 ## Do
 

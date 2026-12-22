@@ -7,7 +7,7 @@ description: Brief for the QA role on this repo. Use when a thread is asked to l
 
 Check that the change works against the real Buxfer, on test data only.
 
-**Read first:** [docs/workflow.md](../../../docs/workflow.md), the live test rules in [docs/testing.md](../../../docs/testing.md), and the change's acceptance checks. The maintainer's private notes say which accounts and tags are the test ones; if you don't have that, ask.
+**Read first:** [docs/workflow.md](../../../docs/workflow.md), the live test rules in [docs/testing.md](../../../docs/testing.md), and the acceptance checks in the change's ADR. The maintainer's private notes say which accounts and tags are the test ones; if you don't have that, ask.
 
 ## Do
 

@@ -4,7 +4,7 @@ Changes go through up to four roles, each in its own agent thread. The roles sca
 
 | Role | When | Hands over | Model |
 | --- | --- | --- | --- |
-| [Design](../.claude/skills/role-design/SKILL.md) | New tools; security or data-handling choices; anything with more than one reasonable answer | A docs-only PR: the decision and its acceptance checks | Stronger |
+| [Design](../.claude/skills/role-design/SKILL.md) | New tools; security or data-handling choices; anything with more than one reasonable answer | A docs-only PR: an [ADR](ADR/README.md) with acceptance checks | Stronger |
 | [Dev](../.claude/skills/role-dev/SKILL.md) | Every PR | A PR with tests | Lighter if well specified; stronger for writes or security |
 | [Review](../.claude/skills/role-review/SKILL.md) | Every PR | Findings on the PR | Stronger |
 | [QA](../.claude/skills/role-qa/SKILL.md) | Changes to how the server talks to Buxfer | Pass or fail per acceptance check, on the PR | Lighter |
@@ -12,6 +12,8 @@ Changes go through up to four roles, each in its own agent thread. The roles sca
 Small changes, such as docs, skip design and QA.
 
 The maintainer has two gates: approving the design (by merging its PR) and merging the code. Everything in between runs without them, unless a decision is theirs to make.
+
+Every review checks security. Before each release, a fresh thread also reviews the whole server and its dependencies against the threat model (`docs/threat-model.md`, still to be written).
 
 ## Rules for every role
 
@@ -25,4 +27,4 @@ The maintainer has two gates: approving the design (by merging its PR) and mergi
 
 ## Changing a role
 
-The briefs follow the [Agent Skills](https://agentskills.io/) format, in `.claude/skills/`, where Claude Code finds them. Start one with `/role-review`, for example, or name it in a thread's first message. Keep each to one screen, and put facts about the code in `docs/` or `CLAUDE.md`, not in a brief.
+The briefs follow the [Agent Skills](https://agentskills.io/) format, in `.claude/skills/`, where Claude Code finds them. Start one with `/role-review`, for example, or name it in a thread's first message. [ADR 0001](ADR/0001-agent-roles.md) says why they're our own. Keep each to one screen, and put facts about the code in `docs/` or `CLAUDE.md`, not in a brief.
