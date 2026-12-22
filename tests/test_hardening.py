@@ -69,7 +69,7 @@ def test_partial_delete_is_an_error_and_says_what_was_deleted(log):
     site.post_form = post_form
     text, is_error = call("delete_transactions", {"transaction_ids": "7,8,9"}, site.patches())
     assert is_error and text.startswith("❌ Stopped after deleting 1 of 3")
-    assert "Deleted 1 transaction" in text and "1 more were not tried" in text and "tool approval alone" in text
+    assert "Already deleted:\n• 7:" in text and "1 more was not tried" in text and "tool approval alone" in text
     assert log()[0]["ids"] == ["7", "8"] and log()[0]["result"] == "error"
 
 
@@ -150,7 +150,7 @@ def test_session_lost_after_a_save_never_saves_again():
     with patch.object(public_api, "make_buxfer_request", public):
         text, is_error = call("save_transaction", {"transaction_id": "7", "description": "New"},
                               edit_patches(apix.SessionError("expired"), posts))
-    assert is_error and "don't send it again" in text
+    assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "Don't send it again" in text
     assert len(posts) == 1 and not public.called
 
 

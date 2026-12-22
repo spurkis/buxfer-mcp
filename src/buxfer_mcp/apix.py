@@ -150,6 +150,15 @@ class BuxferError(ValueError):
     """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
 
 
+class UnsureError(BuxferError):
+    """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, so
+    nothing sends the write again through the public API."""
+
+    def __init__(self, reason):
+        super().__init__(f"Buxfer gave no clear answer, so this may or may not have gone through: {reason} "
+                         "Check in Buxfer before sending it again.")
+
+
 class _FormParser(HTMLParser):
     """Collect the first form's action and field values, as a browser would submit them."""
 
@@ -252,8 +261,9 @@ async def _site_request(method, path, params=None, data=None):
     try:
         body = r.json()
     except ValueError:
-        raise BuxferError(f"Buxfer {path} didn't answer with data (HTTP {r.status_code}); nothing was changed "
-                          "by this step. The website may have changed or the session expired.") from None
+        unchanged = "; nothing was changed by this step" if method == "GET" else ""
+        raise BuxferError(f"Buxfer {path} didn't answer with data (HTTP {r.status_code}){unchanged}. "
+                          "The website may have changed or the session expired.") from None
     if not isinstance(body, dict):
         raise BuxferError(f"Buxfer {path} gave an unexpected answer")
     return body
@@ -279,9 +289,20 @@ async def get_form_page(path, params=None):
     return body["authToken"], action, fields, body.get("html") or ""
 
 
+async def _post_write(action, token, fields):
+    try:
+        body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    except (SessionError, ValueError) as e:
+        raise UnsureError(str(e).rstrip(".") + ".") from None
+    if "status" not in body:
+        raise UnsureError("the reply had no status.")
+    return body
+
+
 async def post_form(action, token, fields):
-    """POST a website form. Returns Buxfer's message; raises BuxferError when it refuses."""
-    body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    """POST a website form. Returns Buxfer's message; raises BuxferError when it refuses, UnsureError when
+    it may have been saved."""
+    body = await _post_write(action, token, fields)
     if body.get("status") != "OK":
         raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
     return str(body.get("mesg") or "")
@@ -289,7 +310,7 @@ async def post_form(action, token, fields):
 
 async def post_form_body(action, token, fields):
     """POST a website form and return Buxfer's whole answer (for replies that hold a next form)."""
-    body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    body = await _post_write(action, token, fields)
     if body.get("status") != "OK":
         raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
     return body

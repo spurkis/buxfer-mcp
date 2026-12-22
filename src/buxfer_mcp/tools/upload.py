@@ -98,6 +98,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     audit.write(account=str(account_id), before={"file": name})
     try:
         body = await apix.post_form_body(action, token, fields)
+    except apix.UnsureError:
+        raise
     except apix.BuxferError as e:
         raise apix.BuxferError(f"the file was staged, but Buxfer refused the Upload dialog: {e}") from None
     map_action, mapping = apix.parse_form(body.get("html"))
@@ -141,7 +143,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         await asyncio.sleep(writes.WRITE_DELAY)
         body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
     await asyncio.sleep(writes.WRITE_DELAY)
-    after = await apix.fetch_total({"accountId": account_id})
+    try:
+        after = await apix.fetch_total({"accountId": account_id})
+    except Exception as e:
+        return writes.unchecked(e, "See what was imported with list_transactions first.")
     added = after - before
     audit.done(added=added)
     msg = str(body.get("mesg") or "").strip()

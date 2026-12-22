@@ -17,6 +17,9 @@ logging.basicConfig(
     stream=sys.stderr
 )
 logger = logging.getLogger("buxfer-server")
+# At INFO these log every request's address, which can hold the API token or a transaction's description
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 # Initialize MCP server - NO PROMPT PARAMETER!
 def server_icons():

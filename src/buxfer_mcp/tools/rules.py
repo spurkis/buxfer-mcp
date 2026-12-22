@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, credentials, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_source
+from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
 from ..writes import DELETE_MAX, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
 
 def format_rule(rule):
@@ -187,7 +187,11 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
                 action="edit" if old else "create", apply_to_past=bool(apply_to_past))
     await apix.post_form(action, token, fields)
     await asyncio.sleep(writes.WRITE_DELAY)
-    after = await apix.fetch_rules()
+    look = f"Look for {'rule ' + rule_id if rule_id else 'the new rule'} with list_rules first."
+    try:
+        after = await apix.fetch_rules()
+    except Exception as e:
+        return writes.unchecked(e, look)
     if rule_id:
         got = next((r for r in after if str(r.get("id")) == str(rule_id)), None)
     else:
@@ -195,7 +199,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
         fresh = [r for r in after if str(r.get("id")) not in known]
         got = fresh[0] if len(fresh) == 1 else None
     if not got:
-        raise apix.BuxferError("Buxfer accepted the rule, but it doesn't read back as expected; check list_rules")
+        return writes.unchecked("it doesn't read back as expected.", look)
     data = got.get("data") or {}
     matches = (len(data.get("filters") or []), len(data.get("actions") or [])) == (len(filters), len(actions))
     audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches)
@@ -239,17 +243,25 @@ async def website_delete_rules(ids, ctx):
     for n, i in enumerate(ids):
         if n:
             await asyncio.sleep(writes.WRITE_DELAY)
-        token, action, fields = await apix.get_form("/rule/delete", {"id": i})
-        if str(fields.get("id")) != i or "all" in str(action).lower():
-            raise apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; stopped")
-        audit.write([i], before={i: rules[i].get("data")})
-        await apix.post_form(action, token, fields)
-    await asyncio.sleep(writes.WRITE_DELAY)
-    left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
-    if left:
-        raise apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete")
-    return (note + f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
+        try:
+            token, action, fields = await apix.get_form("/rule/delete", {"id": i})
+            if str(fields.get("id")) != i or "all" in str(action).lower():
+                raise apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; it wasn't deleted")
+            audit.write([i], before={i: rules[i].get("data")})
+            await apix.post_form(action, token, fields)
+        except Exception as e:
+            return with_note(note, writes.stopped(len(ids), lines[n], e, lines[:n]))
+    done = (f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
             "tags they already added stay):\n" + "\n".join(lines))
+    await asyncio.sleep(writes.WRITE_DELAY)
+    try:
+        left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
+    except Exception as e:
+        return note + writes.unchecked(e, "Look with list_rules first.") + "\n\n" + done
+    if left:
+        raise apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete. "
+                               "Asked to delete:\n" + "\n".join(lines))
+    return note + done
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
 async def delete_rules(rule_ids: str, ctx: Context = None) -> str:

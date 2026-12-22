@@ -61,39 +61,38 @@ async def website_delete_transactions(ids, ctx):
         if not go:
             return "🛑 Not confirmed, so nothing was deleted."
 
-    deleted, failed = [], []
+    deleted = []
     for n, t in enumerate(found):
         tid = str(t.get("id"))
         if n:
             await asyncio.sleep(writes.WRITE_DELAY)
+        accepted = False
         try:
             token, action, fields = await apix.get_form("/transaction/delete", {"id": tid})
             if str(fields.get("id")) != tid or str(fields.get("tid", tid)) != tid:
                 raise apix.BuxferError("Buxfer's delete form is for a different transaction; it wasn't deleted")
             audit.write([tid], before=snapshot(t))
             await apix.post_form(action, token, fields)
+            accepted = True
             await asyncio.sleep(writes.WRITE_DELAY)
-            try:
-                await apix.get_form("/transaction/edit", {"id": tid})
-                raise apix.BuxferError("Buxfer still shows it after the delete")
-            except apix.BuxferError as e:
-                if "deleted" not in str(e).lower():
-                    raise
-            deleted.append(lines[n])
-        except (apix.BuxferError, apix.SessionError) as e:
-            failed.append(f"{lines[n]}\n  ❌ {e}")
-            break  # stop at the first surprise: the website may have changed
+            await check_deleted(tid)
+        except Exception as e:  # stop at the first surprise: the website may have changed
+            if accepted:
+                e = f"Buxfer accepted the delete, but it couldn't be confirmed: {e}"
+            return with_note(note, writes.stopped(len(found), lines[n], e, deleted))
+        deleted.append(lines[n])
+    return (f"{note}🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} "
+            "(Buxfer can restore them for 45 days):\n" + "\n".join(deleted))
 
-    text = ""
-    if deleted:
-        text += f"🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} (Buxfer can restore them for 45 days):\n" + "\n".join(deleted)
-    if failed:
-        text = (f"❌ Stopped after deleting {len(deleted)} of {len(found)}, at:\n" + "\n".join(failed)
-                + ("\n\n" if text else "") + text)
-        left = len(found) - len(deleted) - len(failed)
-        if left:
-            text += f"\n\n{left} more were not tried."
-    return with_note(note, text)
+async def check_deleted(tid):
+    """Raise unless Buxfer says the transaction is deleted."""
+    try:
+        await apix.get_form("/transaction/edit", {"id": tid})
+    except apix.BuxferError as e:
+        if "deleted" in str(e).lower():
+            return
+        raise
+    raise apix.BuxferError("Buxfer still shows it after the delete")
 
 @tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
 async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
@@ -245,8 +244,14 @@ async def website_bulk_edit(ids, a, ctx):
     out, bad = [], 0
     for n, t in enumerate(found):
         await asyncio.sleep(apix.PAGE_DELAY)
-        after = await apix.fetch_transaction(str(t.get("id")))
-        url = await writes.read_url(after.get("id")) if "url" in wanted else None
+        try:
+            after = await apix.fetch_transaction(str(t.get("id")))
+            url = await writes.read_url(after.get("id")) if "url" in wanted else None
+        except Exception as e:
+            text = writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.")
+            if out:
+                text += "\n\nChecked:\n" + "\n".join(out)
+            return note + text + date_note(wanted.get("date"))
         diffs = compare(wanted, readback(after, url))
         tags = tag_set(after)
         diffs += [f"⚠️ tag {x!r} wasn't added" for x in add.split(",") if x and x.lower() not in tags]

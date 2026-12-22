@@ -69,6 +69,12 @@ async def split_accounts(fields):
             raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
         return ids
 
+def split_lost(error, was):
+    """The old split is gone and the new one failed: say so, and what the old pieces were."""
+    now = ("the transaction may be whole or split" if isinstance(error, apix.UnsureError)
+           else "the transaction is whole again")
+    return apix.BuxferError(f"The old split was removed, but splitting it again failed, so {now}: {error}{was}")
+
 async def website_set_split(tid, pieces):
     if not 2 <= len(pieces) <= SPLIT_ROWS:
         return f"❌ Error: Give 2 to {SPLIT_ROWS} pieces"
@@ -97,17 +103,21 @@ async def website_set_split(tid, pieces):
                 "(expenses count as negative). Nothing was changed.")
 
     audit.write([top], ["pieces"], before={top: before})
+    was = "\n\nWas:\n" + "\n".join(split_line(*r) for r in before) if before else ""
     note = ""
     if len(rows) < len(before):
         # Buxfer ignores a blank row that holds an existing piece, so it can't drop single pieces:
         # remove the split, then split again
         statuses = {fields.get(f"status-{i}", "0") for i in range(len(before))}
-        await remove_split(top)
+        try:
+            await remove_split(top)
+        except apix.UnsureError as e:
+            raise apix.BuxferError(f"{e}{was}") from None
         await asyncio.sleep(writes.WRITE_DELAY)
         try:
             token, action, fields = await get_split_form(top)
-        except apix.BuxferError as e:
-            raise apix.BuxferError(f"The old split was removed, so the transaction is whole again, but splitting it again failed: {e}")
+        except Exception as e:
+            raise split_lost(e, was) from None
         if split_rows(fields):
             raise apix.BuxferError("Buxfer still shows the old pieces after removing the split; nothing more was changed")
         note = ("\n\nℹ️ Buxfer can't drop single pieces, so the old split was removed and made again: "
@@ -119,19 +129,25 @@ async def website_set_split(tid, pieces):
     for i, (code, amount, desc, tags) in enumerate(rows):
         fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"] = code, amount
         fields[f"desc-{i}"], fields[f"tags-{i}"] = desc, tags
-    await apix.post_form(action, token, fields)
+    try:
+        await apix.post_form(action, token, fields)
+    except Exception as e:
+        if note:
+            raise split_lost(e, was) from None
+        raise
 
     await asyncio.sleep(writes.WRITE_DELAY)
-    _, _, after = await get_split_form(top)
+    try:
+        _, _, after = await get_split_form(top)
+    except Exception as e:
+        return writes.unchecked(e, f"Look at transaction {top} in Buxfer first.") + was + note
     now = split_rows(after)
     got = [(c, f"{float(a):.2f}", d, ",".join(sorted(x.strip().lower() for x in t.split(",") if x.strip())))
            for c, a, d, t, _ in now]
     asked = [(c, a, d, ",".join(sorted(x.lower() for x in t.split(",") if x))) for c, a, d, t in rows]
     head = "✅ Split changed" if before else "✅ Transaction split"
     text = f"{head} (website): {top} {fields['description']}, {want:,.2f}\n" + "\n".join(split_line(*r) for r in now)
-    if before:
-        text += "\n\nWas:\n" + "\n".join(split_line(*r) for r in before)
-    text += note
+    text += was + note
     matches = sorted(got) == sorted(asked)
     audit.done(after={top: now}, matches=matches)
     if not matches:
@@ -177,8 +193,9 @@ async def website_delete_split(tid):
     await asyncio.sleep(writes.WRITE_DELAY)
     try:
         after = await apix.fetch_transaction(tid)
-    except ValueError:
-        return "❌ Buxfer accepted the change, but the transaction still reads as split."
+    except Exception as e:  # a transaction that is still split can't be read either
+        return (writes.unchecked(e, f"It may still be split: look at transaction {tid} in Buxfer first.")
+                + "\n\nPieces before:\n" + "\n".join(split_line(*r) for r in before))
     text = (f"✅ Splits removed (website): the transaction is whole again\n\n{format_transaction(web_txn(after), after)}"
             "\n\nRemoved pieces:\n" + "\n".join(split_line(*r) for r in before))
     audit.done(after={tid: []}, matches=not after.get("isSplit"))

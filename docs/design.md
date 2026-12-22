@@ -162,7 +162,9 @@ Because the public API only supports a small subset of actions users need. Linki
   - The server warns and returns the likely match; the caller decides. No search filter for one-sided transfers: a search by account already returns both sides.
   - Duplicates that a bank sync creates on its own are for the bookkeeping workflow and a person to fix, not the server.
 - **A failure is marked as one.** Every failed call sets MCP's `isError`, with the same plain-language text. A bulk delete that stops part-way is a failure and says what was deleted. A write that Buxfer accepted but that doesn't read back as asked is a warning (⚠️), not an error: an agent that retried it could save it twice.
-- **Never save twice.** If the website session expires between a save and its read-back, the server says so and stops; it doesn't fall back to the public API, which would save it again.
+- **Never save twice.** Once Buxfer has accepted a write, anything that goes wrong while reading it back (an expired session, a timeout) is a warning that says not to send it again and where to look. When Buxfer gives no clear answer to the write itself, the error says it may have gone through. Neither falls back to the public API, which would save it again.
+- **Say what is already gone.** A bulk delete that stops part-way lists what it deleted, and a split that can't be made again says the old one was removed and what its pieces were.
+- **Nothing private in the server's own log.** `httpx` logs request addresses, which can hold the API token or a description, so its logging is limited to warnings.
 - **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
 - **Every write is logged** (see Audit log).
 - **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of lists, even with a date range, until the date is near. A write with such a date says so, and that a keyword search finds it. The read-back after a new one searches by description as well as date.

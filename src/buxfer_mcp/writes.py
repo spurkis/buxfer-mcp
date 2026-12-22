@@ -6,7 +6,7 @@ import os
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, public_api, write_policy
+from . import apix, audit, public_api, write_policy
 from .app import logger
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
@@ -145,6 +145,24 @@ async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
                       "its tool approval alone.\n\n")
     result = await ctx.elicit(heading + "\n" + "\n".join(lines), schema)
     return result.action == "accept" and result.data.confirm, ""
+
+def unchecked(error, look):
+    """The answer when Buxfer accepted a write but reading it back failed. A warning, not a failure:
+    an agent that takes it for a failure would send the write again."""
+    audit.done(matches=False)
+    logger.warning(f"Read-back failed: {type(error).__name__}")
+    return f"⚠️ Buxfer accepted this, but it couldn't be checked: {error}\n\nDon't send it again. {look}"
+
+def stopped(total, line, error, deleted):
+    """The answer when a bulk delete stops part-way. deleted: what was said of the ones already deleted."""
+    count = len(deleted)
+    text = f"❌ Stopped after deleting {count} of {total}, at:\n{line}\n  ❌ {error}"
+    if deleted:
+        text += "\n\n🗑️ Already deleted:\n" + "\n".join(deleted)
+    left = total - count - 1
+    if left:
+        text += f"\n\n{left} more {'was' if left == 1 else 'were'} not tried."
+    return text
 
 def split_refs(text):
     return list(dict.fromkeys(r.strip() for r in str(text).split(",") if r.strip()))

@@ -6,6 +6,7 @@ vic7ord1st/Buxfer-MCP-Server) is kept together in this module, apart from the
 rest of the server.
 """
 import asyncio
+import json
 
 import httpx
 
@@ -62,6 +63,9 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
         params = {}
     params["token"] = token
     
+    # Without a clear answer to a write, it may have been saved
+    unsure = ("; it may have been saved, so check in Buxfer before sending it again" if method.upper() == "POST" else "")
+
     # httpx error messages include the request URL (which carries the token),
     # so never let them propagate verbatim.
     try:
@@ -76,9 +80,12 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
             response.raise_for_status()
             result = response.json()
     except httpx.HTTPStatusError as e:
-        raise ValueError(f"Buxfer API returned HTTP {e.response.status_code} for endpoint '{endpoint}'") from None
+        maybe = unsure if e.response.status_code >= 500 else ""
+        raise ValueError(f"Buxfer API returned HTTP {e.response.status_code} for endpoint '{endpoint}'{maybe}") from None
     except httpx.HTTPError as e:
-        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer endpoint '{endpoint}'") from None
+        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer endpoint '{endpoint}'{unsure}") from None
+    except json.JSONDecodeError:
+        raise ValueError(f"Buxfer endpoint '{endpoint}' returned invalid JSON{unsure}") from None
 
     # Check for API-level errors
     if "response" in result:

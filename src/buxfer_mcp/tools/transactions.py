@@ -300,10 +300,9 @@ async def website_set_transaction(a):
     await apix.post_form(action, token, fields)
     try:
         return await read_saved(tid, wanted, *((before,) if tid else (None, query, existing)))
-    except apix.SessionError:
-        # Never let this reach the public-API fallback, which would save it a second time
-        raise apix.BuxferError("Buxfer accepted the change, but the website session expired before it could be read "
-                               "back. Sign in with sign_in and check it with list_transactions; don't send it again.") from None
+    except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
+        what = f"'{wanted.get('description')}' on {query['startDate']}" if not tid else f"transaction {tid}"
+        return writes.unchecked(e, f"Look for {what} with list_transactions first.") + date_note(wanted.get("date"))
 
 async def read_saved(tid, wanted, before, query=None, existing=()):
     """Read a saved transaction back, and say what was saved and what didn't save as asked."""

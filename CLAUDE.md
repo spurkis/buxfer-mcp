@@ -111,7 +111,7 @@ The server implements comprehensive error handling:
 2. **HTTP Errors**: Catches and reports connection/timeout issues
 3. **API Errors**: Parses Buxfer API error responses
 4. **Parameter Validation**: Validates required parameters
-5. **Graceful Degradation**: Returns user-friendly error messages, starting with ❌ or 🔒 so that `@tool` marks them with `isError`. Start every failure that way, and never a write that Buxfer accepted (⚠️ instead)
+5. **Graceful Degradation**: Returns user-friendly error messages, starting with ❌ or 🔒 so that `@tool` marks them with `isError`. Start every failure that way, and never a write that Buxfer accepted: once a write's POST is answered `OK`, catch every read-back failure and return `writes.unchecked` (⚠️). A POST without a clear answer raises `apix.UnsureError`
 
 ### Response Formatting
 

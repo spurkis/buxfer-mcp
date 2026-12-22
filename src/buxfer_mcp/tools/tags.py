@@ -5,7 +5,7 @@ from mcp.server.mcpserver import Context
 
 from .. import apix, audit, credentials, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..website import website_or_public, with_source
+from ..website import website_or_public, with_note, with_source
 from ..writes import DELETE_MAX, confirm_items, split_refs
 
 def format_tag(tag):
@@ -86,10 +86,12 @@ async def website_save_tag(name, tag_id, new_name):
         audit.write([tag.get("id")], ["name"], before={str(tag.get("id")): old}, action="edit")
         await apix.post_form(action, token, fields)
         await asyncio.sleep(writes.WRITE_DELAY)
-        by_name, _ = await tags_by_name()
-        got = by_name.get(new.lower())
-        if not got or str(got.get("id")) != str(tag.get("id")):
-            raise apix.BuxferError(f"Buxfer accepted the change, but no tag '{new}' with id {tag.get('id')} reads back")
+        try:
+            got = (await tags_by_name())[0].get(new.lower())
+            if not got or str(got.get("id")) != str(tag.get("id")):
+                raise apix.BuxferError(f"no tag '{new}' with id {tag.get('id')} reads back.")
+        except Exception as e:
+            return writes.unchecked(e, f"Look for tag {tag.get('id')} with list_tags first.")
         audit.done(after={str(got.get("id")): got.get("name")})
         return f"✅ Renamed tag '{old}' to '{got.get('name')}' (ID {got.get('id')}). Its transactions, rules and budgets follow it."
     path = tag_path(name)
@@ -105,10 +107,12 @@ async def website_save_tag(name, tag_id, new_name):
     audit.write(fields=["name"], action="create")
     await apix.post_form(action, token, fields)
     await asyncio.sleep(writes.WRITE_DELAY)
-    by_name, _ = await tags_by_name()
-    got = by_name.get(path.lower())
-    if not got:
-        raise apix.BuxferError(f"Buxfer accepted the new tag, but '{path}' doesn't read back")
+    try:
+        got = (await tags_by_name())[0].get(path.lower())
+        if not got:
+            raise apix.BuxferError(f"'{path}' doesn't read back.")
+    except Exception as e:
+        return writes.unchecked(e, f"Look for '{path}' with list_tags first.")
     audit.done([got.get("id")], after={str(got.get("id")): got.get("name")})
     return f"✅ Created tag '{got.get('name')}' (ID {got.get('id')})."
 
@@ -148,22 +152,30 @@ async def website_delete_tags(refs, ctx):
     found.sort(key=lambda t: -str(t.get("name", "")).count(" / "))
     deleted = []
     for n, t in enumerate(found):
+        line = f"• {t.get('name')} (ID {t.get('id')})"
         if n:
             await asyncio.sleep(writes.WRITE_DELAY)
-        token, action, fields = await apix.get_form("/tag/delete", {"id": t.get("id")})
-        if str(fields.get("id")) != str(t.get("id")):
-            raise apix.BuxferError(f"Buxfer's delete form is for a different tag; stopped before '{t.get('name')}'"
-                                          + (f" (deleted: {', '.join(deleted)})" if deleted else ""))
-        audit.write([t.get("id")], before={str(t.get("id")): t.get("name")})
-        await apix.post_form(action, token, fields)
-        deleted.append(str(t.get("name")))
+        try:
+            token, action, fields = await apix.get_form("/tag/delete", {"id": t.get("id")})
+            if str(fields.get("id")) != str(t.get("id")):
+                raise apix.BuxferError("Buxfer's delete form is for a different tag; this one wasn't deleted")
+            audit.write([t.get("id")], before={str(t.get("id")): t.get("name")})
+            await apix.post_form(action, token, fields)
+        except Exception as e:
+            return with_note(note, writes.stopped(len(found), line, e, deleted))
+        deleted.append(line)
+    done = (f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
+            "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
     await asyncio.sleep(writes.WRITE_DELAY)
-    _, after = await tags_by_name()
+    try:
+        _, after = await tags_by_name()
+    except Exception as e:
+        return note + writes.unchecked(e, "Look with list_tags first.") + "\n\n" + done
     left = [t.get("name") for t in after if str(t.get("id")) in ids]
     if left:
-        raise apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete")
-    return (note + f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
-            "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
+        raise apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete. Asked to delete:\n"
+                               + "\n".join(lines))
+    return note + done
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: str, ctx: Context = None) -> str:
