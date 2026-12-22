@@ -242,6 +242,8 @@ Once installed, you can interact with your Buxfer data using natural language in
 .venv/bin/python -m pytest tests/ -v
 ```
 
+The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfer_mcp/tools/`. `buxfer_server.py` at the root only starts the server; `CLAUDE.md` describes the layout.
+
 ## Technical Details
 
 -   **Language**: Python 3.11+

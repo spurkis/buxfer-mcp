@@ -11,9 +11,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
+from buxfer_mcp import apix, credentials, public_api, tools
 
 
 def run(coro):
@@ -97,8 +95,8 @@ def _resp(status, body, content_type="application/json; charset=utf-8"):
 
 def test_apix_without_session_raises_session_error():
     with patch.object(credentials, "get_session", return_value=""):
-        with pytest.raises(buxfer_apix.SessionError):
-            run(buxfer_apix.apix_get("rules"))
+        with pytest.raises(apix.SessionError):
+            run(apix.apix_get("rules"))
 
 
 @pytest.mark.parametrize("response", [
@@ -110,8 +108,8 @@ def test_apix_without_session_raises_session_error():
 def test_apix_expired_session(response):
     with patch.object(credentials, "get_session", return_value="sid=secret-cookie"), \
          patch("httpx.AsyncClient", return_value=_client_returning(response)):
-        with pytest.raises(buxfer_apix.SessionError) as ei:
-            run(buxfer_apix.apix_get("rules"))
+        with pytest.raises(apix.SessionError) as ei:
+            run(apix.apix_get("rules"))
     assert "secret-cookie" not in str(ei.value)
 
 
@@ -120,7 +118,7 @@ def test_apix_other_error_is_not_a_session_error():
     with patch.object(credentials, "get_session", return_value="sid=x"), \
          patch("httpx.AsyncClient", return_value=_client_returning(response)):
         with pytest.raises(ValueError):
-            run(buxfer_apix.apix_get("transaction", {"id": 1}))
+            run(apix.apix_get("transaction", {"id": 1}))
 
 
 def test_apix_network_error_hides_cookie():
@@ -130,7 +128,7 @@ def test_apix_network_error_hides_cookie():
     with patch.object(credentials, "get_session", return_value="sid=secret-cookie"), \
          patch("httpx.AsyncClient", return_value=client):
         with pytest.raises(ValueError) as ei:
-            run(buxfer_apix.apix_get("rules"))
+            run(apix.apix_get("rules"))
     assert "secret-cookie" not in str(ei.value)
 
 
@@ -139,8 +137,8 @@ def test_fetch_rules_pages_until_total():
         {"items": [{"id": 1}, {"id": 2}], "numTotalItems": 3},
         {"items": [{"id": 3}], "numTotalItems": 3},
     ]
-    with patch.object(buxfer_apix, "apix_get", AsyncMock(side_effect=pages)) as get:
-        rules = run(buxfer_apix.fetch_rules())
+    with patch.object(apix, "apix_get", AsyncMock(side_effect=pages)) as get:
+        rules = run(apix.fetch_rules())
     assert [r["id"] for r in rules] == [1, 2, 3]
     assert get.call_args_list[1].args[1] == {"navStart": 3}
 
@@ -160,8 +158,8 @@ RULES = [
 
 
 def test_tx_rules_formats_and_searches():
-    with patch.object(buxfer_apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(buxfer_server.list_rules(search="acme"))
+    with patch.object(apix, "fetch_rules", AsyncMock(return_value=RULES)):
+        out = run(tools.rules.list_rules(search="acme"))
     assert "1 of 2" in out
     assert 'description phrase "Acme Power" AND account equal "Everyday Chequing"' in out
     assert 'tag_add "Home / Utilities / Electricity"' in out
@@ -169,14 +167,14 @@ def test_tx_rules_formats_and_searches():
 
 
 def test_tx_rules_action_without_display_value():
-    with patch.object(buxfer_apix, "fetch_rules", AsyncMock(return_value=RULES)):
-        out = run(buxfer_server.list_rules(search="gas co"))
+    with patch.object(apix, "fetch_rules", AsyncMock(return_value=RULES)):
+        out = run(tools.rules.list_rules(search="gas co"))
     assert 'tag_add "Cottage / Utilities / Gas"' in out
 
 
 def test_tx_rules_without_session_says_how_to_sign_in():
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.list_rules())
+        out = run(tools.rules.list_rules())
     assert "sign_in" in out
 
 
@@ -189,16 +187,16 @@ LISTING = {"response": {"numTransactions": 1, "transactions": [
 
 def test_transactions_work_without_session():
     with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(buxfer_server.list_transactions())
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
+        out = run(tools.transactions.list_transactions())
     assert "Acme Power Co" in out
     assert "sign_in" not in out
 
 
 def test_transaction_details_without_session_still_list():
     with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(buxfer_server.list_transactions(details=True))
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Acme Power Co" in out
     assert "sign_in" in out
 
@@ -206,18 +204,18 @@ def test_transaction_details_without_session_still_list():
 def test_transaction_details_show_memo_and_flags():
     detail = {"id": 7, "memo": "https://drive.google.com/file/d/abc/view", "currency": None,
               "isSplit": True, "hasAttachment": False}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(buxfer_apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = run(buxfer_server.list_transactions(details=True))
+    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
+         patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Memo: https://drive.google.com/file/d/abc/view" in out
     assert "Flags: split" in out
     assert "Currency" not in out
 
 
 def test_transaction_details_partial_failure():
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(buxfer_apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
-        out = run(buxfer_server.list_transactions(details=True))
+    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
+         patch.object(apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
+        out = run(tools.transactions.list_transactions(details=True))
     assert "Acme Power Co" in out
     assert "Details unavailable for 1" in out
 
@@ -227,7 +225,7 @@ def test_transaction_details_partial_failure():
 def test_set_session_clear():
     kr = FakeKeyring({("buxfer-mcp", "web-session"): "a=1"})
     with patch.object(credentials, "keyring", kr):
-        out = run(buxfer_server.sign_in(clear=True))
+        out = run(tools.sign_in.sign_in(clear=True))
     assert "removed" in out
     assert kr.store == {}
 
@@ -235,51 +233,51 @@ def test_set_session_clear():
 def test_set_session_already_signed_in_skips_window():
     login = AsyncMock()
     with patch.object(credentials, "get_session", return_value="a=1"), \
-         patch.object(buxfer_apix, "session_user", AsyncMock(return_value=123)), \
-         patch.object(buxfer_server, "run_login_script", login), \
-         patch.object(buxfer_server, "token_status", AsyncMock(return_value="token ok")):
-        out = run(buxfer_server.sign_in())
+         patch.object(apix, "session_user", AsyncMock(return_value=123)), \
+         patch.object(tools.sign_in, "run_login_script", login), \
+         patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
+        out = run(tools.sign_in.sign_in())
     assert "Already signed in" in out
     login.assert_not_called()
 
 
 def test_set_session_expired_opens_window():
     with patch.object(credentials, "get_session", return_value="a=1"), \
-         patch.object(buxfer_apix, "session_user", AsyncMock(side_effect=buxfer_apix.SessionError("x"))), \
-         patch.object(buxfer_server, "run_login_script", AsyncMock(return_value=(True, "Signed in"))), \
-         patch.object(buxfer_server, "token_status", AsyncMock(return_value="token ok")):
-        out = run(buxfer_server.sign_in())
+         patch.object(apix, "session_user", AsyncMock(side_effect=apix.SessionError("x"))), \
+         patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in"))), \
+         patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
+        out = run(tools.sign_in.sign_in())
     assert out.startswith("✅ Signed in\n")
 
 
 def test_run_login_script_parses_last_line(tmp_path):
     script = tmp_path / "fake_login.py"
     script.write_text('print("noise")\nprint(\'{"ok": false, "message": "closed"}\')\n')
-    with patch.object(buxfer_server, "LOGIN_SCRIPT", str(script)):
-        assert run(buxfer_server.run_login_script()) == (False, "closed")
+    with patch.object(tools.sign_in, "LOGIN_SCRIPT", str(script)):
+        assert run(tools.sign_in.run_login_script()) == (False, "closed")
 
 
 def test_run_login_script_crash(tmp_path):
     script = tmp_path / "fake_login.py"
     script.write_text("import sys; sys.exit(3)\n")
-    with patch.object(buxfer_server, "LOGIN_SCRIPT", str(script)):
-        ok, message = run(buxfer_server.run_login_script())
+    with patch.object(tools.sign_in, "LOGIN_SCRIPT", str(script)):
+        ok, message = run(tools.sign_in.run_login_script())
     assert not ok and "exit code 3" in message
 
 
 def test_raw_with_details_adds_details_key():
     detail = {"id": 7, "memo": "note", "currency": None, "isSplit": False, "account": {"id": 1}, "__ts": 1}
-    with patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(buxfer_apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = json.loads(run(buxfer_server.list_transactions(raw=True, details=True)))
+    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
+         patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
+        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
     d = out["transactions"][0]["details"]
     assert d["memo"] == "note" and "account" not in d and "__ts" not in d
 
 
 def test_raw_with_details_without_session_keeps_raw_output():
     with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = json.loads(run(buxfer_server.list_transactions(raw=True, details=True)))
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
+        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
     assert "details" not in out["transactions"][0]
     assert "sign_in" in out["detailsNote"]
 
@@ -287,38 +285,38 @@ def test_raw_with_details_without_session_keeps_raw_output():
 # === sign-in also reports the API token ===
 
 def _signed_in():
-    return patch.object(buxfer_server, "run_login_script", AsyncMock(return_value=(True, "Signed in")))
+    return patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in")))
 
 
 def test_set_session_reports_missing_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value=""), \
          patch.object(credentials, "get_token", return_value=""):
-        out = run(buxfer_server.sign_in())
+        out = run(tools.sign_in.sign_in())
     assert "No Buxfer API token" in out
 
 
 def test_set_session_reports_keyring_token_ok():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={"response": {"tags": []}})):
-        out = run(buxfer_server.sign_in())
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"tags": []}})):
+        out = run(tools.sign_in.sign_in())
     assert "API token OK (from the OS keyring)" in out
 
 
 def test_set_session_reports_plain_text_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="config"), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={})):
-        out = run(buxfer_server.sign_in())
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={})):
+        out = run(tools.sign_in.sign_in())
     assert "plain text" in out
 
 
 def test_set_session_reports_refused_token():
     with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(side_effect=ValueError("ERROR: bad token"))):
-        out = run(buxfer_server.sign_in())
+         patch.object(public_api, "make_buxfer_request", AsyncMock(side_effect=ValueError("ERROR: bad token"))):
+        out = run(tools.sign_in.sign_in())
     assert "refused" in out and "bad token" not in out
 
 
@@ -349,7 +347,7 @@ def test_token_read_on_every_request():
     with patch.object(credentials, "keyring", kr), patch.dict(os.environ, {}, clear=True), \
          patch("httpx.AsyncClient", return_value=Client()):
         with pytest.raises(ValueError):
-            run(buxfer_server.make_buxfer_request("GET", "tags"))
+            run(public_api.make_buxfer_request("GET", "tags"))
         kr.set_password("buxfer-mcp", "api-token", "new-token")
-        run(buxfer_server.make_buxfer_request("GET", "tags"))
+        run(public_api.make_buxfer_request("GET", "tags"))
     assert seen == ["new-token"]

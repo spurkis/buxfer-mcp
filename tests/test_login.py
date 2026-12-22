@@ -8,8 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import buxfer_login
-import default_browser
+from buxfer_mcp import login, default_browser
 
 
 # === default browser detection ===
@@ -72,20 +71,20 @@ def _playwright(fail_names):
 
 def test_launch_prefers_playwright_chromium():
     with patch.object(default_browser, "chromium_default_browser", return_value="/Apps/Brave"):
-        browser, name, skipped = buxfer_login.launch(_playwright(set()))
+        browser, name, skipped = login.launch(_playwright(set()))
     assert (browser, name, skipped) == ("bundled", "Playwright Chromium", [])
 
 
 def test_launch_uses_default_browser_without_playwright_chromium():
     with patch.object(default_browser, "chromium_default_browser", return_value="/Apps/Brave"):
-        browser, name, skipped = buxfer_login.launch(_playwright({"bundled"}))
+        browser, name, skipped = login.launch(_playwright({"bundled"}))
     assert (browser, name) == ("/Apps/Brave", "default browser (/Apps/Brave)")
     assert skipped[0].startswith("Playwright Chromium: RuntimeError: bundled missing")
 
 
 def test_launch_falls_back_in_order():
     with patch.object(default_browser, "chromium_default_browser", return_value=None):
-        browser, name, skipped = buxfer_login.launch(_playwright({"bundled", "chrome"}))
+        browser, name, skipped = login.launch(_playwright({"bundled", "chrome"}))
     assert (browser, name) == ("msedge", "Edge")
     assert skipped[0] == "default browser: not Chromium-based or not found"
 
@@ -93,7 +92,7 @@ def test_launch_falls_back_in_order():
 def test_launch_reports_every_reason():
     with patch.object(default_browser, "chromium_default_browser", return_value="/Apps/Brave"):
         with pytest.raises(RuntimeError) as ei:
-            buxfer_login.launch(_playwright({"/Apps/Brave", "chrome", "msedge", "bundled"}))
+            login.launch(_playwright({"/Apps/Brave", "chrome", "msedge", "bundled"}))
     msg = str(ei.value)
     assert "default browser (/Apps/Brave): RuntimeError: /Apps/Brave missing" in msg
     assert "Playwright Chromium" in msg and "more detail" not in msg

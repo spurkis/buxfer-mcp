@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import credentials
+from buxfer_mcp import credentials
 
 
 @pytest.fixture(autouse=True)

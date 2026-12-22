@@ -3,18 +3,21 @@
 website session in the OS keyring.
 
 Run by the sign_in tool as a separate process; can also be run by hand:
-    python buxfer_login.py
+    python src/buxfer_mcp/login.py
 
 The person types into Buxfer's own page. This script never reads the password;
 it reads only the cookies Buxfer sets after sign-in, and writes them to the
 keyring (never to stdout or a file). The last line of stdout is a JSON status.
 """
 import json
+import os
 import sys
 import time
 
-import credentials
-import default_browser
+if not __package__:  # run by path (as sign_in does): make the package importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from buxfer_mcp import credentials, default_browser
 
 LOGIN_URL = "https://www.buxfer.com/login"
 SESSION_URL = "https://www.buxfer.com/apix/session"

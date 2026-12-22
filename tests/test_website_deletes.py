@@ -10,9 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
+from buxfer_mcp import apix, credentials, writes, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -44,7 +42,7 @@ class Site:
         if path == "/transaction/delete":
             return "tok", "/w/transaction/delete", {"id": self.delete_form_id or tid, "tid": self.delete_form_id or tid}
         if tid in self.deleted and not self.still_there:
-            raise buxfer_apix.BuxferError("This transaction can not be edited because it has been deleted.")
+            raise apix.BuxferError("This transaction can not be edited because it has been deleted.")
         return "tok", "/w/transaction/add", {"parentTid": tid}
 
     async def post_form(self, action, token, fields):
@@ -54,11 +52,11 @@ class Site:
 
     def patches(self):
         return [patch.object(credentials, "get_session", return_value="s=1"),
-                patch.object(buxfer_apix, "fetch_transaction", self.fetch_transaction),
-                patch.object(buxfer_apix, "get_form", self.get_form),
-                patch.object(buxfer_apix, "post_form", self.post_form),
-                patch.object(buxfer_apix, "PAGE_DELAY", 0),
-                patch.object(buxfer_server, "WRITE_DELAY", 0)]
+                patch.object(apix, "fetch_transaction", self.fetch_transaction),
+                patch.object(apix, "get_form", self.get_form),
+                patch.object(apix, "post_form", self.post_form),
+                patch.object(apix, "PAGE_DELAY", 0),
+                patch.object(writes, "WRITE_DELAY", 0)]
 
 
 def call(site, ids, ctx=None):
@@ -66,7 +64,7 @@ def call(site, ids, ctx=None):
     for p in ps:
         p.start()
     try:
-        return run(buxfer_server.delete_transactions(ids, ctx))
+        return run(tools.bulk.delete_transactions(ids, ctx))
     finally:
         for p in reversed(ps):
             p.stop()
@@ -155,9 +153,9 @@ def test_read_back_catches_a_delete_that_did_not_happen():
 @pytest.mark.parametrize("ids, msg", [("", "at least one"), ("7,abc", "isn't a transaction id"),
                                       (",".join(str(i) for i in range(51)), "At most 50")])
 def test_bad_ids(ids, msg):
-    assert msg in run(buxfer_server.delete_transactions(ids))
+    assert msg in run(tools.bulk.delete_transactions(ids))
 
 
 def test_needs_the_website():
     with patch.object(credentials, "get_session", return_value=None):
-        assert run(buxfer_server.delete_transactions("7")).startswith("🔒")
+        assert run(tools.bulk.delete_transactions("7")).startswith("🔒")

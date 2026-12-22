@@ -10,10 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-import buxfer_apix
-import buxfer_server
-import credentials
-import write_policy
+from buxfer_mcp import apix, server, credentials, write_policy, public_api, writes, tools
 
 
 def run(coro):
@@ -110,7 +107,7 @@ FORM_HTML = """<form action="/w/transaction/add" method="post">
 
 
 def test_parse_form():
-    action, fields = buxfer_apix.parse_form(FORM_HTML)
+    action, fields = apix.parse_form(FORM_HTML)
     assert action == "/w/transaction/add"
     assert fields["description"] == "Old & desc" and fields["memo"] == "old memo"
     assert fields["isEvenSplit"] == "on" and "unticked" not in fields and "nope" not in fields
@@ -126,14 +123,14 @@ def web_txn(i=7, **extra):
 
 
 class FakeSite:
-    """Stands in for buxfer_apix's website calls and records what was posted."""
+    """Stands in for apix's website calls and records what was posted."""
 
     def __init__(self, before, after, form=FORM_HTML, listing=None):
         self.before, self.after, self.form, self.posted = before, after, form, None
         self.listing = listing or [[], []]
 
     def patches(self):
-        _, fields = buxfer_apix.parse_form(self.form)
+        _, fields = apix.parse_form(self.form)
 
         async def get_form(path, params=None):
             return "tok", "/w/transaction/add", dict(fields)
@@ -145,11 +142,11 @@ class FakeSite:
         fetch_tx = AsyncMock(side_effect=[self.before, self.after] if self.before else [self.after])
         listings = iter(self.listing)
         return [patch.object(credentials, "get_session", return_value="s=1"),
-                patch.object(buxfer_apix, "get_form", get_form),
-                patch.object(buxfer_apix, "post_form", post_form),
-                patch.object(buxfer_apix, "fetch_transaction", fetch_tx),
-                patch.object(buxfer_apix, "fetch_transactions", AsyncMock(side_effect=lambda *a, **k: (next(listings), False))),
-                patch.object(buxfer_apix, "fetch_items", AsyncMock(return_value=[
+                patch.object(apix, "get_form", get_form),
+                patch.object(apix, "post_form", post_form),
+                patch.object(apix, "fetch_transaction", fetch_tx),
+                patch.object(apix, "fetch_transactions", AsyncMock(side_effect=lambda *a, **k: (next(listings), False))),
+                patch.object(apix, "fetch_items", AsyncMock(return_value=[
                     {"id": 1, "name": "Groceries"}, {"id": 2, "name": "Home / Repairs"}]))]
 
 
@@ -158,7 +155,7 @@ def call(site, **kwargs):
     for p in ps:
         p.start()
     try:
-        return run(buxfer_server.save_transaction(**kwargs))
+        return run(tools.transactions.save_transaction(**kwargs))
     finally:
         for p in reversed(ps):
             p.stop()
@@ -241,7 +238,7 @@ def test_create_finds_the_new_transaction(policy):
     policy("on", "11")
     new = web_txn(i=8, description="New thing", memo="m", tagNames=["Home / Repairs"], totalAmount=12.5)
     site = FakeSite(None, new, listing=[[web_txn()], [web_txn(), new]])
-    with patch.object(buxfer_server, "read_url", AsyncMock(return_value="https://example.com/r")):
+    with patch.object(writes, "read_url", AsyncMock(return_value="https://example.com/r")):
         out = call(site, description="New thing", amount="12.50", account_id="11", tags="home / repairs",
                    memo="m", url="https://example.com/r", date="2026-12-19")
     p = site.posted
@@ -255,7 +252,7 @@ def test_create_income_puts_account_on_the_to_side(policy):
     policy("on", "11")
     new = web_txn(i=8, description="Rent", transactionType="income")
     site = FakeSite(None, new, listing=[[], [new]])
-    with patch.object(buxfer_server, "read_url", AsyncMock(return_value="")):
+    with patch.object(writes, "read_url", AsyncMock(return_value="")):
         call(site, description="Rent", amount="4", account_id="11", transaction_type="income")
     assert site.posted["toAccountId"] == "11" and site.posted["fromAccountId"] == "" and site.posted["transType"] == "4"
 
@@ -279,19 +276,19 @@ def test_create_requires_fields(policy):
 def test_public_fallback_refuses_website_only_fields(policy):
     policy("on", "all")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.save_transaction(transaction_id="7", memo="x"))
+        out = run(tools.transactions.save_transaction(transaction_id="7", memo="x"))
     assert out.startswith("🔒") and "memo" in out
 
 
 def test_public_fallback_edit_needs_all_accounts(policy):
     policy("on", "11")
     with patch.object(credentials, "get_session", return_value=""):
-        out = run(buxfer_server.save_transaction(transaction_id="7", description="x"))
+        out = run(tools.transactions.save_transaction(transaction_id="7", description="x"))
     assert out.startswith("🔒")
 
 
 def test_write_tool_is_marked_destructive():
-    tools = {t.name: t for t in run(buxfer_server.mcp.list_tools())}
+    tools = {t.name: t for t in run(server.mcp.list_tools())}
     hints = tools["save_transaction"].annotations
     assert hints.destructive_hint and not hints.read_only_hint
 
@@ -305,11 +302,11 @@ def test_policy_by_account_name_pattern(policy):
         policy("on", pattern)
         site = FakeSite(web_txn(), web_txn(memo="m"))
         ps = site.patches()[:-1] + [patch.object(
-            buxfer_apix, "fetch_items", AsyncMock(side_effect=lambda path, *a, **k: items[path]))]
+            apix, "fetch_items", AsyncMock(side_effect=lambda path, *a, **k: items[path]))]
         for p in ps:
             p.start()
         try:
-            return site, run(buxfer_server.save_transaction(transaction_id="7", memo="m"))
+            return site, run(tools.transactions.save_transaction(transaction_id="7", memo="m"))
         finally:
             for p in reversed(ps):
                 p.stop()
@@ -322,8 +319,8 @@ def test_policy_by_account_name_pattern(policy):
 
 def test_public_fallback_checks_account_name(policy):
     policy("on", "Loan *")
-    with patch.object(buxfer_server, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
-         patch.object(buxfer_server, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
-        assert "✅ ok" in run(buxfer_server.save_transaction(description="d", amount="1", account_name="loan home"))
-        out = run(buxfer_server.save_transaction(description="d", amount="1", account_name="Everyday"))
+    with patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
+         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
+        assert "✅ ok" in run(tools.transactions.save_transaction(description="d", amount="1", account_name="loan home"))
+        out = run(tools.transactions.save_transaction(description="d", amount="1", account_name="Everyday"))
     assert "'Everyday' aren't allowed" in out
