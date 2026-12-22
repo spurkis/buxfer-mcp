@@ -64,7 +64,7 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
     params["token"] = token
     
     # Without a clear answer to a write, it may have been saved
-    unsure = ("; it may have been saved, so check in Buxfer before sending it again" if method.upper() == "POST" else "")
+    unsure = ("; it may have been saved, so check in Buxfer before sending it again (a list by date can leave out future transactions)" if method.upper() == "POST" else "")
 
     # httpx error messages include the request URL (which carries the token),
     # so never let them propagate verbatim.

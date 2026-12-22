@@ -306,6 +306,44 @@ def test_the_real_waits_outlast_the_lag():
     assert REAL_WAITS[0] == 0 and 3 <= sum(REAL_WAITS) <= 10  # the lag was under a second
 
 
+def test_a_transaction_saved_elsewhere_is_not_taken_for_the_new_one(log):
+    """One with the same description, saved just before from elsewhere, turns up in the search first."""
+    posts, patches = far_site([], lag=2)
+    fetch = patches[1].new
+
+    async def fetch_transactions(params, limit, start=1):
+        found, more = await fetch(params, limit, start)
+        other = [txn(8, description="Sample plan", date=ahead(9), totalAmount=99),
+                 txn(7, description="Sample plan", date=ahead(8))]
+        return (found + other if posts and "keywords" in params else found), more
+    patches[1] = patch.object(apix, "fetch_transactions", fetch_transactions)
+    text, _ = create(patches, 9)
+    assert text.startswith("✅") and "ID: 9" in text and log()[0]["ids"] == ["9"]
+
+
+@pytest.mark.parametrize("days, saved", [(-5, True), (0, True), (1, False), (60, False)])
+def test_a_description_buxfer_cannot_search_for(days, saved):
+    posts, patches = far_site([])
+    fetch = patches[1].new
+
+    async def fetch_transactions(params, limit, start=1):
+        if "keywords" in params:
+            raise ValueError("Buxfer /apix/transactions returned an error (HTTP 400)")
+        return await fetch(params, limit, start)
+    patches[1] = patch.object(apix, "fetch_transactions", fetch_transactions)
+    text, is_error = create(patches, days, "--- !!!")
+    if saved:
+        assert "ID: 9" in text and len(posts) == 1
+    else:
+        assert is_error and "nothing was saved" in text and posts == []
+
+
+def test_a_date_written_loosely_is_still_matched():
+    _, patches = far_site([])
+    text, _ = call("save_transaction", {"description": "Sample plan", "amount": "4", "account_id": "11", "date": " 2026-1-5 "}, patches)
+    assert "ID: 9" in text and "⚠️" not in text
+
+
 def test_create_with_an_accent_and_two_spaces_is_found():
     _, patches = far_site([], lag=1)
     text, _ = create(patches, 60, "Café  & test")

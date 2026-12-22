@@ -94,6 +94,15 @@ def test_create_without_a_clear_answer_says_it_may_be_saved(log, how):
     assert log()[0]["result"] == "error"
 
 
+@pytest.mark.parametrize("fail_on", ["post", "list"])
+@pytest.mark.parametrize("days", [1, 10, 30])
+def test_advice_after_a_create_is_to_search_by_keyword(fail_on, days):
+    """A list by date leaves future rows out, so an agent that only tried that would save it again."""
+    text, _ = Buxfer(fail_on, "timeout").create(days)
+    assert f"keywords 'Private words', start_date and end_date {ahead(days)}" in text
+    assert "a list by date alone leaves out future transactions" in text
+
+
 @pytest.mark.parametrize("how", ["timeout", "bad gateway"])
 def test_public_api_write_without_a_clear_answer_says_it_may_be_saved(how):
     site = Buxfer(None, how)
