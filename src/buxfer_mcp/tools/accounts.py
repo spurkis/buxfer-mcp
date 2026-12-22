@@ -1,6 +1,6 @@
 """Accounts: list_accounts."""
 from .. import apix, public_api
-from ..app import READ_ONLY, logger, mcp
+from ..app import READ_ONLY, logger, tool
 from ..formatting import fmt_amount
 from ..website import website_or_public
 
@@ -25,7 +25,7 @@ async def web_accounts():
     return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
             "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
 
-@mcp.tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
+@tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
 async def list_accounts() -> str:
     """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
     logger.info("Fetching accounts list")

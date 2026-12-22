@@ -137,10 +137,23 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | `BUXFER_WRITES` | which kinds of write are on: `on` (or `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` or unset: none | off |
 | `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them | every account |
 | `BUXFER_WRITE_TAGS` | the tags tag writes, budgets and rules may create, change, delete or add, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
+| `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
+| `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
+| `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
 
 `BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test *"`, `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
 
 Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
+
+### The log of writes
+
+Every write sent to Buxfer is logged on your computer, one line each: the time, the tool, the ids, the names of the fields changed and the result. It holds no amounts, descriptions, memos or tags unless you set `BUXFER_AUDIT_LOG_VALUES`, and never a password, session or token. There is one file per month, such as `writes-2026-12.jsonl`, in:
+
+- macOS: `~/Library/Logs/buxfer-mcp/`
+- Windows: `%LOCALAPPDATA%\buxfer-mcp\Logs\`
+- Linux: `~/.local/state/buxfer-mcp/log/`
+
+`sign_in` also says where it is. The server never deletes these files. To turn the log off, set `"BUXFER_AUDIT_LOG": "off"`.
 
 ### Updating
 
@@ -233,6 +246,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **Token Safety**: Your Buxfer token and website session are sensitive. Never share them or commit them to version control.
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
+-   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
 
 ## Running Tests

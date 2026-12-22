@@ -4,7 +4,7 @@ How the server is tested: unit tests that never touch Buxfer, and live tests of 
 
 ## Unit tests
 
-Run them as the README says (`python -m pytest tests/`). They never call Buxfer: each test fakes Buxfer's replies, and `tests/conftest.py` keeps the real keyring, session and write settings away, so a signed-in machine is safe. Fakes use made-up ids and names only.
+Run them as the README says (`python -m pytest tests/`). They never call Buxfer: each test fakes Buxfer's replies, and `tests/conftest.py` keeps the real keyring, session, write settings and audit log away, so a signed-in machine is safe. Fakes use made-up ids and names only.
 
 The fakes should copy what Buxfer really does, and cover at least:
 

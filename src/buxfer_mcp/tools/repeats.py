@@ -1,6 +1,6 @@
 """Repeating transactions: list_repeats."""
 from .. import apix
-from ..app import READ_ONLY, logger, mcp
+from ..app import READ_ONLY, logger, tool
 from ..formatting import fmt_amount
 
 def format_repeat(r):
@@ -21,7 +21,7 @@ def format_repeat(r):
         text += f"\n  Tags: {tags}"
     return text
 
-@mcp.tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
+@tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
 async def list_repeats(search: str = "") -> str:
     """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from sign_in."""
     logger.info("Fetching repeating transactions")

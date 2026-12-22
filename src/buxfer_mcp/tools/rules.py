@@ -6,8 +6,8 @@ import re
 from mcp.server.mcpserver import Context
 from pydantic import BaseModel, Field
 
-from .. import apix, credentials, write_policy, writes
-from ..app import READ_ONLY, WRITE, logger, mcp
+from .. import apix, audit, credentials, write_policy, writes
+from ..app import READ_ONLY, WRITE, logger, tool
 from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_source
 from ..writes import DELETE_MAX, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
 
@@ -35,7 +35,7 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
-@mcp.tool(name="list_rules", title="List rules", annotations=READ_ONLY)
+@tool(name="list_rules", title="List rules", annotations=READ_ONLY)
 async def list_rules(search: str = "") -> str:
     """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from sign_in."""
     logger.info("Fetching rules")
@@ -183,6 +183,8 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     fields.update(new)
     if apply_to_past:
         fields["applyRule"] = "on"
+    audit.write([rule_id] if rule_id else [], ["filters", "actions"], before={rule_id: old.get("data")} if old else None,
+                action="edit" if old else "create", apply_to_past=bool(apply_to_past))
     await apix.post_form(action, token, fields)
     await asyncio.sleep(writes.WRITE_DELAY)
     after = await apix.fetch_rules()
@@ -195,13 +197,15 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     if not got:
         raise apix.BuxferError("Buxfer accepted the rule, but it doesn't read back as expected; check list_rules")
     data = got.get("data") or {}
-    if len(data.get("filters") or []) != len(filters) or len(data.get("actions") or []) != len(actions):
+    matches = (len(data.get("filters") or []), len(data.get("actions") or [])) == (len(filters), len(actions))
+    audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches)
+    if not matches:
         return "⚠️ Saved, but the rule reads back differently:\n" + format_rule(got)
     verb = "Replaced" if rule_id else "Created"
     past = " It was also applied to past transactions." if apply_to_past else ""
     return f"✅ {verb} rule {got.get('id')}.{past}\n" + format_rule(got)
 
-@mcp.tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
+@tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
 async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
     """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination. apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a rule")
@@ -238,6 +242,7 @@ async def website_delete_rules(ids, ctx):
         token, action, fields = await apix.get_form("/rule/delete", {"id": i})
         if str(fields.get("id")) != i or "all" in str(action).lower():
             raise apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; stopped")
+        audit.write([i], before={i: rules[i].get("data")})
         await apix.post_form(action, token, fields)
     await asyncio.sleep(writes.WRITE_DELAY)
     left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
@@ -246,9 +251,9 @@ async def website_delete_rules(ids, ctx):
     return (note + f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
             "tags they already added stay):\n" + "\n".join(lines))
 
-@mcp.tool(name="delete_rules", title="Delete rules", annotations=WRITE)
+@tool(name="delete_rules", title="Delete rules", annotations=WRITE)
 async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account). Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting rules")
     try:
         ids = split_refs(rule_ids)

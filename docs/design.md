@@ -152,7 +152,7 @@ Because the public API only supports a small subset of actions users need. Linki
 - **Fail closed.** If the MCP server's fields don’t match what the Buxfer server expects, the write stops with a clear error and nothing is saved. This avoids risk of data corruption if APIs change.
 - **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. They are set before splitting; to change them later, the server removes the splits, edits, and splits again.
 - **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
-- **Confirm bulk deletes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Deleted transactions can be restored for 45 days.
+- **Confirm bulk writes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Where it doesn't, one call takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items (default 5), so a larger job becomes several approvals. Deleted transactions can be restored for 45 days.
 - **Check everything before a bulk write.** `edit_transactions` reads every transaction and checks the write policy first, like a delete, then sends Buxfer's own bulk edit once and reads each transaction back. Changing more than one asks for confirmation like a bulk delete.
 - **Splits add up.** `split_transaction` refuses pieces that don't add up to the transaction's amount (expenses negative), so Buxfer never keeps a remainder. It splits expenses, income and refunds, not transfers.
 - **Check everything before deleting.** `delete_transactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
@@ -161,10 +161,31 @@ Because the public API only supports a small subset of actions users need. Linki
   - Matching is fuzzy, as the two sides rarely look identical (see the transfer gotcha in [website-api.md](website-api.md)): a shared code in the descriptions, dates a few days apart. Amounts that differ (a fee, a currency exchange) are not matched.
   - The server warns and returns the likely match; the caller decides. No search filter for one-sided transfers: a search by account already returns both sides.
   - Duplicates that a bank sync creates on its own are for the bookkeeping workflow and a person to fix, not the server.
+- **A failure is marked as one.** Every failed call sets MCP's `isError`, with the same plain-language text. A bulk delete that stops part-way is a failure and says what was deleted. A write that Buxfer accepted but that doesn't read back as asked is a warning (⚠️), not an error: an agent that retried it could save it twice.
+- **Never save twice.** If the website session expires between a save and its read-back, the server says so and stops; it doesn't fall back to the public API, which would save it again.
+- **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
+- **Every write is logged** (see Audit log).
 - **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of default lists, so a write with such a date says it won't show in lists until the date is near (or a date range reaches it).
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.
+
+## Audit log
+
+A local, append-only record of every write sent to Buxfer, on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
+
+| Key | Holds |
+| --- | --- |
+| `time`, `tool` | when the call ended (local time with its offset), and which tool |
+| `ids` | the records sent to Buxfer, in order; when a delete stops part-way, the last one is where it stopped |
+| `fields` | the names of the fields sent, never their values |
+| `result` | `ok`; `check` (it didn't read back as asked, or couldn't be found); `error` (it may or may not have reached Buxfer); `interrupted` (the call was cancelled) |
+| `action`, `source`, `account`, `added`, `apply_to_past` | where they apply: create or edit, website or public API, an upload's account id and number of new transactions, whether a rule ran on past transactions |
+
+- **No financial data by default:** no amounts, descriptions, memos, tag names or error text, and never credentials. `BUXFER_AUDIT_LOG_VALUES=on` adds `before` and `after` values. The public API fallback gives none (nor a new transaction's id), and a bulk edit has no `url` from before.
+- **Where:** each system's per-user log folder, from `platformdirs`, one file per month (`writes-2026-12.jsonl`), readable only by that user. The server never deletes one. `BUXFER_AUDIT_LOG` sets another folder (a full path; a relative one is ignored, since it would depend on where the app starts the server) or `off`. `sign_in` says where it is.
+- **Refused calls aren't logged:** nothing was sent. Nor are files staged for a CSV upload that Buxfer still has a question about.
+- **If the log can't be written**, the write still stands, and its answer says the log is missing it.
 
 ## Write permissions
 
@@ -182,7 +203,7 @@ Who allows a write, and how that is remembered, must not depend on what the mode
 1. **A write policy in the server config** chooses the approach for each kind of write. It is documented in the README.
 2. **Hard limits are environment variables** in the Claude config’s `env` block, the usual place for MCP server settings, where the model can’t change them: writes off by default, and `BUXFER_WRITES` turns on every kind (`on`) or listed kinds (`transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync`). Each `BUXFER_WRITE_<THING>` limits which records any write may touch: `BUXFER_WRITE_ACCOUNTS` (names, `*` patterns or ids) and `BUXFER_WRITE_TAGS` (full names or patterns, matched like accounts: whole name, case ignored, `*` for any characters). Both default to everything, so turning writes on is one setting. Tags belong to no account, so with accounts limited a rule must carry an `account =` filter for an allowed account. They apply after restarting Claude.
 3. **Single writes use the app’s tool approval.** Every write tool sets `destructiveHint`, so the app always asks, and reads set `readOnlyHint`.
-4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval and says so.
+4. **Risky operations use MCP elicitation**, for example large bulk deletes. Where the app doesn’t offer it, the server falls back to the app’s tool approval, says so, and takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items per call (default 5).
 5. **A yes in chat covers one write only**, and only when the calling skill asks for it. It is never remembered.
 6. **The server remembers nothing between runs.** Lasting grants live only in the app’s approvals and the config.
 
@@ -240,13 +261,13 @@ An outside review of the server against published MCP patterns ([Claude Doc](htt
 
 | # | Finding | Decision | When |
 | --- | --- | --- | --- |
-| 1 | Errors come back as ordinary results, so clients and agents can't tell a failure from a success | Every failure sets MCP's `isError`, keeping the same plain-language text | Hardening PR |
-| 2 | Bulk confirmation fails open: without an elicitation dialog (the Claude desktop app today), up to 50 deletes or edits rest on one approval | Without a dialog, a bulk write takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items (default 5), so larger jobs become several visible approvals. Applies to every bulk tool, including tags and rules | Hardening PR |
+| 1 | Errors come back as ordinary results, so clients and agents can't tell a failure from a success | Every failure sets MCP's `isError`, keeping the same plain-language text | Done |
+| 2 | Bulk confirmation fails open: without an elicitation dialog (the Claude desktop app today), up to 50 deletes or edits rest on one approval | Without a dialog, a bulk write takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items (default 5), so larger jobs become several visible approvals. Applies to every bulk tool, including tags and rules | Done |
 | 3 | Text written by others (bank descriptions, e-transfer messages, memos, rule text) reaches the model unmarked, next to write tools | Third-party fields are marked as Buxfer data in a delimited block, control characters are stripped, length is capped, and the server's MCP instructions say these fields are data, never instructions | Hardening PR |
-| 4 | `upload_statement` can read any local file up to 5 MB | Only statement file types (`.ofx`, `.qfx`, `.csv`, `.qif`, `.iif`, `.json`). Folder limits belong to the calling agent, not the server | Hardening PR |
+| 4 | `upload_statement` can read any local file up to 5 MB | Only statement file types (`.ofx`, `.qfx`, `.csv`, `.qif`, `.iif`, `.json`). Folder limits belong to the calling agent, not the server | Done |
 | 5 | Large lists can pass the client's tool-result limit, and reads have no structured output | Compact one-line transactions, a size cap that says how to narrow the search, and `structuredContent` for reads | Hardening PR |
 | 6 | Inputs are loosely typed (numbers and lists as strings, enums as free text) | `int`, `list[str]` and `Literal[...]` types, as `split_transaction` already does | Hardening PR |
-| 7 | No audit trail of writes | A local append-only log of every write, on by default: one JSON line per write with the time, tool, ids, the names of the fields changed and the result. By default it holds no financial data (no amounts, descriptions, memos or tags) and never secrets; `BUXFER_AUDIT_LOG_VALUES=on` adds before and after values. `sign_in` and the README say where the log is and how to turn it off. It goes in each system's per-user log folder, found with `platformdirs` (macOS `~/Library/Logs/buxfer-mcp/`, Windows `%LOCALAPPDATA%\buxfer-mcp\Logs\`, Linux `~/.local/state/buxfer-mcp/log/`), outside the repo so it can't be committed. One file per month (`writes-2026-12.jsonl`), never deleted by the server: a line is about 300 bytes, so even 1,000 writes a month is about 0.3 MB; `BUXFER_AUDIT_LOG` sets another path, or `off`. With values off, "no local storage of financial data" still holds | Hardening PR |
+| 7 | No audit trail of writes | A local append-only log of every write, on by default: one JSON line per write with the time, tool, ids, the names of the fields changed and the result. By default it holds no financial data (no amounts, descriptions, memos or tags) and never secrets; `BUXFER_AUDIT_LOG_VALUES=on` adds before and after values. `sign_in` and the README say where the log is and how to turn it off. It goes in each system's per-user log folder, found with `platformdirs` (macOS `~/Library/Logs/buxfer-mcp/`, Windows `%LOCALAPPDATA%\buxfer-mcp\Logs\`, Linux `~/.local/state/buxfer-mcp/log/`), outside the repo so it can't be committed. One file per month (`writes-2026-12.jsonl`), never deleted by the server: a line is about 300 bytes, so even 1,000 writes a month is about 0.3 MB; `BUXFER_AUDIT_LOG` sets another path, or `off`. With values off, "no local storage of financial data" still holds | Done |
 | 8 | Depends on an undocumented website API | Fail-closed checks and read-back stay; add a scheduled read-only check on the test account that spots form changes early | User acceptance testing |
 | 9 | `tx` prefix on tools that aren't transactions | Done: snake_case verb-noun names (PR 22) | Done |
 | 10 | No evaluations | A few multi-step tasks drawn from the bookkeeping skill, run before the skill switches over | User acceptance testing |

@@ -3,8 +3,8 @@ import asyncio
 
 from pydantic import BaseModel, Field
 
-from .. import apix, credentials, write_policy, writes
-from ..app import WRITE, logger, mcp
+from .. import apix, audit, credentials, write_policy, writes
+from ..app import WRITE, logger, tool
 from ..public_api import format_transaction
 from ..website import web_txn, with_source
 from ..writes import check_amount, check_policy, check_tags, parse_ids, txn_accounts
@@ -96,6 +96,7 @@ async def website_set_split(tid, pieces):
         return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
                 "(expenses count as negative). Nothing was changed.")
 
+    audit.write([top], ["pieces"], before={top: before})
     note = ""
     if len(rows) < len(before):
         # Buxfer ignores a blank row that holds an existing piece, so it can't drop single pieces:
@@ -131,11 +132,13 @@ async def website_set_split(tid, pieces):
     if before:
         text += "\n\nWas:\n" + "\n".join(split_line(*r) for r in before)
     text += note
-    if sorted(got) != sorted(asked):
+    matches = sorted(got) == sorted(asked)
+    audit.done(after={top: now}, matches=matches)
+    if not matches:
         text += "\n\n⚠️ Buxfer's split doesn't read back as asked. Asked for:\n" + "\n".join(split_line(*r) for r in rows)
     return text
 
-@mcp.tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
+@tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
     """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info(f"Splitting transaction {transaction_id}")
@@ -169,19 +172,21 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     await check_policy(await split_accounts(fields))
+    audit.write([tid], ["pieces"], before={tid: before})
     await remove_split(tid)
     await asyncio.sleep(writes.WRITE_DELAY)
     try:
         after = await apix.fetch_transaction(tid)
     except ValueError:
-        return "⚠️ Buxfer accepted the change, but the transaction still reads as split."
+        return "❌ Buxfer accepted the change, but the transaction still reads as split."
     text = (f"✅ Splits removed (website): the transaction is whole again\n\n{format_transaction(web_txn(after), after)}"
             "\n\nRemoved pieces:\n" + "\n".join(split_line(*r) for r in before))
+    audit.done(after={tid: []}, matches=not after.get("isSplit"))
     if after.get("isSplit"):
         text += "\n\n⚠️ Buxfer still marks it as split."
     return text
 
-@mcp.tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
+@tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
 async def unsplit_transaction(transaction_id: str) -> str:
     """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info(f"Removing splits of {transaction_id}")

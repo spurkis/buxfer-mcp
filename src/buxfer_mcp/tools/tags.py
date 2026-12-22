@@ -3,8 +3,8 @@ import asyncio
 
 from mcp.server.mcpserver import Context
 
-from .. import apix, credentials, public_api, write_policy, writes
-from ..app import READ_ONLY, WRITE, logger, mcp
+from .. import apix, audit, credentials, public_api, write_policy, writes
+from ..app import READ_ONLY, WRITE, logger, tool
 from ..website import website_or_public, with_source
 from ..writes import DELETE_MAX, confirm_items, split_refs
 
@@ -21,7 +21,7 @@ async def web_tags():
         return "ℹ️ No tags found"
     return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
 
-@mcp.tool(name="list_tags", title="List tags", annotations=READ_ONLY)
+@tool(name="list_tags", title="List tags", annotations=READ_ONLY)
 async def list_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
@@ -83,12 +83,14 @@ async def website_save_tag(name, tag_id, new_name):
         if str(fields.get("id")) != str(tag.get("id")):
             raise apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
         fields.update({"newName": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
+        audit.write([tag.get("id")], ["name"], before={str(tag.get("id")): old}, action="edit")
         await apix.post_form(action, token, fields)
         await asyncio.sleep(writes.WRITE_DELAY)
         by_name, _ = await tags_by_name()
         got = by_name.get(new.lower())
         if not got or str(got.get("id")) != str(tag.get("id")):
             raise apix.BuxferError(f"Buxfer accepted the change, but no tag '{new}' with id {tag.get('id')} reads back")
+        audit.done(after={str(got.get("id")): got.get("name")})
         return f"✅ Renamed tag '{old}' to '{got.get('name')}' (ID {got.get('id')}). Its transactions, rules and budgets follow it."
     path = tag_path(name)
     write_policy.check_tags([path])
@@ -100,15 +102,17 @@ async def website_save_tag(name, tag_id, new_name):
         raise ValueError(f"No parent tag named '{parent}': create it first")
     token, action, fields = await apix.get_form("/tag/add")
     fields.update({"name": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
+    audit.write(fields=["name"], action="create")
     await apix.post_form(action, token, fields)
     await asyncio.sleep(writes.WRITE_DELAY)
     by_name, _ = await tags_by_name()
     got = by_name.get(path.lower())
     if not got:
         raise apix.BuxferError(f"Buxfer accepted the new tag, but '{path}' doesn't read back")
+    audit.done([got.get("id")], after={str(got.get("id")): got.get("name")})
     return f"✅ Created tag '{got.get('name')}' (ID {got.get('id')})."
 
-@mcp.tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
+@tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
 async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
     """Create a Buxfer tag, or rename or move one. To create: name is the full new name, e.g. 'Home / Garden' (the parent must exist). To rename or move: give the tag (tag_id, or its full name as name) and new_name, its full new name; its transactions, rules and budgets keep it. A comma, a double quote or an empty part is refused, and ' / ' always means nesting. Only works when the server's config allows writes to the tag (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
     logger.info("Saving a tag")
@@ -150,6 +154,7 @@ async def website_delete_tags(refs, ctx):
         if str(fields.get("id")) != str(t.get("id")):
             raise apix.BuxferError(f"Buxfer's delete form is for a different tag; stopped before '{t.get('name')}'"
                                           + (f" (deleted: {', '.join(deleted)})" if deleted else ""))
+        audit.write([t.get("id")], before={str(t.get("id")): t.get("name")})
         await apix.post_form(action, token, fields)
         deleted.append(str(t.get("name")))
     await asyncio.sleep(writes.WRITE_DELAY)
@@ -160,9 +165,9 @@ async def website_delete_tags(refs, ctx):
     return (note + f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
             "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
 
-@mcp.tool(name="delete_tags", title="Delete tags", annotations=WRITE)
+@tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: str, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (comma-separated, up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog where the app supports it. Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer tags, by id or full name (comma-separated, up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
     try:
         refs = split_refs(tags)

@@ -147,7 +147,7 @@ def test_wrong_delete_form_fails_closed():
 def test_read_back_catches_a_delete_that_did_not_happen():
     site = Site([txn(7)], still_there=True)
     out = call(site, "7")
-    assert "Stopped at" in out and "still shows it" in out and "Deleted" not in out
+    assert out.startswith("❌ Stopped after deleting 0 of 1") and "still shows it" in out and "Deleted" not in out
 
 
 @pytest.mark.parametrize("ids, msg", [("", "at least one"), ("7,abc", "isn't a transaction id"),
