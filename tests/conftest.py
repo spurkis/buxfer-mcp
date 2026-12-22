@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from buxfer_mcp import credentials, writes
+from buxfer_mcp import apix, credentials, writes
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +21,8 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_AUDIT_LOG_VALUES", raising=False)
     monkeypatch.setenv("BUXFER_AUDIT_LOG", "off")
     monkeypatch.setattr(writes, "FIND_WAITS", (0,) * len(writes.FIND_WAITS))  # no real waiting
+    monkeypatch.setattr(apix, "PAGE_DELAY", 0)
+    monkeypatch.setattr(writes, "WRITE_DELAY", 0)
 
 
 @pytest.fixture
