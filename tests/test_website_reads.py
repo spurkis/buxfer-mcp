@@ -270,7 +270,7 @@ def test_fetch_transactions_pages_until_short_page():
         calls.append(params["navStart"])
         return {"items": pages.get(params["navStart"], [])}
 
-    with patch.object(apix, "apix_get", fake_get), patch.object(apix, "PAGE_DELAY", 0):
+    with patch.object(apix, "apix_get", fake_get):
         items, more = run(apix.fetch_transactions({"accountId": 1}, 50))
     assert calls == [1, 11] and len(items) == 13 and more is False
 
@@ -282,7 +282,7 @@ def test_fetch_transactions_stops_at_limit():
         calls.append(params["navStart"])
         return {"items": [{"id": params["navStart"] + i} for i in range(10)]}
 
-    with patch.object(apix, "apix_get", fake_get), patch.object(apix, "PAGE_DELAY", 0):
+    with patch.object(apix, "apix_get", fake_get):
         items, more = run(apix.fetch_transactions({}, 25, start=21))
     assert calls == [21, 31, 41] and len(items) == 25 and more is True
 
@@ -301,7 +301,7 @@ def fake_totals(counts):
 
 def test_summary_uses_list_totals():
     total, calls = fake_totals({(None, "pending"): 1, (None, "cleared"): 1772})
-    with Ctx(signed_in(), patch.object(apix, "fetch_total", total), patch.object(apix, "PAGE_DELAY", 0)):
+    with Ctx(signed_in(), patch.object(apix, "fetch_total", total)):
         out = run(tools.transactions.list_transactions(summary=True, month="feb 2024"))
     assert [c["status"] for c in calls] == ["pending", "cleared", "reconciled"]
     assert calls[0]["startDate"] == "2024-02-01"
@@ -310,7 +310,7 @@ def test_summary_uses_list_totals():
 
 def test_summary_by_account_skips_empty_statuses():
     total, calls = fake_totals({(None, "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
-    with Ctx(signed_in(), patch.object(apix, "fetch_total", total), patch.object(apix, "PAGE_DELAY", 0),
+    with Ctx(signed_in(), patch.object(apix, "fetch_total", total),
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.transactions.list_transactions(summary=True, by_account=True, status="Cleared"))
     assert [c.get("accountId") for c in calls] == [None] + [str(a["id"]) for a in ACCOUNTS]
@@ -319,7 +319,7 @@ def test_summary_by_account_skips_empty_statuses():
 
 def test_summary_by_account_splits_an_account_list():
     total, calls = fake_totals({("11, 12", "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
-    with Ctx(signed_in(), patch.object(apix, "fetch_total", total), patch.object(apix, "PAGE_DELAY", 0),
+    with Ctx(signed_in(), patch.object(apix, "fetch_total", total),
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.transactions.list_transactions(summary=True, by_account=True, account_id="11, 12", status="cleared"))
     assert [c["accountId"] for c in calls] == ["11, 12", "11", "12"]

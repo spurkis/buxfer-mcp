@@ -3,14 +3,13 @@
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
-import asyncio
 import re
 from html import unescape
 from html.parser import HTMLParser
 
 import httpx
 
-from . import credentials
+from . import credentials, pacing
 from .version import USER_AGENT
 
 SITE = "https://www.buxfer.com"
@@ -22,7 +21,6 @@ SIGN_IN_MESSAGE = (
 )
 
 PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
-PAGE_DELAY = 1.0 / 10   # 0.1 s between read requests (10 a second, one at a time, so 100 transactions a second): a respectful client
 
 # transactionType codes the website's filters and forms use
 TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
@@ -38,11 +36,11 @@ async def apix_get(path, params=None):
         raise SessionError(SIGN_IN_MESSAGE)
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            r = await client.get(
+            r = await pacing.read(lambda: client.get(
                 f"{APIX_BASE}/{path}",
                 params=params or {},
                 headers={"cookie": cookie, "accept": "application/json", "user-agent": USER_AGENT},
-            )
+            ))
     except httpx.HTTPError as e:
         # Never echo the request: headers carry the session.
         raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer /apix/{path}") from None
@@ -120,8 +118,6 @@ async def fetch_transactions(params, limit, start=1):
         if len(items) >= limit:
             return items[:limit], True
         nav += len(batch)
-        await asyncio.sleep(PAGE_DELAY)
-
 
 
 TOTAL_RE = re.compile(r"\d[\d,]*\s*-\s*\d[\d,]*\s+of\s+(\d[\d,]*)")
@@ -250,10 +246,12 @@ async def _site_request(method, path, params=None, data=None):
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
+    send = pacing.read if method == "GET" else pacing.write
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            r = await client.request(method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
-                                     data=data, headers=_site_headers(cookie))
+            r = await send(lambda: client.request(
+                method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
+                data=data, headers=_site_headers(cookie)))
     except httpx.HTTPError as e:
         raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
@@ -292,6 +290,10 @@ async def get_form_page(path, params=None):
 async def _post_write(action, token, fields):
     try:
         body = await _site_request("POST", action, data={**fields, "__authToken": token})
+    except pacing.BusyError as e:
+        if not e.sent:
+            raise
+        raise UnsureError(str(e)) from None
     except (SessionError, ValueError) as e:
         raise UnsureError(str(e).rstrip(".") + ".") from None
     if "status" not in body:
@@ -318,7 +320,10 @@ async def post_form_body(action, token, fields):
 
 async def post_for_form(path, token, data):
     """POST that answers with a dialog (e.g. the bulk-edit form): (authToken, action, fields)."""
-    body = await _site_request("POST", path, data={**data, "__authToken": token})
+    try:
+        body = await _site_request("POST", path, data={**data, "__authToken": token})
+    except pacing.BusyError as e:
+        raise BuxferError(f"{e} This only asked for a form; nothing was changed") from None
     if body.get("status") != "OK":
         raise BuxferError(str(body.get("mesg") or f"Buxfer {path} returned an error").strip())
     action, fields = parse_form(body.get("html"))
@@ -348,7 +353,7 @@ async def upload_file(file_name, data):
     query = {"idPrefix": prefix, "allowMultiple": "false", "shouldAutoSubmit": "false", "inputName": "uploadId"}
     try:
         async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
-            r = await client.get(f"{SITE}/upload/file", params=query, headers=_site_headers(cookie))
+            r = await pacing.read(lambda: client.get(f"{SITE}/upload/file", params=query, headers=_site_headers(cookie)))
             if r.status_code in (301, 302, 303, 307, 308, 401, 403):
                 raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
             action, fields = parse_form(r.text)
@@ -357,10 +362,12 @@ async def upload_file(file_name, data):
             fields = {k: v for k, v in fields.items() if k and k != "fileName[]"}
             fields.update({"idPrefix": fields.get("idPrefix") or prefix, "inputName": "uploadId",
                            "shouldAutoSubmit": "false", "allowMultiple": "false"})
-            await asyncio.sleep(PAGE_DELAY)
-            r = await client.post(f"{SITE}/w/upload/file", data=fields,
-                                  files={"fileName[]": (file_name, data, "application/octet-stream")},
-                                  headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"})
+            r = await pacing.write(lambda: client.post(
+                f"{SITE}/w/upload/file", data=fields,
+                files={"fileName[]": (file_name, data, "application/octet-stream")},
+                headers={k: v for k, v in _site_headers(cookie).items() if k != "x-requested-with"}))
+    except pacing.BusyError as e:
+        raise BuxferError(f"{e} The file was at most staged; nothing was imported") from None
     except httpx.HTTPError as e:
         raise ValueError(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
@@ -378,7 +385,6 @@ async def upload_file(file_name, data):
         raise BuxferError(f"Buxfer didn't confirm the upload (HTTP {r.status_code}): {_redact(r.text)!r}; nothing was imported")
     # The website then asks for the staged file's details (FileUploader.finishUpload); do the same
     info = {**{"idPrefix": fields["idPrefix"], "inputName": "uploadId"}, **options, "uploadId": upload_id}
-    await asyncio.sleep(PAGE_DELAY)
     body = await _site_request("GET", "/upload/file/info", info)
     if body.get("status") != "OK" or parse_form(f'<form action="x">{body.get("html") or ""}</form>')[1].get("uploadId") != upload_id:
         raise BuxferError("Buxfer didn't accept the staged file: " + str(body.get("mesg") or "no reason given").strip()

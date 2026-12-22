@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from buxfer_mcp import apix, credentials, writes
+from buxfer_mcp import credentials, pacing, writes
 
 
 @pytest.fixture(autouse=True)
@@ -21,8 +21,10 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_AUDIT_LOG_VALUES", raising=False)
     monkeypatch.setenv("BUXFER_AUDIT_LOG", "off")
     monkeypatch.setattr(writes, "FIND_WAITS", (0,) * len(writes.FIND_WAITS))  # no real waiting
-    monkeypatch.setattr(apix, "PAGE_DELAY", 0)
-    monkeypatch.setattr(writes, "WRITE_DELAY", 0)
+    monkeypatch.delenv("BUXFER_REQUEST_DELAY", raising=False)
+    monkeypatch.setattr(pacing, "READ_DELAY", 0)
+    monkeypatch.setattr(pacing, "WRITE_DELAY", 0)
+    monkeypatch.setattr(pacing, "gate", pacing.Gate())  # a lock belongs to one test's event loop
 
 
 @pytest.fixture

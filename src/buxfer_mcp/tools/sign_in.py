@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-from .. import apix, audit, credentials, public_api
+from .. import apix, audit, credentials, pacing, public_api
 from ..app import SIGN_IN, logger, tool
 
 # Configuration
@@ -47,6 +47,8 @@ async def sign_in(clear: bool = False) -> str:
             session_text = "✅ Already signed in to Buxfer's website."
         except apix.SessionError:
             pass  # expired: sign in again
+        except pacing.BusyError as e:  # says nothing about the session, so don't ask for a new one
+            return f"❌ Couldn't check the Buxfer session: {e}"
         except Exception as e:
             logger.warning(f"Session check failed: {e}")
 

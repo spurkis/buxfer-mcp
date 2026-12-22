@@ -106,7 +106,6 @@ async def read_url(transaction_id):
 
 DELETE_MAX = BULK_MAX = 50     # per call
 FIND_WAITS = (0, 1, 2, 4)  # seconds before each look for a new transaction: Buxfer's keyword search lags about 1 s
-WRITE_DELAY = 1.0 / 2   # 0.5 s between write requests (2 a second, one at a time): a respectful Buxfer client
 
 def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]

@@ -1,5 +1,4 @@
 """Statements: upload_statement."""
-import asyncio
 import os
 import re
 
@@ -83,7 +82,6 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
 
     before = await apix.fetch_total({"accountId": account_id})
     upload_id = await apix.upload_file(name, data)
-    await asyncio.sleep(writes.WRITE_DELAY)
     token, action, fields = await apix.get_form("/upload", {"accountId": account_id})
     if action != "/w/upload" or "uploadId" in fields and fields["uploadId"]:
         raise apix.BuxferError("Buxfer's upload dialog wasn't as expected; nothing was imported")
@@ -140,9 +138,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         mapping = {k: v for k, v in mapping.items() if k}
         mapping.pop("shouldCreateReminder", None)
         mapping.update({"accountId": str(account_id), "uploadId": upload_id})
-        await asyncio.sleep(writes.WRITE_DELAY)
         body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         after = await apix.fetch_total({"accountId": account_id})
     except Exception as e:

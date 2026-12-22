@@ -123,9 +123,7 @@ async def web_summary(params, by_account=False):
     statuses = [params["status"]] if params.get("status") else list(STATUSES)
     base = {k: v for k, v in params.items() if k != "status"}
     totals = {}
-    for n, st in enumerate(statuses):
-        if n:
-            await asyncio.sleep(apix.PAGE_DELAY)
+    for st in statuses:
         totals[st] = await apix.fetch_total({**base, "status": st})
     rows = {}
     if by_account:
@@ -137,7 +135,6 @@ async def web_summary(params, by_account=False):
             if not totals[st]:
                 continue
             for aid in ids:
-                await asyncio.sleep(apix.PAGE_DELAY)
                 count = await apix.fetch_total({**base, "accountId": aid, "status": st})
                 if count:
                     rows.setdefault(names.get(aid, aid), {})[st] = count
@@ -270,7 +267,6 @@ async def website_set_transaction(a):
         query["endDate"] = query["startDate"]
         by_date, by_keyword = new_queries(query, wanted["description"])
         existing = {t.get("id") for t in (await apix.fetch_transactions(by_date, 200))[0]}
-        await asyncio.sleep(apix.PAGE_DELAY)
         queries = (by_date, by_keyword)
         try:
             existing |= {t.get("id") for t in (await apix.fetch_transactions(by_keyword, 200))[0]}
@@ -343,7 +339,6 @@ async def find_new(queries, existing, wanted, date):
             new = [t for t in found if t.get("id") not in existing and not compare(asked, readback(t, None))]
             if new:
                 return new
-            await asyncio.sleep(apix.PAGE_DELAY)
     return []
 
 async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):

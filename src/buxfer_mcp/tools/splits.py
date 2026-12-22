@@ -1,6 +1,4 @@
 """Splits: split_transaction and unsplit_transaction."""
-import asyncio
-
 from pydantic import BaseModel, Field
 
 from .. import apix, audit, credentials, write_policy, writes
@@ -63,7 +61,6 @@ async def split_accounts(fields):
         ids = set()
         for row in split_rows(fields):
             if row[4]:
-                await asyncio.sleep(apix.PAGE_DELAY)
                 ids |= txn_accounts(await apix.fetch_transaction(str(row[4])))
         if not ids:
             raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
@@ -113,7 +110,6 @@ async def website_set_split(tid, pieces):
             await remove_split(top)
         except apix.UnsureError as e:
             raise apix.BuxferError(f"{e}{was}") from None
-        await asyncio.sleep(writes.WRITE_DELAY)
         try:
             token, action, fields = await get_split_form(top)
         except Exception as e:
@@ -136,7 +132,6 @@ async def website_set_split(tid, pieces):
             raise split_lost(e, was) from None
         raise
 
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         _, _, after = await get_split_form(top)
     except Exception as e:
@@ -194,7 +189,6 @@ async def website_delete_split(tid):
         await remove_split(tid)
     except apix.UnsureError as e:
         raise apix.BuxferError(f"{e}{pieces}") from None
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         after = await apix.fetch_transaction(tid)
     except Exception as e:  # a transaction that is still split can't be read either
