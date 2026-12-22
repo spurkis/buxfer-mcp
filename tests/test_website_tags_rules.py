@@ -53,7 +53,13 @@ class Site:
                  "/rule/delete": ("/w/rule/delete", {"id": pid})}
         action, fields = forms[path]
         html = ('<div name="value-status_edit-action-0" class="UIDropdown">'
-                '<div class="dropdownOption realOption" value="1"><div class="optionValue">Pending</div></div></div>')
+                '<div class="dropdownOption realOption" value="1"><div class="optionValue">'
+                '<div class="uppercase">Pending</div></div></div></div>'
+                '<div class="UIPopup UIDropdown"><div><input name="action-1" type="hidden"/></div>'
+                '<div class="dropdownOption realOption" value="tag_add"><div class="optionValue">Add tags</div></div></div>'
+                '<div class="UIPopup UIDropdown"><div><input name="value-transaction_type-filter-0" type="hidden"/></div>'
+                '<div class="dropdownOption selected realOption" value="3"><div class="optionValue">'
+                '<div class="uppercase">Expense</div></div></div></div>')
         return "tok", action, dict(fields), html
 
     async def post_form(self, action, token, fields):
@@ -191,6 +197,27 @@ def test_create_rule_maps_names_and_reads_back():
     assert (f["filter-1"], f["matchType-account-filter-1"], f["value-account-filter-1"]) == ("account", "equal", "11")
     assert f["value-tag_add-action-0"] == "Sample / Sub" and f["value-status_edit-action-1"] == "1"
     assert "applyRule" not in f and out.startswith("✅ Created rule 901")
+
+
+def test_rule_menus_keep_to_their_own_choices():
+    _, _, _, html = run(Site().get_form_page("/rule/add"))
+    assert apix.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")], "action-1": [("tag_add", "Add tags")],
+                                             "value-transaction_type-filter-0": [("3", "Expense")]}
+
+
+def test_rule_filters_on_a_type_by_name():
+    site = Site()
+    site.call(tools.rules.save_rule, [RF(field="account", value="11"), RF(field="transaction_type", value="expense")],
+              [RA(action="tag_add", value="Sample")])
+    assert site.posts[0][1]["value-transaction_type-filter-1"] == "3"
+
+
+def test_rule_sends_the_words_to_remove():
+    site = Site()
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="description_remove", value="POS")])
+    assert site.posts[0][1]["value-description_remove-action-0"] == "POS" and out.startswith("✅")
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="description_remove")])
+    assert "needs a value" in out and len(site.posts) == 1
 
 
 def test_rule_needs_an_allowed_account_filter_when_accounts_are_limited(monkeypatch):

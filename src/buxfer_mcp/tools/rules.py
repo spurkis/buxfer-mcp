@@ -72,7 +72,7 @@ class RuleFilter(BaseModel):
 
 class RuleAction(BaseModel):
     action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination")
-    value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the new text, type, status or account for the others")
+    value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the words to remove for description_remove; the new text, type, status or account for the others")
 
 def match_choice(options, field, value):
     """A dropdown's value for what the caller gave (a value or a label); unchanged when the form has no choices."""
@@ -130,11 +130,10 @@ async def rule_fields(filters, actions, options, accounts):
         elif kind in ("transfer_set_source", "transfer_set_destination"):
             value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
             account_ids.add((value, "equal"))
-        elif kind != "description_remove" and not value:
+        elif not value:
             raise ValueError(f"Action {kind} needs a value")
         out[f"action-{n}"] = kind
-        if kind != "description_remove":
-            out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
+        out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
     return out, account_ids, tag_names
 
 def rule_scope(rule):

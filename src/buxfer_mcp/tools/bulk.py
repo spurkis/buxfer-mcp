@@ -10,6 +10,7 @@ from .. import apix, credentials, write_policy, writes
 from ..app import WRITE, logger, mcp
 from ..website import web_txn, with_source
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, parse_ids, readback, txn_accounts, web_date
+from .transactions import FORM_FIELDS
 
 # === DELETE: transactions on the website ===
 
@@ -151,6 +152,51 @@ async def check_writable(ids):
 def tag_set(t):
     return {x.lower() for x in t.get("tagNames") or []}
 
+def fill_wanted(fields, wanted):
+    """Put the fields to change on an edit form."""
+    for field in ("description", "amount", "memo", "url"):
+        if field in wanted:
+            fields[field] = wanted[field]
+    if "date" in wanted:
+        fields["date"] = web_date(wanted["date"])
+    if "status" in wanted:
+        fields["status"] = STATUS_CODES[wanted["status"]]
+
+def single_edit_fields(t, fields, wanted, add, remove_set):
+    """One transaction's own edit form, filled in: Buxfer's bulk-edit dialog only works for two or more."""
+    if str(fields.get("parentTid")) != str(t.get("id")):
+        raise apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
+    missing = [f for f in FORM_FIELDS if f not in fields]
+    if missing:
+        raise apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
+    fields = dict(fields)
+    if "periodUnit" in fields:
+        fields["periodUnit"] = "never"  # any other value makes a repeating transaction
+    # Always send the full date: the form shows this year's dates without a year
+    fields["date"] = web_date(t["date"])
+    fill_wanted(fields, wanted)
+    tags = [x for x in t.get("tagNames") or [] if x.lower() not in remove_set]
+    have = {x.lower() for x in tags}
+    fields["tagNames"] = ",".join(tags + [x for x in add.split(",") if x and x.lower() not in have])
+    return fields
+
+async def bulk_edit_form(token, ids, wanted, add, remove):
+    """Buxfer's bulk-edit dialog for these transactions, filled in: (token, action, fields)."""
+    tids = ",".join(ids)
+    token, action, fields = await apix.post_for_form("/w/transaction/bulk/action", token, {
+        "select-all": "off", "isReconcileMode": "false", "hasSelectedAllInView": "false",
+        "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "bulk-edit",  # Buxfer errors when blank
+        "filterParams": json.dumps({"amountType": "paid"}), "actionName": "edit"})
+    missing = [f for f in BULK_FIELDS if f not in fields]
+    if missing:
+        raise apix.BuxferError(f"Buxfer's bulk-edit form is missing {', '.join(missing)}; nothing was changed")
+    if fields["bulkSelectedTids"] != tids or fields["actionName"] != "edit":
+        raise apix.BuxferError("Buxfer's bulk-edit form is for other transactions; nothing was changed")
+    fields = {k: v for k, v in fields.items() if k}
+    fill_wanted(fields, wanted)
+    fields["tagsToAdd"], fields["tagsToRemove"] = add, remove
+    return token, action, fields
+
 async def website_bulk_edit(ids, a, ctx):
     wanted = {}
     if a["description"]:
@@ -194,26 +240,11 @@ async def website_bulk_edit(ids, a, ctx):
         if not go:
             return "🛑 Not confirmed, so nothing was changed."
 
-    token, _, _ = await apix.get_form("/transaction/edit", {"id": ids[0]})
-    tids = ",".join(ids)
-    token, action, fields = await apix.post_for_form("/w/transaction/bulk/action", token, {
-        "select-all": "off", "isReconcileMode": "false", "hasSelectedAllInView": "false",
-        "bulkSelectedTids": tids, "numTotalTransactions": str(len(ids)), "target": "bulk-edit",  # Buxfer errors when blank
-        "filterParams": json.dumps({"amountType": "paid"}), "actionName": "edit"})
-    missing = [f for f in BULK_FIELDS if f not in fields]
-    if missing:
-        raise apix.BuxferError(f"Buxfer's bulk-edit form is missing {', '.join(missing)}; nothing was changed")
-    if fields["bulkSelectedTids"] != tids or fields["actionName"] != "edit":
-        raise apix.BuxferError("Buxfer's bulk-edit form is for other transactions; nothing was changed")
-    fields = {k: v for k, v in fields.items() if k}
-    for field in ("description", "amount", "memo", "url"):
-        if field in wanted:
-            fields[field] = wanted[field]
-    if "date" in wanted:
-        fields["date"] = web_date(wanted["date"])
-    if "status" in wanted:
-        fields["status"] = STATUS_CODES[wanted["status"]]
-    fields["tagsToAdd"], fields["tagsToRemove"] = add, remove
+    token, action, fields = await apix.get_form("/transaction/edit", {"id": ids[0]})
+    if len(ids) == 1:
+        fields = single_edit_fields(found[0], fields, wanted, add, remove_set)
+    else:
+        token, action, fields = await bulk_edit_form(token, ids, wanted, add, remove)
     await apix.post_form(action, token, fields)
 
     out, bad = [], 0

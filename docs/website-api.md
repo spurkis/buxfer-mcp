@@ -82,7 +82,7 @@ The web app's account and transaction pages don't use `/apix`. They make one req
 
 Both are the transaction list's check boxes and action buttons, and both post to `/w/transaction/bulk/action?__mode=async` with `bulkSelectedTids` (comma-separated ids), `actionName`, `filterParams` (the list's filter as JSON), `numTotalTransactions`, `hasSelectedAllInView=false`, `isReconcileMode=false`, `target` and `__authToken`.
 
-- **The Edit dialog** is itself a POST to the same route, with `actionName=edit`, `select-all=off`, a non-blank `target` (blank gives Buxfer's generic error) and the selection but no `hasProvidedEditInputs`; the answer's form holds the fields below (plus IOU fields, left blank). `/transaction/bulk/...` GET routes are 404s.
+- **The Edit dialog** is itself a POST to the same route, with `actionName=edit`, `select-all=off`, a non-blank `target` (blank gives Buxfer's generic error) and the selection but no `hasProvidedEditInputs`; the answer's form holds the fields below (plus IOU fields, left blank). `/transaction/bulk/...` GET routes are 404s. **With only one id the answer is a different form**, without `tagsToAdd`, `bulkSelectedTids` and the rest (tested 2026-12-21), so `edit_transactions` uses that transaction's own edit form instead.
 - **Edit** (`actionName=edit`, `hasProvidedEditInputs=true`): the same fields as the add form, blank meaning "no change", plus `tagsToAdd` and `tagsToRemove` instead of `tagNames`. Only the fields given change; for example a `memo` and `tagsToAdd` left each transaction's description, amount, date and other tags alone.
 - **Delete** (`actionName=delete`): **no confirmation step**; the selected transactions are deleted at once (restorable like single deletes).
 
@@ -122,7 +122,7 @@ The search box and the advanced search both load the transaction list, and `/api
 - Read: `/apix/rules` returns every rule in one page. Each has `id` and `data` with `filters` (`filter`, `matchType`, `value`, `valueForDisplay`) and `actions` (`action`, `value`, `valueForDisplay`).
 - Create: `GET /rule/add?__mode=async` (for `authToken`), then `POST /w/rule/add?__mode=async` with, for N = 0 to 4:
   - filters: `filter-N` (`description`, `amount`, `date`, `account`, `transaction_type`), `matchType-<filter>-filter-N` and `value-<filter>-filter-N`. Description match types are as in search; amount and date take `equal`, `gt`, `gte`, `lt`, `lte`; account and type take `equal` or `not_equal`. An account filter's value is the account id.
-  - actions: `action-N` (`tag_add`, `description_edit`, `description_remove`, `type_edit`, `status_edit`, `transfer_set_source`, `transfer_set_destination`) and `value-<action>-action-N`. `tag_add` takes full tag names.
+  - actions: `action-N` (`tag_add`, `description_edit`, `description_remove`, `type_edit`, `status_edit`, `transfer_set_source`, `transfer_set_destination`) and `value-<action>-action-N`. `tag_add` takes full tag names; `description_remove` takes the words to remove, and is refused without them. `type_edit`, `status_edit` and the `transaction_type` filter take the menu's number, not its label; some menus carry their field name only on the hidden input inside them.
   - `applyRule=on` also applies the rule to past transactions.
   - The new rule's id is not returned: compare `/apix/rules` before and after.
 - Edit: `GET /rule/edit?id=` returns the same form with `id`; posting it to `/w/rule/add` replaces the rule as a whole.

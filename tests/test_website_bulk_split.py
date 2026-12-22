@@ -42,9 +42,9 @@ def split_form(tid, rows=(), top_type="3:-", amount="10"):
 class Site:
     """Fake website: transactions by id, the bulk-edit dialog, the split form; records every post."""
 
-    def __init__(self, txns, apply=True, bulk_tids=None, splits=None, piece_account=11):
+    def __init__(self, txns, apply=True, bulk_tids=None, splits=None, piece_account=11, edit_tid=None):
         self.txns = {str(t["id"]): t for t in txns}
-        self.posts, self.apply, self.bulk_tids = [], apply, bulk_tids
+        self.posts, self.apply, self.bulk_tids, self.edit_tid = [], apply, bulk_tids, edit_tid
         self.splits = {}                    # tid -> rows (type, amount, desc, tags, piece id)
         self.piece_account, self.next_id = piece_account, 100
         for tid, rows in (splits or {}).items():
@@ -74,7 +74,11 @@ class Site:
     async def get_form(self, path, params=None):
         if path == "/transaction/edit":
             tid = str(params["id"])
-            return "tok", "/w/transaction/add", {"parentTid": tid, "url": ""}
+            t = self.txns[tid]
+            return "tok", "/w/transaction/add", {
+                "parentTid": self.edit_tid or tid, "url": t.get("url", ""), "transType": "3", "description": t["description"], "amount": "10",
+                "accountId": "11", "fromAccountId": "11", "toAccountId": "", "tagNames": ",".join(t["tagNames"]),
+                "date": "19 Dec", "memo": t["memo"], "status": "0", "periodUnit": "month"}
         if path == "/transaction/split":
             tid = self.top_of(str(params["tid"]))
             t = self.txns.get(tid, {})
@@ -85,6 +89,8 @@ class Site:
 
     async def post_for_form(self, path, token, data):
         assert path == "/w/transaction/bulk/action" and data["actionName"] == "edit" and data["target"]
+        if "," not in data["bulkSelectedTids"]:  # Buxfer answers one id with another form
+            return "tok2", "/w/transaction/add", {"parentTid": data["bulkSelectedTids"], "description": "", "tagNames": ""}
         return "tok2", "/w/transaction/bulk/action", {
             "": "", "description": "", "amount": "", "date": "", "memo": "", "url": "", "status": "",
             "tagsToAdd": "", "tagsToRemove": "", "hasProvidedEditInputs": "true", "actionName": "edit",
@@ -103,6 +109,9 @@ class Site:
                     t["description"] = fields["description"]
                 tags = [x for x in t["tagNames"] if x.lower() not in fields["tagsToRemove"].lower().split(",")]
                 t["tagNames"] = tags + [x for x in fields["tagsToAdd"].split(",") if x]
+        elif action == "/w/transaction/add":
+            self.txns[fields["parentTid"]].update(memo=fields["memo"], description=fields["description"], url=fields["url"],
+                                                  tagNames=[x for x in fields["tagNames"].split(",") if x])
         elif action == "/w/transaction/split":
             tid = fields["tid"]
             self.splits[tid] = [self.piece(fields[f"transaction-{i}-type"], fields[f"transaction-{i}-amount"],
@@ -157,6 +166,30 @@ def test_bulk_edit_changes_only_given_fields_and_reads_back():
     assert fields["description"] == "" and fields["amount"] == "" and "" not in fields
     assert len(asked) == 1 and asked[0].startswith("Change these 2 Buxfer transactions?")
     assert out.startswith("✅ Changed 2 transactions (website)") and "⚠️" not in out
+
+
+def test_one_transaction_uses_its_own_edit_form():
+    site = Site([txn(7, tagNames=["Other", "Sample"], memo="old")])
+    ctx, asked = fake_ctx()
+    out = site.call(tools.bulk.edit_transactions, "7", url="https://example.com", tags_to_add="sample,sample / child",
+                    tags_to_remove="other", ctx=ctx)
+    [(action, fields)] = site.posts
+    assert action == "/w/transaction/add" and fields["parentTid"] == "7" and fields["periodUnit"] == "never"
+    assert fields["tagNames"] == "Sample,Sample / Child" and fields["url"] == "https://example.com"
+    assert fields["memo"] == "old" and fields["description"] == "Txn 7" and fields["date"] == "19 Dec 2026"
+    assert asked == [] and out.startswith("✅ Changed 1 transaction (website)") and "⚠️" not in out
+
+
+def test_one_transaction_can_lose_its_last_tag():
+    site = Site([txn(7)])
+    out = site.call(tools.bulk.edit_transactions, "7", tags_to_remove="Other")
+    assert site.posts[0][1]["tagNames"] == "" and "⚠️" not in out
+
+
+def test_one_transaction_stops_if_the_form_is_for_another():
+    site = Site([txn(7)], edit_tid="8")
+    out = site.call(tools.bulk.edit_transactions, "7", memo="x")
+    assert "different transaction" in out and site.posts == []
 
 
 def test_bulk_edit_reports_what_did_not_read_back():
