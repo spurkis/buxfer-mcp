@@ -20,17 +20,18 @@ def web_date(iso):
         raise ValueError(f"Date {iso} is outside what Buxfer keeps (1980 to 2999)")
     return d.strftime("%d %b %Y")
 
-HIDDEN_AFTER = 30  # days ahead: Buxfer saves later dates, but leaves them out of default lists
+HIDDEN_AFTER = 30  # days ahead: Buxfer saves later dates, but only lists them in a keyword search
+
+def days_ahead(iso):
+    return (datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date() - datetime.date.today()).days
 
 def date_note(iso):
-    """A line to add to a write's answer when its date hides the transaction from default lists."""
-    if not iso:
+    """A line to add to a write's answer when its date hides the transaction from lists."""
+    if not iso or days_ahead(iso) <= HIDDEN_AFTER:
         return ""
-    day = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
-    if day <= datetime.date.today() + datetime.timedelta(days=HIDDEN_AFTER):
-        return ""
-    return (f"\n\n⚠️ {day} is more than {HIDDEN_AFTER} days ahead: Buxfer saves it, but leaves it out of lists until "
-            "the date is near, unless the list's end_date reaches it. Check the date is right.")
+    return (f"\n\n⚠️ {iso.strip()} is more than {HIDDEN_AFTER} days ahead: Buxfer saves it, but leaves it out of lists, "
+            "even with a date range, until the date is near. Only a keyword search finds it (list_transactions with "
+            "keywords). Check the date is right.")
 
 def check_amount(amount):
     try:

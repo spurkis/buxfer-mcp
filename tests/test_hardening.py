@@ -246,3 +246,62 @@ def test_audit_never_holds_tag_names(log):
     assert created["action"] == "create" and created["ids"] == ["901"] and created["fields"] == ["name"]
     assert deleted["ids"] == ["2"] and deleted["result"] == "ok"
     assert "Sample" not in json.dumps([created, deleted])
+
+
+# --- creating far ahead: Buxfer lists such rows only in a keyword search ---
+
+def far_site(rows, saved_ids=(9,)):
+    """The website for one create: rows are there already; saving adds one row per id in saved_ids."""
+    rows, posts = list(rows), []
+
+    async def fetch_transactions(params, limit, start=1):
+        words = set(params.get("keywords", "").lower().split())
+        near = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+        return [t for t in rows if params["startDate"] <= t["date"] <= params["endDate"]
+                and (words & set(t["description"].lower().split()) if words else t["date"] <= near)], False
+
+    async def post_form(action, token, fields):
+        posts.append(fields)
+        day = datetime.datetime.strptime(fields["date"], "%d %b %Y").date().isoformat()
+        rows.extend(txn(i, description=fields["description"], date=day) for i in saved_ids)
+        return ""
+
+    async def fetch_transaction(tid):
+        return next(t for t in rows if t["id"] == tid)
+
+    return posts, [patch.object(credentials, "get_session", return_value="s=1"),
+                   patch.object(apix, "fetch_transactions", fetch_transactions),
+                   patch.object(apix, "fetch_transaction", fetch_transaction),
+                   patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", dict(FORM)))),
+                   patch.object(apix, "post_form", post_form)]
+
+
+def ahead(days):
+    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+
+
+@pytest.mark.parametrize("days, warned", [(0, False), (30, False), (31, True), (60, True)])
+def test_create_far_ahead_is_found_and_flagged(log, days, warned):
+    # An older twin and a row sharing a word must not be taken for the new one
+    rows = [txn(5, description="Sample plan", date=ahead(days)), txn(6, description="Sample other", date=ahead(days))]
+    posts, patches = far_site(rows)
+    text, is_error = call("save_transaction", {"description": " Sample plan ", "amount": "4", "account_id": "11",
+                                               "date": ahead(days)}, patches)
+    assert not is_error and text.startswith("✅ Transaction added") and "ID: 9" in text and len(posts) == 1
+    assert ("more than 30 days ahead" in text) is warned
+    assert log()[0]["ids"] == ["9"] and log()[0]["result"] == "ok"
+
+
+@pytest.mark.parametrize("saved_ids", [(), (9, 10)])
+def test_create_that_cannot_be_told_apart_says_not_to_save_again(log, saved_ids):
+    _, patches = far_site([], saved_ids)
+    text, is_error = call("save_transaction", {"description": "Sample plan", "amount": "4", "account_id": "11",
+                                               "date": ahead(60)}, patches)
+    assert not is_error and f"{len(saved_ids)} matches" in text and "Don't save it again" in text
+    assert log()[0]["result"] == "check"
+
+
+def test_create_refuses_a_blank_description():
+    posts, patches = far_site([])
+    text, is_error = call("save_transaction", {"description": "  ", "amount": "4", "account_id": "11"}, patches)
+    assert is_error and "Description is required" in text and posts == []

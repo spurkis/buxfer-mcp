@@ -205,8 +205,8 @@ async def website_set_transaction(a):
     """Create or change a transaction on the website. a: the tool's arguments."""
     tid = a["transaction_id"]
     wanted = {}
-    if a["description"]:
-        wanted["description"] = a["description"]
+    if a["description"].strip():
+        wanted["description"] = a["description"].strip()
     if a["amount"]:
         wanted["amount"] = check_amount(a["amount"])
     if a["date"]:
@@ -265,6 +265,10 @@ async def website_set_transaction(a):
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
+        if writes.days_ahead(query["startDate"]) > writes.HIDDEN_AFTER - 2:  # 2: Buxfer's day may differ from ours
+            # Buxfer leaves these out of a date range unless there's a keyword. Any word may match: read_saved
+            # compares the whole description
+            query.update({"keywords": wanted["description"], "keywords-matchType": "contains_text"})
         existing = {t.get("id") for t in (await apix.fetch_transactions(query, 200))[0]}
         token, action, fields = await apix.get_form(
             "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
@@ -314,7 +318,8 @@ async def read_saved(tid, wanted, before, query=None, existing=()):
         if len(new) != 1:
             audit.done(matches=False)
             return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
-                    f"({len(new)} matches). Look in {query['startDate']} for '{wanted['description']}'.")
+                    f"({len(new)} matches). Don't save it again: look for it first, with list_transactions "
+                    f"(keywords '{wanted['description']}', start_date and end_date {query['startDate']}).")
         after = await apix.fetch_transaction(new[0]["id"])
         heading = "✅ Transaction added (website)"
         status_line = ""

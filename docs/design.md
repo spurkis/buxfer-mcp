@@ -165,7 +165,7 @@ Because the public API only supports a small subset of actions users need. Linki
 - **Never save twice.** If the website session expires between a save and its read-back, the server says so and stops; it doesn't fall back to the public API, which would save it again.
 - **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
 - **Every write is logged** (see Audit log).
-- **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of default lists, so a write with such a date says it won't show in lists until the date is near (or a date range reaches it).
+- **Say when a date hides a transaction.** Buxfer saves dates more than 30 days ahead but leaves them out of lists, even with a date range, until the date is near. A write with such a date says so, and that a keyword search finds it. The read-back after a new one searches by description as well as date.
 - **Tags must already exist.** A write that names an unknown tag stops, so a typo never creates a new tag; creating tags is its own write.
 - **Validate tag names.** Buxfer only refuses names over 100 characters, `,` and `"`. The MCP server also refuses `/` and non-ASCII characters (eg: Unicode emoji), which Buxfer accepts but mangles.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. Reconciling policy belongs to the calling skill, not the server. Every write’s answer shows the transaction’s status before and after.
