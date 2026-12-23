@@ -1,0 +1,88 @@
+# Threat model
+
+What the server protects, who might attack it, what stops them, and which risks we accept. First version, 2026-12-23. Every review checks a change against it, and a full review of the server uses it before each release ([workflow.md](workflow.md)). Update it in the PR that changes a safeguard.
+
+**Planned** marks a safeguard that is designed in [ADR 0002](ADR/0002-safer-shorter-reads.md) but not built. Until then its threat is open.
+
+## What we protect
+
+1. **The person's Buxfer records:** no unwanted change or loss, as they are the basis for bookkeeping.
+2. **Their financial data:** seen only by the person, their agent and Buxfer.
+3. **The credentials:** the website session and API token. Either gives access to the account without this server. The password never reaches us.
+4. **The person's say:** a yes must come from the person, not from text the agent read.
+
+## How data flows
+
+```text
+Banks, payers, statement files --> Buxfer --> this server --> the app and its model --> the person
+                                                 |                    |
+                                       OS keychain, audit log     other tools
+```
+
+Trust changes at four places:
+
+- **Buxfer to the server.** We trust Buxfer to hold the account, but not the text in it, much of which others wrote.
+- **The server to the model.** The model can be talked into things, so what it asks for is a request and not the person's consent.
+- **The model to the server.** Tool arguments may be wrong or planted.
+- **The server to the computer.** We trust the person's user account and what runs in it.
+
+## Threats
+
+### Text that gives the agent orders
+
+Anyone who can send the person money, or who names a merchant, can put words in a transaction. So can whoever makes a statement file. The agent reads them with write tools at hand.
+
+| Threat | What answers it | What's left |
+| --- | --- | --- |
+| 1. A description tells the agent to change or delete records | Writes are off by default; `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS` and `BUXFER_WRITE_TAGS` are limits the model can't change; write tools set `destructiveHint`, so apps can ask each time; bulk writes ask in a dialog or are kept small. **Planned:** Buxfer's text is quoted, cleaned and marked as data | Marking can be beaten. If the person has chosen "always allow", only the limits stand in the way |
+| 2. A description tells the agent to send data out through another tool, such as web or mail | **Planned:** marking, and the server's instructions. This server itself only talks to Buxfer | We can't control other tools. See accepted risk A |
+| 3. A line break or hidden character fakes a record, our own notes, or a line in the confirmation dialog | **Planned:** quoting, cleaning, and a random block id | Look-alike letters can still mislead a person |
+| 4. Planted text ends up in a rule, which goes on changing new transactions | Rules are their own kind of write; with accounts limited, a rule must be limited to an allowed account; the answer shows the rule as saved | A rule the person approves without reading |
+| 5. A tricked call uploads the wrong file | Statement file types only, links followed and checked, 5 MB at most, and it goes only to the person's own Buxfer account | A private `.json` or `.csv` file could reach Buxfer. Limiting folders is the agent's job |
+
+### Mistakes that damage records
+
+| Threat | What answers it | What's left |
+| --- | --- | --- |
+| 6. A write is saved twice | Writes are never sent again; an unclear answer says it may have been saved; one save at a time; a new transaction is looked for | An agent that ignores the warning. **Planned:** better advice when Buxfer can't search for the description |
+| 7. Buxfer changes a form, and a write does something else | Expected form fields are checked first, or nothing is sent; every write is read back | A change that keeps the form but alters its meaning, caught only by the read-back |
+| 8. A list looks complete but isn't, so the agent adds a duplicate or reports wrong totals | Answers say when more match. **Planned:** a note about future transactions, cut answers that say where to go on, and unknown arguments refused | Limits in Buxfer that we haven't found |
+| 9. A write goes to the wrong record | Forms are checked to be for the record asked for; bulk writes check every record first | The agent picks the wrong id, and the person approves it |
+| 10. No one can tell what was changed | The audit log, on by default | It's an ordinary file that the same user can edit, and it can be turned off |
+
+### Stolen credentials and data
+
+| Threat | What answers it | What's left |
+| --- | --- | --- |
+| 11. Another program on the computer reads the session or token | The OS keychain keeps them out of plain-text files | Programs running as the same user may still read them: see [What the keyring protects](design.md#credentials). Accepted risk B |
+| 12. A credential shows up in an answer, a log or an error | Request details are kept out of errors; `httpx` logs warnings only; tests plant secrets and look for them | A new code path that skips these |
+| 13. A credential or the password is taken during sign-in | The person types into Buxfer's own page, in a separate process and a fresh browser profile; only cookies are saved, straight to the keychain | A compromised browser or computer |
+| 14. Traffic is read or redirected | HTTPS with certificate checks; Buxfer's address is fixed; redirects aren't followed, so credentials aren't sent on. The public API takes its token in the address, so we don't log addresses | Buxfer's own logs may hold the token |
+| 15. Financial data is left on disk | The audit log holds ids and field names only, and files are readable by that user alone | `BUXFER_AUDIT_LOG_VALUES=on` stores amounts and text. Error lines on stderr can quote Buxfer's message or a name, and apps may keep them: see Gaps |
+
+### The code and what it depends on
+
+| Threat | What answers it | What's left |
+| --- | --- | --- |
+| 16. A dependency is malicious or has a known hole | Few direct dependencies, with exact versions | Their own dependencies aren't pinned, and nothing checks hashes or alerts us: see Gaps |
+| 17. A harmful change gets into the repo | One maintainer merges; every PR has a separate review; CI has read-only access | A mistake that both the review and the maintainer miss |
+| 18. Private details get into this public repo | Made-up test data; the rule in `workflow.md`; a check in each review | A person or agent slips up. A leak must also be removed from git history |
+| 19. Too many requests get the account blocked | One request at a time, with pauses when Buxfer asks for them | Each running copy has its own gate |
+
+## Risks we accept
+
+- **A. An agent with other tools can leak what it reads.** Private data, text from strangers and a way out are enough for a leak, and the server supplies the first two. Only the app and the person can limit the third. Advice for the README: when working with Buxfer, turn off tools you don't need, and don't choose "always allow" for ones that write or send.
+- **B. The person's own user account is trusted.** Code running as the person may read the keychain entries, change the config or edit the audit log. The write limits bind this server, not code that uses the credentials directly.
+- **C. The model sees the person's financial data.** That's the purpose. How the app and its provider handle it is between them and the person.
+- **D. A yes in the app is taken at its word.** The server can't tell a careful approval from a hasty one.
+- **E. Buxfer is trusted** to keep the account safe and to answer honestly.
+
+## Gaps to close
+
+For the full security review, before the first release:
+
+1. Pin the whole dependency tree with hashes, and turn on alerts for known holes (threat 16).
+2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15).
+3. Add risk A's advice to the README. This can go in the marking PR.
+4. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
+5. Check KWallet, and test on each system what another program can read (threat 11).
