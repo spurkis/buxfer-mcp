@@ -245,7 +245,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 
 -   **Token Safety**: Your Buxfer token and website session are sensitive. Never share them or commit them to version control.
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
--   **What the keychain doesn't do**: It keeps them out of plain-text files, but doesn't protect them from other programs running as you. On Windows, and on Linux with an unlocked GNOME Keyring, such a program can read them. On macOS, other programs normally get a prompt, but any script run by the same Python as this server can read them without one. KWallet hasn't been checked. `BUXFER_WRITES` and the other write limits only apply to this server, not to something that uses your token or session directly.
+-   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
