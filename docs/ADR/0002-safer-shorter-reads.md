@@ -7,8 +7,6 @@ Status: Accepted, 2026-12-23
 This is the design for findings 3 and 5 of the [design review](../design.md#design-review-21-dec-2026), and for splitting `list_transactions`. The server isn't changed yet. What we found:
 
 - **Text written by others reaches the model unmarked.** Anyone who can put words in a bank description, an e-transfer message or a statement file can write to the agent, next to tools that change data. A line break in a description can fake a whole record, or a line in the dialog that asks a person to confirm a delete.
-- **Every answer goes out twice.** Our tools return plain text, and the MCP SDK also copies it into `structuredContent` as `{"result": "..."}`. Checked on SDK 2.4.0.
-- **Apps differ in which copy the model sees.** The [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) has a server send both. Bug reports with tests ([1](https://github.com/anthropics/claude-code/issues/103396), [2](https://github.com/anthropics/claude-code/issues/55677)) say Claude Code passes on only `structuredContent`, on purpose, while claude.ai and the desktop app's chat pass on the text, and claude.ai perhaps both. So a warning in only one copy would be missed somewhere. We haven't tested this ourselves.
 - **Results have limits:** about 150,000 characters in claude.ai and the desktop app, and 25,000 tokens in Claude Code ([Anthropic](https://claude.com/docs/connectors/building)). A transaction takes about 220 characters today, and over 1,000 with `raw=true`, so 500 of them can pass both.
 - **Unknown arguments are ignored without a word.** Once `summary` is gone, an old skill that sends `summary=true` would get a list and no error.
 - **`details=true` can no longer do anything useful.** It applies only on the public API, and it needs the website session whose absence got us there.
@@ -18,7 +16,7 @@ This is the design for findings 3 and 5 of the [design review](../design.md#desi
 
 ### 1. Text only
 
-Every tool is registered with `structured_output=False`, so there is one copy of each answer and every app shows the same one. This **changes the review's decision** to add `structuredContent` to reads: nothing uses it today, it costs size, and it would need its own marking. `raw=true` stays for scripts that want JSON.
+Tools answer in text, without `structuredContent`, so every app shows the model the same thing. [ADR 0003](0003-text-only-answers.md) has the reasons. `raw=true` stays for scripts that want JSON.
 
 ### 2. Buxfer's text is quoted, inside a marked block
 
@@ -84,8 +82,7 @@ Each updates `design.md`, `CLAUDE.md`, the README and tool descriptions to match
 
 ## Rejected
 
-- **`structuredContent` for reads, with the text beside it.** Bigger, and the two copies can differ in what the model is warned about. Worth another look if a program, rather than an agent, needs typed results.
-- **JSON as the only format.** Quoting comes free, but each transaction is about a third longer, as every line repeats the field names.
+- **JSON as the only format.** Quoting comes free, but each transaction is about a quarter longer, as every line repeats the field names.
 - **Marking between the words, or encoding the text** ([spotlighting](https://arxiv.org/html/2403.14720v1)). Stronger than delimiters in that study, but agents copy descriptions into searches and rules, which must match exactly.
 - **Looking for suspicious phrases and removing them.** Easy to get round, and it would change bookkeeping data.
 - **Keeping `page`, and lowering `limit` to fit.** The size of a row isn't known beforehand, so rows could be skipped unnoticed.
