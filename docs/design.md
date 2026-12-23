@@ -141,9 +141,23 @@ Because the public API only supports a small subset of actions users need. Linki
 **Decisions:**
 
 1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
-2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time with a 0.1 s pause (writes: 0.5 s), so the server is a respectful Buxfer client rather than a burst of requests. A call returns up to 50 by default and 500 at most, and says when more match.
+2. **Transactions are fetched 10 per request** (the website's fixed page), one request at a time (see Request pacing). A call returns up to 50 by default and 500 at most, and says when more match.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
 4. **Counts come from the list page's total.** `/apix` gives no totals, but the website's own list page (`/a/transactions`, HTML) shows "1 - 100 of N". `summary=true` reads only that N, one request per status (and per account with `by_account=true`), and scrapes no rows. Listings stay on `/apix` JSON.
+
+## Request pacing
+
+Apps can run read-only tools at the same time, so tools that each paced themselves would still add up to a burst. Every request to Buxfer, website and public API alike, therefore goes through one shared gate (`pacing.py`).
+
+- **One at a time.** The gate stays closed while a request is out, then for 0.1 s after a read or 0.5 s after a write. `BUXFER_REQUEST_DELAY` can lengthen that gap, for example for live tests, but never shorten it. It stops at 5 seconds: a save takes seven or more requests, several of them after Buxfer has it, and an app that stopped waiting would show a saved transaction as a failure. The cost: a slow request holds up the others, and details on the public API (`details=true`) are no longer looked up five at once.
+- **A stalled request can't hold everyone up for long.** Each has 30 seconds from start to finish (a file upload has 120), as `httpx`'s own timeout restarts whenever a byte arrives. A save that runs out of time may have gone through, and says so. A request waits at most 60 seconds behind others, then gives up unsent, and a write says that it wasn't sent.
+- **Back off when Buxfer pushes back.** A 429 ("too many requests") or 503 ("unavailable") pauses the whole gate, so other calls don't keep knocking. It lasts as long as Buxfer's `Retry-After` asks (an hour at most, so an odd reply can't shut the server out for days), or else 2, 4, then 8 seconds, starting again after a good answer.
+- **Reads are sent again**, up to three times.
+- **Writes never are.** Any POST counts as a write, even one that only fetches a form. A busy answer to a save gets the same "may or may not have gone through, check first" as any unclear answer. A write that was still waiting at the gate says it wasn't sent.
+- **A tool call sits through at most 30 seconds of pauses.** After that it fails at once and says how long to wait. Pauses that other calls sit through don't count. That is never reported as a missing record or an expired session, and never falls back to the public API.
+- **No deadlock.** The gate is the innermost lock: nothing that holds it waits for another, so it can be used under the lock that makes saves run one at a time. Both are freed after an error or a cancelled call.
+
+Limits: each running copy of the server has its own gate, and the sign-in window, which runs in its own process and checks once a second whether the person has signed in, isn't behind it. How Buxfer signals overload isn't known, and we don't provoke it to find out: back-off is tested against a fake Buxfer only.
 
 ## Safeguards for destructive actions
 
@@ -182,7 +196,7 @@ A local, append-only record of every write sent to Buxfer, on by default (`audit
 | `time`, `tool` | when the call ended (local time with its offset), and which tool |
 | `ids` | the records sent to Buxfer, in order; when a delete stops part-way, the last one is where it stopped |
 | `fields` | the names of the fields sent, never their values |
-| `result` | `ok`; `check` (it didn't read back as asked, or couldn't be found); `error` (it may or may not have reached Buxfer); `interrupted` (the call was cancelled) |
+| `result` | `ok`; `check` (it didn't read back as asked, or couldn't be found); `error` (it may or may not have reached Buxfer); `not sent` (the last write was held back at the gate; in a bulk delete, the ids before the last were deleted); `interrupted` (the call was cancelled) |
 | `action`, `source`, `account`, `added`, `apply_to_past` | where they apply: create or edit, website or public API, an upload's account id and number of new transactions, whether a rule ran on past transactions |
 
 - **No financial data by default:** no amounts, descriptions, memos, tag names or error text, and never credentials. `BUXFER_AUDIT_LOG_VALUES=on` adds `before` and `after` values. The public API fallback gives none (nor a new transaction's id), and a bulk edit has no `url` from before.

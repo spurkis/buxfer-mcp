@@ -1,8 +1,7 @@
 """Helpers shared by the tools that use the website API (apix.py): the public-API fallback,
 transaction details, name lookups and the transaction-search vocabulary."""
-import asyncio
 
-from . import apix, credentials
+from . import apix, credentials, pacing
 from .app import FAILED, logger
 
 MAX_DETAILS = 50  # website-API lookups per list_transactions call
@@ -16,26 +15,17 @@ async def fetch_details(transactions):
     ids = [t.get("id") for t in transactions[:MAX_DETAILS] if t.get("id")]
     if not ids:
         return {}, ""
-    semaphore = asyncio.Semaphore(5)
-
-    async def one(tid):
-        async with semaphore:
-            return tid, await apix.fetch_transaction(tid)
-
-    try:
-        results = await asyncio.gather(*(one(t) for t in ids), return_exceptions=True)
-    except Exception as e:  # pragma: no cover - gather with return_exceptions doesn't raise
-        return {}, f"⚠️ Details unavailable: {e}"
-    details, failed = {}, 0
-    for r in results:
-        if isinstance(r, apix.SessionError):
-            return {}, f"⚠️ {r}"
-        if isinstance(r, Exception):
+    details, failed, note = {}, 0, ""
+    for tid in ids:
+        try:
+            details[tid] = await apix.fetch_transaction(tid)
+        except apix.SessionError as e:
+            return {}, f"⚠️ {e}"
+        except pacing.BusyError as e:  # the rest would only meet the same pause
+            note = f"⚠️ Some details are missing: {e}\n"
+            break
+        except Exception:
             failed += 1
-            continue
-        tid, data = r
-        details[tid] = data
-    note = ""
     if failed:
         note += f"⚠️ Details unavailable for {failed} transaction(s) (for example the parent of a split).\n"
     if len(transactions) > MAX_DETAILS:

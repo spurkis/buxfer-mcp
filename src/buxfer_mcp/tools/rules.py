@@ -1,5 +1,4 @@
 """Rules: list_rules, save_rule and delete_rules."""
-import asyncio
 import json
 import re
 
@@ -186,7 +185,6 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     audit.write([rule_id] if rule_id else [], ["filters", "actions"], before={rule_id: old.get("data")} if old else None,
                 action="edit" if old else "create", apply_to_past=bool(apply_to_past))
     await apix.post_form(action, token, fields)
-    await asyncio.sleep(writes.WRITE_DELAY)
     look = f"Look for {'rule ' + rule_id if rule_id else 'the new rule'} with list_rules first."
     try:
         after = await apix.fetch_rules()
@@ -241,8 +239,6 @@ async def website_delete_rules(ids, ctx):
         if not go:
             return "🛑 Not confirmed, so nothing was deleted."
     for n, i in enumerate(ids):
-        if n:
-            await asyncio.sleep(writes.WRITE_DELAY)
         try:
             token, action, fields = await apix.get_form("/rule/delete", {"id": i})
             if str(fields.get("id")) != i or "all" in str(action).lower():
@@ -253,7 +249,6 @@ async def website_delete_rules(ids, ctx):
             return with_note(note, writes.stopped(len(ids), lines[n], e, lines[:n]))
     done = (f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
             "tags they already added stay):\n" + "\n".join(lines))
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
     except Exception as e:

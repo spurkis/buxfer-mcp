@@ -13,8 +13,9 @@ The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `
 - `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
 - `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: shared formatters
 - `public_api.py`: everything that calls the public API (`/api`). The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way
+- `pacing.py`: the gate every request to Buxfer goes through (gaps, back-off on 429 and 503). Wrap each `client.get/post/request` in `pacing.read` or `pacing.write` (any POST), never add a delay in a tool, and never resend a write; see docs/design.md, Request pacing. A `BusyError` isn't a `ValueError`: let it through
 - `apix.py` (website-API client), `credentials.py` (keyring), `write_policy.py`, `login.py` (the sign-in window, run in its own process), `default_browser.py`, `version.py`
-- Tests patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `public_api.make_buxfer_request`, `writes.WRITE_DELAY`, `writes.read_url`) rather than importing those names
+- Tests patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names
 
 ### Technology Stack
 - **Language**: Python 3.11
@@ -147,6 +148,7 @@ All tools return formatted strings with:
 - No credentials are needed in `env` when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
 - Writes need `"BUXFER_WRITES"` in `env`: `on` for every kind, or a list of kinds (`transactions, tags, rules, repeats, budgets, sync`); `"BUXFER_WRITE_ACCOUNTS"` limits every write to account names, `*` patterns or ids, and `"BUXFER_WRITE_TAGS"` limits tag writes, budgets and rules' tags to tag names or patterns (defaults: all).
 - `"BUXFER_BULK_MAX_WITHOUT_DIALOG"` (default 5) caps a bulk write when the app has no confirmation dialog; `"BUXFER_AUDIT_LOG"` (a folder, or `off`) and `"BUXFER_AUDIT_LOG_VALUES"` set the log of writes.
+- `"BUXFER_REQUEST_DELAY"` (seconds, up to 5) lengthens the gap after every request to Buxfer, e.g. for live tests.
 - Server name "buxfer" can be customized.
 
 ## Usage Patterns
@@ -228,7 +230,7 @@ All tools return formatted strings with:
 ### API Limitations
 - Maximum 100 transactions per page
 - Token may expire (require refresh)
-- Rate limiting may apply (not documented)
+- Rate limiting may apply (not documented); a 429 or 503 pauses every request (`pacing.py`)
 
 ### Server Limitations
 - Read-only except save_transaction (create and edit), edit_transactions (bulk edit), split_transaction, unsplit_transaction, upload_statement (upload) and delete_transactions

@@ -7,7 +7,7 @@ import sys
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 
-from . import audit
+from . import audit, pacing
 from .version import __version__
 
 # Configure logging to stderr
@@ -61,11 +61,11 @@ def tool(name, title, annotations):
     def register(fn):
         @functools.wraps(fn)
         async def call(*args, **kwargs):
-            with audit.recording(name) as entry:
+            with pacing.tool_call(), audit.recording(name) as entry:
                 text = await fn(*args, **kwargs)
                 failed = text.startswith(FAILED)
                 if failed:
-                    entry.result = "error"
+                    entry.result = entry.failure
             if not entry.saved:
                 text += "\n\n⚠️ This write couldn't be saved to the audit log (see BUXFER_AUDIT_LOG in the README)."
             if failed:

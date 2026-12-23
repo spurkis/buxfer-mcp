@@ -1,6 +1,4 @@
 """Tags: list_tags, save_tag and delete_tags."""
-import asyncio
-
 from mcp.server.mcpserver import Context
 
 from .. import apix, audit, credentials, public_api, write_policy, writes
@@ -85,7 +83,6 @@ async def website_save_tag(name, tag_id, new_name):
         fields.update({"newName": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
         audit.write([tag.get("id")], ["name"], before={str(tag.get("id")): old}, action="edit")
         await apix.post_form(action, token, fields)
-        await asyncio.sleep(writes.WRITE_DELAY)
         try:
             got = (await tags_by_name())[0].get(new.lower())
             if not got or str(got.get("id")) != str(tag.get("id")):
@@ -106,7 +103,6 @@ async def website_save_tag(name, tag_id, new_name):
     fields.update({"name": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
     audit.write(fields=["name"], action="create")
     await apix.post_form(action, token, fields)
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         got = (await tags_by_name())[0].get(path.lower())
         if not got:
@@ -153,8 +149,6 @@ async def website_delete_tags(refs, ctx):
     deleted = []
     for n, t in enumerate(found):
         line = f"• {t.get('name')} (ID {t.get('id')})"
-        if n:
-            await asyncio.sleep(writes.WRITE_DELAY)
         try:
             token, action, fields = await apix.get_form("/tag/delete", {"id": t.get("id")})
             if str(fields.get("id")) != str(t.get("id")):
@@ -166,7 +160,6 @@ async def website_delete_tags(refs, ctx):
         deleted.append(line)
     done = (f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
             "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
-    await asyncio.sleep(writes.WRITE_DELAY)
     try:
         _, after = await tags_by_name()
     except Exception as e:

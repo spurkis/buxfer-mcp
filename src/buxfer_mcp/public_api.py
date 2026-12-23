@@ -5,12 +5,11 @@ Code that started from upstream (brianliston/buxfer, itself from
 vic7ord1st/Buxfer-MCP-Server) is kept together in this module, apart from the
 rest of the server.
 """
-import asyncio
 import json
 
 import httpx
 
-from . import credentials
+from . import credentials, pacing
 from .app import logger
 from .formatting import MAX_DISPLAY, fmt_amount, format_detail, format_raw_transactions, format_txn_account, signed_amount
 from .version import USER_AGENT
@@ -71,14 +70,18 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
     try:
         async with httpx.AsyncClient(timeout=30.0, headers={"user-agent": USER_AGENT}) as client:
             if method.upper() == "GET":
-                response = await client.get(url, params=params)
+                response = await pacing.read(lambda: client.get(url, params=params))
             elif method.upper() == "POST":
-                response = await client.post(url, params=params, data=data)
+                response = await pacing.write(lambda: client.post(url, params=params, data=data))
             else:
                 raise ValueError(f"Unsupported HTTP method: {method}")
 
             response.raise_for_status()
             result = response.json()
+    except pacing.BusyError as e:
+        if not (e.sent and unsure):
+            raise
+        raise ValueError(str(e).rstrip(".") + unsure) from None
     except httpx.HTTPStatusError as e:
         maybe = unsure if e.response.status_code >= 500 else ""
         raise ValueError(f"Buxfer API returned HTTP {e.response.status_code} for endpoint '{endpoint}'{maybe}") from None
@@ -232,17 +235,9 @@ async def fetch_all_transactions(params):
     total_pages = (num_total + 99) // 100
     pages_to_fetch = min(total_pages, MAX_AUTO_PAGES)
 
-    # Fetch remaining pages concurrently (bounded), preserving page order
-    semaphore = asyncio.Semaphore(5)
-
-    async def fetch_page(p):
-        async with semaphore:
-            r = await make_buxfer_request("GET", "transactions", params={**params, "page": p})
-            return r.get("response", {}).get("transactions", [])
-
-    pages = await asyncio.gather(*(fetch_page(p) for p in range(2, pages_to_fetch + 1)))
-    for page_txns in pages:
-        transactions.extend(page_txns)
+    for p in range(2, pages_to_fetch + 1):
+        r = await make_buxfer_request("GET", "transactions", params={**params, "page": p})
+        transactions.extend(r.get("response", {}).get("transactions", []))
 
     return transactions, num_total, total_pages > MAX_AUTO_PAGES
 

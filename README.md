@@ -140,6 +140,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
 | `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
+| `BUXFER_REQUEST_DELAY` | the fewest seconds (up to 5) to leave after each request to Buxfer, to slow the server down. A save takes seven or more requests, so 3 makes it take about half a minute | 0.1 after a read, 0.5 after a write |
 
 `BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test *"`, `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
 
@@ -236,6 +237,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Reads need it; without it they use the API token, if saved. |
 | **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
+| **"Buxfer is busy or wants fewer requests"** | Wait as long as the message says, then try again. If it was a save, check in Buxfer first whether it went through. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |
 | **macOS: "python3 was prevented from modifying apps"** | An installed browser tried to update itself during sign-in; nothing was changed. Install Playwright's Chromium to avoid it. |
 | **Connection Refused** | Check your internet connection. |

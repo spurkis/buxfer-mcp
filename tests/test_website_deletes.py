@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, credentials, writes, tools
+from buxfer_mcp import apix, credentials, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -54,9 +54,7 @@ class Site:
         return [patch.object(credentials, "get_session", return_value="s=1"),
                 patch.object(apix, "fetch_transaction", self.fetch_transaction),
                 patch.object(apix, "get_form", self.get_form),
-                patch.object(apix, "post_form", self.post_form),
-                patch.object(apix, "PAGE_DELAY", 0),
-                patch.object(writes, "WRITE_DELAY", 0)]
+                patch.object(apix, "post_form", self.post_form)]
 
 
 def call(site, ids, ctx=None):

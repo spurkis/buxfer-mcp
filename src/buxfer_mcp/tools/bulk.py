@@ -1,5 +1,4 @@
 """Several transactions at once: delete_transactions and edit_transactions (bulk edit)."""
-import asyncio
 import json
 
 from mcp.server.mcpserver import Context
@@ -32,9 +31,7 @@ async def confirm_bulk(ctx, lines, verb="Delete"):
 
 async def website_delete_transactions(ids, ctx):
     found, problems = [], []
-    for n, tid in enumerate(ids):
-        if n:
-            await asyncio.sleep(apix.PAGE_DELAY)
+    for tid in ids:
         try:
             t = await apix.fetch_transaction(tid)
         except apix.SessionError:
@@ -64,8 +61,6 @@ async def website_delete_transactions(ids, ctx):
     deleted = []
     for n, t in enumerate(found):
         tid = str(t.get("id"))
-        if n:
-            await asyncio.sleep(writes.WRITE_DELAY)
         accepted = False
         try:
             token, action, fields = await apix.get_form("/transaction/delete", {"id": tid})
@@ -74,7 +69,6 @@ async def website_delete_transactions(ids, ctx):
             audit.write([tid], before=snapshot(t))
             await apix.post_form(action, token, fields)
             accepted = True
-            await asyncio.sleep(writes.WRITE_DELAY)
             await check_deleted(tid)
         except Exception as e:  # stop at the first surprise: the website may have changed
             if accepted:
@@ -125,9 +119,7 @@ BULK_FIELDS = ("description", "amount", "date", "memo", "url", "status", "tagsTo
 async def check_writable(ids):
     """Read every transaction first: (found, problems). Split transactions can't be bulk-edited or deleted."""
     found, problems = [], []
-    for n, tid in enumerate(ids):
-        if n:
-            await asyncio.sleep(apix.PAGE_DELAY)
+    for tid in ids:
         try:
             t = await apix.fetch_transaction(tid)
         except apix.SessionError:
@@ -243,7 +235,6 @@ async def website_bulk_edit(ids, a, ctx):
 
     out, bad = [], 0
     for n, t in enumerate(found):
-        await asyncio.sleep(apix.PAGE_DELAY)
         try:
             after = await apix.fetch_transaction(str(t.get("id")))
             url = await writes.read_url(after.get("id")) if "url" in wanted else None
