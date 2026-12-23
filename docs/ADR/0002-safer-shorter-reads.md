@@ -8,7 +8,7 @@ This is the design for findings 3 and 5 of the [design review](../design.md#desi
 
 - **Text written by others reaches the model unmarked.** Anyone who can put words in a bank description, an e-transfer message or a statement file can write to the agent, next to tools that change data. A line break in a description can fake a whole record, or a line in the dialog that asks a person to confirm a delete.
 - **Every answer goes out twice.** Our tools return plain text, and the MCP SDK also copies it into `structuredContent` as `{"result": "..."}`. Checked on SDK 2.4.0.
-- **Apps differ in which copy the model sees.** The [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) has a server send both. [One report with measurements](https://github.com/wonderwhy-er/DesktopCommanderMCP/issues/521) shows Claude Code passing on `structuredContent`, and the titles of several other bug reports say it then drops the text. So a warning that is only in the text may never be read.
+- **Apps differ in which copy the model sees.** The [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) has a server send both. Bug reports with tests ([1](https://github.com/anthropics/claude-code/issues/103396), [2](https://github.com/anthropics/claude-code/issues/55677)) say Claude Code passes on only `structuredContent`, on purpose, while claude.ai and the desktop app's chat pass on the text, and claude.ai perhaps both. So a warning in only one copy would be missed somewhere. We haven't tested this ourselves.
 - **Results have limits:** about 150,000 characters in claude.ai and the desktop app, and 25,000 tokens in Claude Code ([Anthropic](https://claude.com/docs/connectors/building)). A transaction takes about 220 characters today, and over 1,000 with `raw=true`, so 500 of them can pass both.
 - **Unknown arguments are ignored without a word.** Once `summary` is gone, an old skill that sends `summary=true` would get a list and no error.
 - **`details=true` can no longer do anything useful.** It applies only on the public API, and it needs the website session whose absence got us there.
@@ -93,7 +93,7 @@ Each updates `design.md`, `CLAUDE.md`, the README and tool descriptions to match
 
 ## Consequences
 
-- Answers are safer to read and about half the size sent, and a long list can be read to the end without gaps.
+- Answers are safer to read, and are sent once rather than twice (fewer tokens only in apps that pass on both copies), and a long list can be read to the end without gaps.
 - Skills that use `page`, `summary` or `details`, or read today's layout, must change. They get a clear error for the arguments.
 - One-line rows are harder for a person to read in the app's raw tool output.
 - A new transaction that arrives between two calls shifts the list by one, so a row can repeat. This is so with `page` too.
