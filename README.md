@@ -245,6 +245,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 
 -   **Token Safety**: Your Buxfer token and website session are sensitive. Never share them or commit them to version control.
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
+-   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
