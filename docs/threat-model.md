@@ -86,3 +86,4 @@ For the full security review, before the first release:
 3. Add risk A's advice to the README. This can go in the marking PR.
 4. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
 5. Check KWallet, and test on each system what another program can read (threat 11).
+6. Scan our code in CI for security mistakes (SAST), for example with CodeQL (threats 5, 12 and 17). Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6, plus random input (fuzzing) for the text helper and the form parser.
