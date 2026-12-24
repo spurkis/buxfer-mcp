@@ -364,10 +364,75 @@ def csv_bad_format(x):
     return csv_columns(x, csv_columns="date,memo,amount", date_format="nope")
 
 
+def bulk_edit_refused(x):
+    site = SplitSite([split_txn(7), split_txn(8)])
+
+    async def post_form(action, token, fields):
+        raise apix.BuxferError("Buxfer refused the change", says=x)
+    site.post_form = post_form
+    return site.call(tools.bulk.edit_transactions, "7,8", description="New")
+
+
+def rule_choice(x):
+    """The rule form's own menu has the text as a choice."""
+    site = TagSite()
+    label = x.replace("<", "").replace('"', "&quot;")
+    real = site.get_form_page
+
+    async def get_form_page(path, params=None):
+        token, action, fields, html = await real(path, params)
+        return token, action, fields, html.replace("Pending", label)
+    site.get_form_page = get_form_page
+    return site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="status_edit", value="nope")])
+
+
+def csv_reply(x, html):
+    """Buxfer answers a CSV upload with this HTML."""
+    site = UploadSite()
+
+    async def post_form_body(action, token, fields):
+        return {"status": "OK", "html": html, "script": x}
+    site.post_form_body = post_form_body
+    return site.call(account_id="11", content=CSV, file_name="s.csv")
+
+
+def escaped(x):
+    return x.replace('"', "&quot;")
+
+
+def csv_without_a_map(x):
+    return csv_reply(x, f'<form action="{escaped(x)}"><input name="{escaped(x)}" value="1"></form>')
+
+
+def csv_raw_date_format(x):
+    return csv_reply(x, f'<form action="/w/upload"><input name="field-0" value="{escaped(x)}">'
+                        f'<input name="dateFormat" value="{escaped(x)}"></form>')
+
+
+def upload_not_confirmed(x):
+    async def send(transport, request):
+        page = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>' if request.method == "GET" else x
+        return httpx.Response(200, text=page, request=request)
+
+    async def go():
+        try:
+            await apix.upload_file("s.ofx", b"x")
+        except apix.BuxferError as e:
+            return formatting.failure(e)
+    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+                         patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send)], go)
+
+
+def refused_tag(x):
+    with patch.dict("os.environ", BUXFER_WRITE_TAGS="Something else"):
+        return tag_site(x).call(tools.tags.delete_tags, "4")
+
+
 SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, csv_columns,
-             csv_bad_format]
+             csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
+             upload_not_confirmed, refused_tag]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
@@ -411,6 +476,28 @@ def test_the_dialog_has_one_line_per_transaction():
     assert len(lines) == 2 and [line[:4] for line in lines] == ["• 7:", "• 8:"]
     assert "EVIL" not in heading and "EVIL" not in STRING.sub("", "\n".join(lines)) and "<buxfer-data id" not in asked[0]
     assert site.deleted == ["7", "8"]
+
+
+# --- differences that quoting hides ---
+
+@pytest.mark.parametrize("asked, has, hidden", [
+    ("one\ntwo", "one\r\ntwo", True), ("a\u200bb", "ab", True), ("m" * 1000 + "x", "m" * 1000 + "y", True), ("one", "two", False)])
+def test_a_difference_that_quoting_hides_is_explained(asked, has, hidden):
+    line = writes.compare({"memo": asked}, {"memo": has})["memo"]
+    assert ("differ only in line breaks" in line) is hidden
+    site = SplitSite([split_txn(7)])
+    real = site.post_form
+
+    async def post_form(action, token, fields):
+        return await real(action, token, {**fields, "desc-0": has})
+    site.post_form = post_form
+    text = site.call(tools.splits.split_transaction, "7", [tools.splits.SplitPiece(amount="6", description=asked), PIECES[1]])
+    assert "doesn't read back as asked" in text and ("differ only in line breaks" in text) is hidden
+
+
+def test_a_missing_account_is_not_quoted_as_a_name():
+    item = {k: v for k, v in web_item("x").items() if k != "account"}
+    assert "Account: Unknown |" in public_api.format_transaction(tools.transactions.web_txn(item), item)
 
 
 # --- Buxfer's own messages ---

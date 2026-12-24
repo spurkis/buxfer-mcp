@@ -154,10 +154,13 @@ async def website_set_split(tid, pieces):
     lines = [f"Transaction {ident(top)}: {name_of(fields, 'description')}, {want:,.2f}", *labelled("Pieces:", now), *was]
     matches = sorted(got) == sorted(asked)
     audit.done(after={top: now}, matches=matches)
+    warning = ""
     if not matches:
         lines += labelled("Asked for:", rows)
-    return answer(f"{head} (website)", lines, note,
-                  "" if matches else "⚠️ Buxfer's split doesn't read back as asked. The data above has both.")
+        warning = "⚠️ Buxfer's split doesn't read back as asked. The data above has both."
+        if sorted(split_line(*r[:4]) for r in now) == sorted(split_line(*r) for r in rows):
+            warning += f" As shown, {writes.HIDDEN_DIFFERENCE}."
+    return answer(f"{head} (website)", lines, note, warning)
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:

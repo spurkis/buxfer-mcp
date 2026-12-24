@@ -96,7 +96,7 @@ def web_txn(t):
         "id": t.get("id"), "description": t.get("description"), "date": t.get("date"),
         "type": t.get("transactionType"), "amount": amount, "status": t.get("status"),
         "tags": ", ".join(t.get("tagNames") or []),
-        "accountName": (t.get("account") or {}).get("name", "Unknown"),
+        "accountName": (t.get("account") or {}).get("name"),
     }
     for side in ("fromAccount", "toAccount"):
         if t.get(side):

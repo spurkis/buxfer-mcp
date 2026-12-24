@@ -73,6 +73,9 @@ def txn_accounts(t):
     ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}
     return {i for i in ids if i}
 
+# quote() can make two different texts look the same
+HIDDEN_DIFFERENCE = "they differ only in line breaks, tabs, invisible characters or a part that was cut off"
+
 def compare(wanted, got):
     """{field: line} for each requested field that didn't read back as asked. The lines go in the block."""
     diffs = {}
@@ -89,7 +92,8 @@ def compare(wanted, got):
             same = str(have or "") == str(want or "")
         if not same:
             have = ", ".join(map(str, have)) if isinstance(have, list) else "" if have is None else have
-            diffs[field] = f"{field}: asked for {quote(want)}, Buxfer has {quote(have)}"
+            asked, has = quote(want), quote(have)
+            diffs[field] = f"{field}: asked for {asked}, Buxfer has {has}" + (f" ({HIDDEN_DIFFERENCE})" if asked == has else "")
     return diffs
 
 def diffs_note(fields):
