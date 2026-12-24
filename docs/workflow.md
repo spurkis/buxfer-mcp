@@ -13,7 +13,7 @@ Small changes, such as docs, skip design and QA.
 
 The maintainer has two gates: approving the design (by merging its PR) and merging the code. Everything in between runs without them, unless a decision is theirs to make.
 
-Every review checks security. Before each release, a fresh thread also reviews the whole server and its dependencies against the threat model (`docs/threat-model.md`, still to be written).
+Every review checks security. Before each release, a fresh thread also reviews the whole server and its dependencies against the [threat model](threat-model.md).
 
 ## Rules for every role
 
