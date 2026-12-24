@@ -3,21 +3,25 @@ from mcp.server.mcpserver import Context
 
 from .. import apix, audit, credentials, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
+from ..formatting import Problem, answer, failure, ident, name_of, quote
 from ..website import website_or_public, with_note, with_source
 from ..writes import DELETE_MAX, confirm_items, split_refs
 
 def format_tag(tag):
-    text = f"• {tag.get('name', 'Unknown')}\n  ID: {tag.get('id', 'N/A')}"
+    text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
     parent_id = tag.get("parentId")
     if parent_id and parent_id != -1:
-        text += f" | Parent ID: {parent_id}"
+        text += f" | Parent ID: {ident(parent_id)}"
     return text
+
+def tag_line(tag):
+    return f"• {name_of(tag)} (ID {ident(tag.get('id'))})"
 
 async def web_tags():
     tags = await apix.fetch_items("tags")
     if not tags:
         return "ℹ️ No tags found"
-    return f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n" + "\n\n".join(format_tag(t) for t in tags)
+    return answer(f"🏷️ **Buxfer Tags** ({len(tags)} total)", ["\n\n".join(format_tag(t) for t in tags)])
 
 @tool(name="list_tags", title="List tags", annotations=READ_ONLY)
 async def list_tags() -> str:
@@ -33,12 +37,12 @@ def tag_path(name):
     """A full tag name, tidied ('A/ B' -> 'A / B'), after checking what Buxfer accepts."""
     parts = [p.strip() for p in str(name).split("/")]
     if not name or not all(parts):
-        raise ValueError(f"{name!r} isn't a tag name (give the full name, e.g. 'Parent / Child')")
+        raise Problem(f"{name!r} isn't a tag name (give the full name, e.g. 'Parent / Child')")
     for p in parts:
         if "," in p or '"' in p:
-            raise ValueError(f"Tag names can't hold a comma or a double quote: {p!r}")
+            raise Problem(f"Tag names can't hold a comma or a double quote: {p!r}")
         if len(p) > TAG_PART_MAX:
-            raise ValueError(f"Each part of a tag name is at most {TAG_PART_MAX} characters: {p[:20]!r}...")
+            raise Problem(f"Each part of a tag name is at most {TAG_PART_MAX} characters: {p[:20]!r}...")
     return " / ".join(parts)
 
 def split_tag(path):
@@ -57,10 +61,10 @@ def find_tag(by_name, tags, ref):
         for t in tags:
             if str(t.get("id")) == ref:
                 return t
-        raise ValueError(f"No tag with id {ref} (see list_tags)")
+        raise Problem(f"No tag with id {ref} (see list_tags)")
     t = by_name.get(tag_path(ref).lower())
     if not t:
-        raise ValueError(f"No tag named {ref!r} (see list_tags; give the full name)")
+        raise Problem(f"No tag named {quote(ref)} (see list_tags; give the full name)")
     return t
 
 async def website_save_tag(name, tag_id, new_name):
@@ -71,12 +75,12 @@ async def website_save_tag(name, tag_id, new_name):
         new = tag_path(new_name or name if tag_id else new_name)
         write_policy.check_tags([old, new])
         if new.lower() == str(old).lower():
-            return f"ℹ️ Tag '{old}' already has that name; nothing changed."
+            return answer("ℹ️ The tag already has that name; nothing changed.", [tag_line(tag)])
         if new.lower() in by_name:
-            raise ValueError(f"There's already a tag named '{by_name[new.lower()].get('name')}'")
+            raise Problem("There's already a tag with that name; nothing was changed", [tag_line(by_name[new.lower()])])
         parent, last = split_tag(new)
         if parent and parent.lower() not in by_name:
-            raise ValueError(f"No parent tag named '{parent}': create it first")
+            raise Problem(f"No parent tag named {quote(parent)}: create it first")
         token, action, fields = await apix.get_form("/tag/edit", {"id": tag.get("id")})
         if str(fields.get("id")) != str(tag.get("id")):
             raise apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
@@ -86,19 +90,20 @@ async def website_save_tag(name, tag_id, new_name):
         try:
             got = (await tags_by_name())[0].get(new.lower())
             if not got or str(got.get("id")) != str(tag.get("id")):
-                raise apix.BuxferError(f"no tag '{new}' with id {tag.get('id')} reads back.")
+                raise apix.BuxferError(f"tag {ident(tag.get('id'))} doesn't read back with the new name.")
         except Exception as e:
-            return writes.unchecked(e, f"Look for tag {tag.get('id')} with list_tags first.")
+            return writes.unchecked(e, f"Look for tag {ident(tag.get('id'))} with list_tags first.")
         audit.done(after={str(got.get("id")): got.get("name")})
-        return f"✅ Renamed tag '{old}' to '{got.get('name')}' (ID {got.get('id')}). Its transactions, rules and budgets follow it."
+        return answer("✅ Renamed the tag. Its transactions, rules and budgets follow it.",
+                      [f"Was: {quote(old)}", f"Now: {name_of(got)} (ID {ident(got.get('id'))})"])
     path = tag_path(name)
     write_policy.check_tags([path])
     if path.lower() in by_name:
         t = by_name[path.lower()]
-        return f"ℹ️ Tag '{t.get('name')}' already exists (ID {t.get('id')}); nothing changed."
+        return answer("ℹ️ The tag already exists; nothing changed.", [tag_line(t)])
     parent, last = split_tag(path)
     if parent and parent.lower() not in by_name:
-        raise ValueError(f"No parent tag named '{parent}': create it first")
+        raise Problem(f"No parent tag named {quote(parent)}: create it first")
     token, action, fields = await apix.get_form("/tag/add")
     fields.update({"name": last, "parentTagName": by_name[parent.lower()].get("name") if parent else ""})
     audit.write(fields=["name"], action="create")
@@ -106,11 +111,11 @@ async def website_save_tag(name, tag_id, new_name):
     try:
         got = (await tags_by_name())[0].get(path.lower())
         if not got:
-            raise apix.BuxferError(f"'{path}' doesn't read back.")
+            raise apix.BuxferError("it doesn't read back.")
     except Exception as e:
-        return writes.unchecked(e, f"Look for '{path}' with list_tags first.")
+        return writes.unchecked(e, f"Look for {quote(path)} with list_tags first.")
     audit.done([got.get("id")], after={str(got.get("id")): got.get("name")})
-    return f"✅ Created tag '{got.get('name')}' (ID {got.get('id')})."
+    return answer("✅ Created the tag.", [tag_line(got)])
 
 @tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
 async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
@@ -123,12 +128,12 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_save_tag(name, tag_id, new_name), "website")
     except (apix.SessionError, write_policy.PolicyError) as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error saving a tag: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
 async def website_delete_tags(refs, ctx):
     by_name, tags = await tags_by_name()
@@ -137,8 +142,8 @@ async def website_delete_tags(refs, ctx):
     ids = {str(t.get("id")) for t in found}
     parents = [t for t in found if any(str(c.get("parentId")) == str(t.get("id")) and str(c.get("id")) not in ids for c in tags)]
     if parents:
-        raise ValueError(f"Tag '{parents[0].get('name')}' has tags under it: delete or move them first")
-    lines = [f"• {t.get('name')} (ID {t.get('id')})" for t in found]
+        raise Problem("A tag has tags under it: delete or move them first", [tag_line(parents[0])])
+    lines = [tag_line(t) for t in found]
     note = ""
     if len(found) > 1:
         go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? Their transactions lose them and their budgets are deleted.", lines)
@@ -148,7 +153,7 @@ async def website_delete_tags(refs, ctx):
     found.sort(key=lambda t: -str(t.get("name", "")).count(" / "))
     deleted = []
     for n, t in enumerate(found):
-        line = f"• {t.get('name')} (ID {t.get('id')})"
+        line = tag_line(t)
         try:
             token, action, fields = await apix.get_form("/tag/delete", {"id": t.get("id")})
             if str(fields.get("id")) != str(t.get("id")):
@@ -159,16 +164,16 @@ async def website_delete_tags(refs, ctx):
             return with_note(note, writes.stopped(len(found), line, e, deleted))
         deleted.append(line)
     done = (f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
-            "their transactions lost them and their budgets were deleted):\n" + "\n".join(lines))
+            "their transactions lost them and their budgets were deleted):")
     try:
         _, after = await tags_by_name()
     except Exception as e:
-        return note + writes.unchecked(e, "Look with list_tags first.") + "\n\n" + done
-    left = [t.get("name") for t in after if str(t.get("id")) in ids]
+        return note + writes.unchecked(e, f"Look with list_tags first.\n\n{done}", lines)
+    left = [tag_line(t) for t in after if str(t.get("id")) in ids]
     if left:
-        raise apix.BuxferError(f"Buxfer still shows {', '.join(repr(l) for l in left)} after the delete. Asked to delete:\n"
-                               + "\n".join(lines))
-    return note + done
+        raise apix.BuxferError(f"Buxfer still shows {len(left)} of these {len(lines)} tags after the delete",
+                               ["Asked to delete:", *lines, "Still there:", *left])
+    return note + answer(done, lines)
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: str, ctx: Context = None) -> str:
@@ -184,9 +189,9 @@ async def delete_tags(tags: str, ctx: Context = None) -> str:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_tags(refs, ctx), "website")
     except (apix.SessionError, write_policy.PolicyError) as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error deleting tags: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)

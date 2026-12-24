@@ -1,7 +1,7 @@
 """Budgets: list_budgets."""
 from .. import apix, public_api
 from ..app import READ_ONLY, logger, tool
-from ..formatting import fmt_amount
+from ..formatting import answer, fmt_amount, ident, name_of
 from ..website import website_or_public
 
 def amount_of(value):
@@ -10,8 +10,8 @@ def amount_of(value):
 
 def format_web_budget(b):
     amounts = b.get("amounts") or {}
-    text = f"• {b.get('displayName') or b.get('name', 'Unknown')}\n"
-    text += f"  Tag ID: {b.get('id', 'N/A')}\n"
+    text = f"• {name_of(b, 'displayName' if b.get('displayName') else 'name')}\n"
+    text += f"  Tag ID: {ident(b.get('id'))}\n"
     text += (f"  Budgeted: {fmt_amount(amount_of(amounts.get('budgeted')))}"
              f" | Spent: {fmt_amount(amount_of(amounts.get('activity')))}"
              f" | Available: {fmt_amount(amount_of(amounts.get('available')))}")
@@ -23,8 +23,8 @@ async def web_budgets():
     budgeted, _ = await apix.fetch_budgets()
     if not budgeted:
         return "ℹ️ No budgets found"
-    return (f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)\n\n"
-            + "\n\n".join(format_web_budget(b) for b in budgeted))
+    return answer(f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)",
+                  ["\n\n".join(format_web_budget(b) for b in budgeted)])
 
 @tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
 async def list_budgets() -> str:

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, credentials, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
+from ..formatting import Problem, answer, failure, ident, quote, word
 from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
 from ..writes import DELETE_MAX, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
 
@@ -16,7 +17,7 @@ def format_rule(rule):
     filters = []
     for f in data.get("filters", []) or []:
         value = f.get("valueForDisplay", f.get("value", ""))
-        filters.append(f"{f.get('filter', '?')} {f.get('matchType', '?')} \"{value}\"")
+        filters.append(f"{word(f.get('filter'))} {word(f.get('matchType'))} {quote(value)}")
     actions = []
     for a in data.get("actions", []) or []:
         value = a.get("valueForDisplay")
@@ -28,8 +29,8 @@ def format_rule(rule):
                 value = raw.get("name", raw.get("id", ""))
             else:
                 value = raw
-        actions.append(f"{a.get('action', '?')} \"{value}\"")
-    text = f"• Rule {rule.get('id', 'N/A')}\n"
+        actions.append(f"{word(a.get('action'))} {quote(value)}")
+    text = f"• Rule {ident(rule.get('id'))}\n"
     text += f"  If: {' AND '.join(filters) if filters else '(no filters)'}\n"
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
@@ -41,20 +42,20 @@ async def list_rules(search: str = "") -> str:
     try:
         rules = await apix.fetch_rules()
     except apix.SessionError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except Exception as e:
         logger.error(f"Error listing rules: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
     total = len(rules)
     if search:
         needle = search.lower()
         rules = [r for r in rules if needle in json.dumps(r.get("data", {}), ensure_ascii=False).lower()]
     if not rules:
-        return f"ℹ️ No rules found{' matching ' + repr(search) if search else ''} ({total} rules in total)"
+        return f"ℹ️ No rules found{' matching ' + quote(search) if search else ''} ({total} rules in total)"
 
-    heading = f"⚙️ **Buxfer Rules** ({len(rules)} of {total}" + (f" matching '{search}'" if search else "") + ")\n\n"
-    return heading + "\n\n".join(format_rule(r) for r in rules)
+    heading = f"⚙️ **Buxfer Rules** ({len(rules)} of {total}" + (f" matching {quote(search)}" if search else "") + ")"
+    return answer(heading, ["\n\n".join(format_rule(r) for r in rules)])
 
 # === RULES: create, replace, delete (website) ===
 
@@ -83,19 +84,20 @@ def match_choice(options, field, value):
     for v, label in choices:
         if low in (str(v).lower(), str(label).strip().lower()):
             return v
-    raise ValueError(f"{value!r} isn't one of Buxfer's choices for {field}: {', '.join(l or v for v, l in choices)}")
+    raise Problem(f"{value!r} isn't one of Buxfer's choices for {field}",
+                  [f"Choices: {', '.join(quote(l or v) for v, l in choices)}"])
 
 async def rule_fields(filters, actions, options, accounts):
     """The rule form's filter-N/action-N fields, checked."""
     if not filters or not actions:
-        raise ValueError("A rule needs at least one filter and one action")
+        raise Problem("A rule needs at least one filter and one action")
     if len(filters) > RULE_ROWS or len(actions) > RULE_ROWS:
-        raise ValueError(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
+        raise Problem(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
     out, account_ids, tag_names = {}, set(), []
     for n, f in enumerate(filters):
         kind = f.field.strip().lower()
         if kind not in RULE_FILTERS:
-            raise ValueError(f"Filter field must be one of {', '.join(RULE_FILTERS)}")
+            raise Problem(f"Filter field must be one of {', '.join(RULE_FILTERS)}")
         style = RULE_FILTERS[kind]
         if style is None:
             match = MATCH_TYPES.get((f.match or "any").strip().lower())
@@ -104,7 +106,7 @@ async def rule_fields(filters, actions, options, accounts):
         else:
             match = EQUALITY.get((f.match or "=").strip().lower())
         if not match:
-            raise ValueError(f"Filter {n + 1}: {f.match!r} isn't a match type for {kind}")
+            raise Problem(f"Filter {n + 1}: {f.match!r} isn't a match type for {kind}")
         value = f.value.strip()
         if kind == "account":
             value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
@@ -119,18 +121,18 @@ async def rule_fields(filters, actions, options, accounts):
     for n, a in enumerate(actions):
         kind = a.action.strip().lower()
         if kind not in RULE_ACTIONS:
-            raise ValueError(f"Action must be one of {', '.join(RULE_ACTIONS)}")
+            raise Problem(f"Action must be one of {', '.join(RULE_ACTIONS)}")
         value = a.value.strip()
         if kind == "tag_add":
             value = await check_tags(value)
             if not value:
-                raise ValueError("tag_add needs at least one tag")
+                raise Problem("tag_add needs at least one tag")
             tag_names += value.split(",")
         elif kind in ("transfer_set_source", "transfer_set_destination"):
             value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
             account_ids.add((value, "equal"))
         elif not value:
-            raise ValueError(f"Action {kind} needs a value")
+            raise Problem(f"Action {kind} needs a value")
         out[f"action-{n}"] = kind
         out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
     return out, account_ids, tag_names
@@ -166,7 +168,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     if rule_id:
         old = next((r for r in before if str(r.get("id")) == str(rule_id)), None)
         if not old:
-            raise ValueError(f"No rule with id {rule_id} (see list_rules)")
+            raise Problem(f"No rule with id {rule_id} (see list_rules)")
         await check_rule_policy(*rule_scope(old))
         token, action, fields, html = await apix.get_form_page("/rule/edit", {"id": rule_id})
         if str(fields.get("id")) != str(rule_id):
@@ -197,15 +199,15 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
         fresh = [r for r in after if str(r.get("id")) not in known]
         got = fresh[0] if len(fresh) == 1 else None
     if not got:
-        return writes.unchecked("it doesn't read back as expected.", look)
+        return writes.unchecked(Problem("it doesn't read back as expected."), look)
     data = got.get("data") or {}
     matches = (len(data.get("filters") or []), len(data.get("actions") or [])) == (len(filters), len(actions))
     audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches)
     if not matches:
-        return "⚠️ Saved, but the rule reads back differently:\n" + format_rule(got)
+        return answer("⚠️ Saved, but the rule reads back differently:", [format_rule(got)])
     verb = "Replaced" if rule_id else "Created"
     past = " It was also applied to past transactions." if apply_to_past else ""
-    return f"✅ {verb} rule {got.get('id')}.{past}\n" + format_rule(got)
+    return answer(f"✅ {verb} the rule.{past}", [format_rule(got)])
 
 @tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
 async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
@@ -218,18 +220,18 @@ async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_i
             return "❌ Error: rule_id is a number from list_rules"
         return with_source(await website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past), "website")
     except (apix.SessionError, write_policy.PolicyError) as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error saving a rule: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
 async def website_delete_rules(ids, ctx):
     rules = {str(r.get("id")): r for r in await apix.fetch_rules()}
     missing = [i for i in ids if i not in rules]
     if missing:
-        raise ValueError(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
+        raise Problem(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
     for i in ids:
         await check_rule_policy(*rule_scope(rules[i]))
     lines = [format_rule(rules[i]) for i in ids]
@@ -248,15 +250,15 @@ async def website_delete_rules(ids, ctx):
         except Exception as e:
             return with_note(note, writes.stopped(len(ids), lines[n], e, lines[:n]))
     done = (f"🗑️ Deleted {len(ids)} rule{'s' if len(ids) != 1 else ''} (this can't be undone; "
-            "tags they already added stay):\n" + "\n".join(lines))
+            "tags they already added stay):")
     try:
         left = [r for r in await apix.fetch_rules() if str(r.get("id")) in ids]
     except Exception as e:
-        return note + writes.unchecked(e, "Look with list_rules first.") + "\n\n" + done
+        return note + writes.unchecked(e, f"Look with list_rules first.\n\n{done}", lines)
     if left:
-        raise apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete. "
-                               "Asked to delete:\n" + "\n".join(lines))
-    return note + done
+        raise apix.BuxferError(f"Buxfer still shows rule {', '.join(str(r.get('id')) for r in left)} after the delete",
+                               ["Asked to delete:", *lines])
+    return note + answer(done, lines)
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
 async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
@@ -273,9 +275,9 @@ async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_rules(ids, ctx), "website")
     except (apix.SessionError, write_policy.PolicyError) as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error deleting rules: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)

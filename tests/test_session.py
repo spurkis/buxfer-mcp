@@ -207,7 +207,7 @@ def test_transaction_details_show_memo_and_flags():
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
          patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
         out = run(tools.transactions.list_transactions(details=True))
-    assert "Memo: https://drive.google.com/file/d/abc/view" in out
+    assert 'Memo: "https://drive.google.com/file/d/abc/view"' in out
     assert "Flags: split" in out
     assert "Currency" not in out
 

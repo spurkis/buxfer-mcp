@@ -388,7 +388,7 @@ class TestSave:
         site = BusyBuxfer("post", status)
         text, is_error = site.create()
         assert is_error and "may or may not have gone through" in text and "before sending it again" in text
-        assert f"HTTP {status}" in text and "keywords 'Private words'" in text and "wasn't sent" not in text
+        assert f"HTTP {status}" in text and 'keywords "Private words"' in text and "wasn't sent" not in text
         assert site.posts == 1 and site.public == 0
         assert log()[0]["result"] == "error"
 

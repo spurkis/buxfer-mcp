@@ -31,8 +31,8 @@ def test_fmt_amount_string():
 
 
 def test_fmt_amount_garbage():
-    assert formatting.fmt_amount("N/A") == "N/A"
-    assert formatting.fmt_amount(None) == "None"
+    assert formatting.fmt_amount("N/A") == '"N/A"'
+    assert formatting.fmt_amount(None) == "N/A"
 
 
 # === token never leaks via HTTP errors ===
@@ -233,7 +233,7 @@ TRANSFER = {"id": 5, "description": "Test transfer", "amount": 100.0, "type": "t
 
 def test_transfer_shows_both_accounts():
     out = public_api.format_transaction(TRANSFER)
-    assert "Account: Checking --> Savings" in out
+    assert 'Account: "Checking" --> "Savings"' in out
     assert "Amount: 100.00" in out
 
 
@@ -246,7 +246,7 @@ def test_set_transaction_create_transfer():
         data = req.call_args.kwargs["data"]
         assert (data["fromAccountId"], data["toAccountId"]) == ("1", "2")
         assert "accountId" not in data
-        assert "Checking --> Savings" in out
+        assert '"Checking" --> "Savings"' in out
 
 
 def test_set_transaction_create_transfer_with_only_account_id():

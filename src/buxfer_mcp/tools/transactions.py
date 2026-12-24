@@ -2,13 +2,13 @@
 import asyncio
 import calendar
 import datetime
-import json
 
 from .. import apix, audit, credentials, public_api, write_policy, writes
 from ..app import FAILED, READ_ONLY, WRITE, logger, tool
+from ..formatting import Problem, answer, explain, failure, filters_line, quote, raw_json, word
 from ..public_api import format_transaction
 from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
-from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, readback, snapshot, txn_accounts, web_date
+from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, diffs_note, readback, snapshot, txn_accounts, web_date
 
 # --- transactions ---
 
@@ -26,7 +26,7 @@ def month_range(text, today=None):
         year = d.year if "%Y" in fmt else today.year
         last = calendar.monthrange(year, d.month)[1]
         return f"{year}-{d.month:02d}-01", f"{year}-{d.month:02d}-{last:02d}"
-    raise ValueError(f"Couldn't read month '{text}': use e.g. 'jan 2024' or '2024-01'")
+    raise Problem(f"Couldn't read month {quote(text)}: use e.g. 'jan 2024' or '2024-01'")
 
 async def web_params(f):
     """Website filter parameters for list_transactions' arguments f: (params, type_filter). ValueError if invalid."""
@@ -37,7 +37,7 @@ async def web_params(f):
         params["accountId"] = find_by_name(await apix.fetch_items("accounts"), f["account_name"], "account")
     if f["untagged"]:
         if f["tag_name"]:
-            raise ValueError("Use tag_name or untagged, not both")
+            raise Problem("Use tag_name or untagged, not both")
         params["tagId"] = 0
     elif f["tag_name"]:
         params["tagId"] = find_by_name(await apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
@@ -60,13 +60,13 @@ async def web_params(f):
     if f["keywords"]:
         match = MATCH_TYPES.get((f["match_type"] or "any").lower())
         if not match:
-            raise ValueError(f"match_type must be one of {', '.join(sorted(set(MATCH_TYPES)))}")
+            raise Problem(f"match_type must be one of {', '.join(sorted(set(MATCH_TYPES)))}")
         params["keywords"] = f["keywords"]
         params["keywords-matchType"] = match
     if f["amount"]:
         match = AMOUNT_MATCHES.get((f["amount_match"] or "=").lower())
         if not match:
-            raise ValueError("amount_match must be one of =, >, >=, <, <=")
+            raise Problem("amount_match must be one of =, >, >=, <, <=")
         params["amount"] = f["amount"]
         params["amount-matchType"] = match
     return params, type_filter
@@ -76,12 +76,12 @@ async def web_transactions(f):
     try:
         params, type_filter = await web_params(f)
     except ValueError as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     if "," in str(params.get("accountId", "")) and not f.get("summary"):
         return "❌ Error: account_id takes one account when listing (several only with summary=true)"
     if f.get("summary"):
         if type_filter:
-            return f"❌ Error: summary can't filter by type '{type_filter}' (only expense, income, transfer, refund)"
+            return f"❌ Error: summary can't filter by type {quote(type_filter)} (only expense, income, transfer, refund)"
         return await web_summary(params, f.get("by_account"))
 
     try:
@@ -102,19 +102,15 @@ async def web_transactions(f):
             f" on page {page}" if page > 1 else "")
 
     if f["raw"]:
-        return json.dumps({"page": page, "returned": len(items), "more": more, "transactions": items},
-                          indent=2, ensure_ascii=False)
+        return raw_json({"page": page, "returned": len(items), "more": more, "transactions": items})
 
-    text = f"📋 **Buxfer Transactions** (page {page}, {len(items)} shown)\n\n"
-    filters = [f"{k}={v}" for k, v in params.items()]
-    if filters:
-        text += f"**Filters:** {', '.join(filters)}\n\n"
+    text = f"📋 **Buxfer Transactions** (page {page}, {len(items)} shown)"
+    if params:
+        text += f"\n\n{filters_line(params)}"
     if type_filter:
-        text += f"ℹ️ Type '{type_filter}' was filtered after fetching, so a page can hold fewer than {limit}.\n\n"
-    text += "\n\n".join(format_transaction(web_txn(t), t) for t in items)
-    if more:
-        text += f"\n\n**More transactions match:** ask for page={page + 1}"
-    return text
+        text += f"\n\nℹ️ Type {quote(type_filter)} was filtered after fetching, so a page can hold fewer than {limit}."
+    return answer(text, ["\n\n".join(format_transaction(web_txn(t), t) for t in items)],
+                  f"**More transactions match:** ask for page={page + 1}" if more else "")
 
 STATUSES = ("pending", "cleared", "reconciled")
 
@@ -137,22 +133,21 @@ async def web_summary(params, by_account=False):
             for aid in ids:
                 count = await apix.fetch_total({**base, "accountId": aid, "status": st})
                 if count:
-                    rows.setdefault(names.get(aid, aid), {})[st] = count
-    text = "📊 **Buxfer Transactions summary**\n\n"
-    filters = [f"{k}={v}" for k, v in params.items()]
-    if filters:
-        text += f"**Filters:** {', '.join(filters)}\n\n"
-    text += "| Account | " + " | ".join(st.title() for st in statuses) + " | Total |\n"
-    text += "|---" * (len(statuses) + 2) + "|\n"
+                    rows.setdefault(str(names.get(aid) or aid), {})[st] = count
+    head = "📊 **Buxfer Transactions summary**"
+    if params:
+        head += f"\n\n{filters_line(params)}"
+    table = ["| Account | " + " | ".join(st.title() if st in STATUSES else quote(st) for st in statuses) + " | Total |",
+             "|---" * (len(statuses) + 2) + "|"]
     for name in sorted(rows, key=str.lower):
         row = rows[name]
-        text += f"| {name} | " + " | ".join(f"{row.get(st, 0):,}" for st in statuses) + f" | {sum(row.values()):,} |\n"
-    text += "| **All** | " + " | ".join(f"{totals[st]:,}" for st in statuses) + f" | {sum(totals.values()):,} |\n"
+        table.append(f"| {quote(name)} | " + " | ".join(f"{row.get(st, 0):,}" for st in statuses)
+                     + f" | {sum(row.values()):,} |")
+    table.append("| **All** | " + " | ".join(f"{totals[st]:,}" for st in statuses) + f" | {sum(totals.values()):,} |")
     if rows:
-        text += "\nA transfer between two accounts counts under each account, but once in All."
-    elif not by_account:
-        text += "\nAdd by_account=true for a row per account."
-    return text
+        return answer(head, table, "A transfer between two accounts counts under each account, but once in All.")
+    # Without names, the table holds only our own words and counts
+    return answer(head + "\n\n" + "\n".join(table), (), "" if by_account else "Add by_account=true for a row per account.")
 
 WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
 
@@ -239,7 +234,7 @@ async def website_set_transaction(a):
         before = await apix.fetch_transaction(tid)
         ttype = wanted.get("type") or before.get("transactionType")
         if ttype not in apix.TYPE_CODES:
-            return f"❌ Error: this server can't edit '{ttype}' transactions yet"
+            return answer("❌ Error: this server can't edit this type of transaction yet", [f"Type: {word(ttype)}"])
         if before.get("isSplit") or before.get("canEdit") is False:
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
@@ -271,10 +266,11 @@ async def website_set_transaction(a):
         try:
             existing |= {t.get("id") for t in (await apix.fetch_transactions(by_keyword, 200))[0]}
         except ValueError as e:
+            text, rows = explain(e)
             if query["startDate"] > datetime.date.today().isoformat():
                 raise apix.BuxferError(f"Buxfer couldn't search for this description, and a future transaction can't be "
                                        f"checked without that, so nothing was saved. Try again, or change the "
-                                       f"description. ({e})") from None
+                                       f"description. ({text})", rows) from None
             queries = (by_date,)  # enough up to today
         token, action, fields = await apix.get_form(
             "/transaction/add", {"amountType": "paid", "accountId": query["accountId"]})
@@ -307,7 +303,7 @@ async def website_set_transaction(a):
     try:
         await apix.post_form(action, token, fields)
     except apix.UnsureError as e:
-        raise apix.BuxferError(f"{e} {look}") from None
+        raise apix.BuxferError(f"{e} {look}", e.rows) from None
     try:
         return await read_saved(tid, wanted, *((before,) if tid else (None, query, existing, queries)))
     except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
@@ -316,7 +312,7 @@ async def website_set_transaction(a):
 def how_to_find(query, description):
     """How to look for a new transaction that couldn't be checked. Listing its date alone isn't enough: Buxfer
     leaves future dates out, so it would look unsaved."""
-    return (f"Look for it first, with list_transactions (keywords '{description[:200]}', start_date and end_date "
+    return (f"Look for it first, with list_transactions (keywords {quote(description[:200])}, start_date and end_date "
             f"{query['startDate']}). Give the keywords: a list by date alone leaves out future transactions.")
 
 def new_queries(query, description):
@@ -346,7 +342,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
     if tid:
         after = await apix.fetch_transaction(tid)
         heading = "✅ Transaction updated (website)"
-        status_line = f"Status: {before.get('status')} → {after.get('status')}"
+        status_line = f"  Status: {word(before.get('status'))} → {word(after.get('status'))}"
     else:
         new = await find_new(queries, existing, wanted, query["startDate"])
         if len(new) != 1:
@@ -360,14 +356,13 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
     got = readback(after, url)
     diffs = compare(wanted, got)
     audit.done([after.get("id")], after=snapshot(after, url), matches=not diffs)
-    text = f"{heading}\n\n{format_transaction(web_txn(after), after)}"
+    rows = [format_transaction(web_txn(after), after)]
     if status_line:
-        text += f"\n  {status_line}"
+        rows.append(status_line)
     if url:
-        text += f"\n  URL: {url}"
-    if diffs:
-        text += "\n\n" + "\n".join(diffs)
-    return text + date_note(wanted.get("date"))
+        rows.append(f"  URL: {quote(url)}")
+    rows += [f"  ⚠️ {line}" for line in diffs.values()]
+    return answer(heading, rows, diffs_note(diffs), date_note(wanted.get("date")))
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
@@ -383,7 +378,7 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
                     return with_source(await website_set_transaction(a), "website")
             except apix.SessionError as e:
                 if not credentials.get_token():
-                    return f"🔒 {e}"
+                    return failure(e, "🔒")
                 note = FALLBACK_NOTE
         elif credentials.get_token():
             note = ""
@@ -400,7 +395,7 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         await check_policy(accounts, public=True)
         if account_name and not write_policy.is_allowed("", account_name):
             raise write_policy.PolicyError(
-                f"Writes to account '{account_name}' aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
+                f"Writes to account {quote(account_name)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
         changed = [{"transaction_type": "type"}.get(k, k) for k, v in a.items() if v and k != "transaction_id"]
         audit.write([transaction_id] if transaction_id else [], changed, source="public API",
                     action="edit" if transaction_id else "create")
@@ -411,9 +406,9 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
             text += date_note(date)
         return with_source(with_note(note, text), "public API")
     except write_policy.PolicyError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error setting transaction: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)

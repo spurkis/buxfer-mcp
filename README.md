@@ -19,7 +19,8 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
 - **Transaction Details**: Add each transaction's memo, currency, split and attachment flags to a listing.
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
-- **Raw Output**: Get the unmodified Buxfer JSON for transactions, with every field.
+- **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
+- **Marked Data**: Text from Buxfer, such as bank descriptions, is quoted and marked as data, so Claude is less likely to take it for instructions.
 - **Secure Authentication**: The API token and website session are kept in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service), with environment variables as a fallback. The server never handles your password.
 
 ## Prerequisites
@@ -249,6 +250,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
 -   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
+-   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write or send. [Details](docs/threat-model.md).
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
 

@@ -1,20 +1,19 @@
 """Accounts: list_accounts."""
 from .. import apix, public_api
 from ..app import READ_ONLY, logger, tool
-from ..formatting import fmt_amount
+from ..formatting import answer, day, fmt_amount, ident, name_of, word
 from ..website import website_or_public
 
 def format_web_account(a):
-    bank = (a.get("bank") or {}).get("name") or "N/A"
-    text = f"• {a.get('name', 'Unknown')} ({bank})\n"
-    text += f"  ID: {a.get('id', 'N/A')} | Type: {a.get('typeName', 'N/A')}\n"
+    text = f"• {name_of(a)} (bank: {name_of(a.get('bank'))})\n"
+    text += f"  ID: {ident(a.get('id'))} | Type: {word(a.get('typeName'))}\n"
     text += f"  Balance: {fmt_amount(a.get('balance', 0))}"
     if a.get("currency"):
-        text += f" {a['currency']}"
+        text += f" {word(a['currency'])}"
     if a.get("canSync"):
-        text += f"\n  Last Synced: {a.get('lastSynced') or 'Never'}"
+        text += f"\n  Last Synced: {day(a['lastSynced']) if a.get('lastSynced') else 'Never'}"
     if a.get("status") and a.get("status") != "active":
-        text += f"\n  Status: {a['status']}"
+        text += f"\n  Status: {word(a['status'])}"
     return text
 
 async def web_accounts():
@@ -22,8 +21,8 @@ async def web_accounts():
     if not accounts:
         return "ℹ️ No accounts found"
     # No grand total: accounts may be in different currencies
-    return (f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
-            "your default currency)\n\n" + "\n\n".join(format_web_account(a) for a in accounts))
+    return answer(f"📊 **Buxfer Accounts** ({len(accounts)} total; a balance without a currency is in "
+                  "your default currency)", ["\n\n".join(format_web_account(a) for a in accounts)])
 
 @tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
 async def list_accounts() -> str:

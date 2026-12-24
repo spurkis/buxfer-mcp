@@ -41,6 +41,7 @@ class BusyError(Exception):
     """The gate gave up on a request: Buxfer asked for fewer, or (status None) the queue didn't move.
     Not a ValueError, so no tool takes it for a missing record.
     sent: the request reached Buxfer, so a write may have gone through."""
+    rows = ()  # the text is all ours: see formatting.explain
 
     def __init__(self, status, wait, sent, write):
         self.sent = sent

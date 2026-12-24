@@ -194,7 +194,7 @@ def test_bulk_edit_reports_what_did_not_read_back():
     site = Site([txn(7), txn(8)], apply=False)
     out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
     assert out.startswith("⚠️ Changed 2 transactions, but 2 didn't read back as asked")
-    assert "memo: asked for 'note'" in out and "tag 'Sample' wasn't added" in out
+    assert 'memo: asked for "note", Buxfer has ""' in out and 'tag "Sample" wasn\'t added' in out
 
 
 def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
@@ -214,7 +214,7 @@ def test_bulk_edit_checks_the_policy(monkeypatch):
 @pytest.mark.parametrize("kwargs, message", [
     ({}, "at least one field"),
     ({"tags_to_add": "Other", "tags_to_remove": "other"}, "both added and removed"),
-    ({"tags_to_add": "Nope"}, "No tag named 'Nope'"),
+    ({"tags_to_add": "Nope"}, 'No tag named "Nope"'),
     ({"status": "done"}, "status must be"),
     ({"amount": "0"}, "more than 0"),
 ])
@@ -249,7 +249,7 @@ def test_split_fills_the_form_and_reads_back():
     assert (f["transaction-0-amount"], f["desc-0"], f["tags-0"], f["transaction-0-type"]) == ("6.00", "Txn 7", "Sample", "3:-")
     assert (f["transaction-1-amount"], f["desc-1"], f["tags-1"]) == ("4.00", "Part", "Other")
     assert f["transaction-2-amount"] == ""
-    assert out.startswith("✅ Transaction split (website)") and "⚠️" not in out and "-6.00 Txn 7" in out
+    assert out.startswith("✅ Transaction split (website)") and "⚠️" not in out and '-6.00 "Txn 7"' in out
 
 
 def test_split_mixes_types_when_they_add_up():
@@ -262,7 +262,7 @@ def test_split_mixes_types_when_they_add_up():
     ([P(amount="6"), P(amount="3")], "add up to -9.00, but the transaction is -10.00"),
     ([P(amount="10")], "Give 2 to 50 pieces"),
     ([P(amount="5"), P(amount="5", transaction_type="transfer")], "must be expense, income or refund"),
-    ([P(amount="5"), P(amount="5", tags="Nope")], "No tag named 'Nope'"),
+    ([P(amount="5"), P(amount="5", tags="Nope")], 'No tag named "Nope"'),
     ([P(amount="5"), P(amount="-5")], "more than 0"),
 ])
 def test_split_refuses_bad_pieces(pieces, message):
@@ -274,7 +274,7 @@ def test_split_refuses_bad_pieces(pieces, message):
 def test_changing_a_split_shows_what_it_was():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     out = site.call(tools.splits.split_transaction, "7", [P(amount="7"), P(amount="3")])
-    assert out.startswith("✅ Split changed") and "Was:\n• 101: -5.00 A" in out and "• 101: -7.00 Txn 7" in out
+    assert out.startswith("✅ Split changed") and 'Was:\n• 101: -5.00 "A"' in out and '• 101: -7.00 "Txn 7"' in out
     posted = site.posts[0][1]
     assert posted["transaction-1-amount"] == "3.00" and posted["desc-1"] == "Txn 7" and posted["parentTid-1"] == "102"
 
@@ -291,7 +291,7 @@ def test_fewer_pieces_remakes_the_split():
 def test_split_accepts_a_piece_id():
     site = Site([txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
     out = site.call(tools.splits.split_transaction, "102", [P(amount="7"), P(amount="3")])
-    assert out.startswith("✅ Split changed (website): 7 Txn 7") and site.posts[0][1]["tid"] == "7"
+    assert out.startswith("✅ Split changed (website)") and 'Transaction 7: "Txn 7"' in out and site.posts[0][1]["tid"] == "7"
 
 
 def test_split_policy_uses_the_pieces_account(monkeypatch):
@@ -327,7 +327,7 @@ def test_delete_splits_removes_and_reads_back():
     site = Site([txn(7)], splits={"7": [("3:-", "6", "A", "Sample"), ("3:-", "4", "B", "")]})
     out = site.call(tools.splits.unsplit_transaction, "7")
     assert site.posts == [("/w/split/remove", {"tid": "7"})]
-    assert out.startswith("✅ Splits removed") and "Removed pieces:\n• 101: -6.00 A | expense | Sample" in out
+    assert out.startswith("✅ Splits removed") and 'Removed pieces:\n• 101: -6.00 "A" | expense | "Sample"' in out
 
 
 def test_delete_splits_accepts_a_piece_id():

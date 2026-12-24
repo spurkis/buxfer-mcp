@@ -42,7 +42,7 @@ class Site:
         if path == "/transaction/delete":
             return "tok", "/w/transaction/delete", {"id": self.delete_form_id or tid, "tid": self.delete_form_id or tid}
         if tid in self.deleted and not self.still_there:
-            raise apix.BuxferError("This transaction can not be edited because it has been deleted.")
+            raise apix.BuxferError("Buxfer returned an error", says="This transaction can not be edited because it has been deleted.")
         return "tok", "/w/transaction/add", {"parentTid": tid}
 
     async def post_form(self, action, token, fields):
@@ -86,7 +86,7 @@ def test_single_delete_checks_and_reads_back():
     out = call(site, "7")
     assert site.deleted == ["7"]
     assert out.startswith("🗑️ Deleted 1 transaction (Buxfer can restore them for 45 days)")
-    assert "7: 2026-12-19 Txn 7" in out and out.endswith("_Source: Buxfer website_")
+    assert '7: 2026-12-19 "Txn 7"' in out and out.endswith("_Source: Buxfer website_")
 
 
 def test_bulk_delete_asks_in_the_app():

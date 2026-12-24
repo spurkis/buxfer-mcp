@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, audit, public_api, write_policy
 from .app import logger
+from .formatting import Problem, answer, explain, quote
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -15,9 +16,12 @@ MEMO_MAX = 1000
 
 def web_date(iso):
     """YYYY-MM-DD -> the form's '15 Jun 2025'; ValueError outside 1980-2999 (Buxfer drops or refuses those)."""
-    d = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
+    try:
+        d = datetime.datetime.strptime(iso.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise Problem("A date isn't a real one written as YYYY-MM-DD", [f"Date: {quote(iso)}"]) from None
     if not 1980 <= d.year <= 2999:
-        raise ValueError(f"Date {iso} is outside what Buxfer keeps (1980 to 2999)")
+        raise Problem(f"Date {d} is outside what Buxfer keeps (1980 to 2999)")
     return d.strftime("%d %b %Y")
 
 FAR_AHEAD = 30  # days: a later date is more likely a mistake, so a write says so
@@ -36,9 +40,9 @@ def check_amount(amount):
     try:
         value = float(str(amount).replace(",", ""))
     except ValueError:
-        raise ValueError(f"Amount '{amount}' isn't a number") from None
+        raise Problem(f"Amount {quote(amount)} isn't a number") from None
     if value <= 0:
-        raise ValueError("Amount must be more than 0 (the type sets the direction)")
+        raise Problem("Amount must be more than 0 (the type sets the direction)")
     return f"{value:.2f}"
 
 async def check_tags(tags):
@@ -49,7 +53,7 @@ async def check_tags(tags):
     known = {t.get("name", "").lower(): t.get("name") for t in await apix.fetch_items("tags")}
     missing = [n for n in names if n.lower() not in known]
     if missing:
-        raise ValueError(f"No tag named {', '.join(repr(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
+        raise Problem(f"No tag named {', '.join(quote(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
     return ",".join(known[n.lower()] for n in names)
 
 async def check_policy(ids, public=False, kind="transactions"):
@@ -70,8 +74,8 @@ def txn_accounts(t):
     return {i for i in ids if i}
 
 def compare(wanted, got):
-    """Lines for each requested field that didn't read back as asked."""
-    diffs = []
+    """{field: line} for each requested field that didn't read back as asked. The lines go in the block."""
+    diffs = {}
     for field, want in wanted.items():
         have = got.get(field)
         if field == "amount":
@@ -84,8 +88,13 @@ def compare(wanted, got):
         else:
             same = str(have or "") == str(want or "")
         if not same:
-            diffs.append(f"⚠️ {field}: asked for {want!r}, Buxfer has {have!r}")
+            have = ", ".join(map(str, have)) if isinstance(have, list) else "" if have is None else have
+            diffs[field] = f"{field}: asked for {quote(want)}, Buxfer has {quote(have)}"
     return diffs
+
+def diffs_note(fields):
+    """Our warning about fields that didn't read back as asked; the values are in the block."""
+    return f"⚠️ Not saved as asked: {', '.join(fields)}. The data above has what was asked for and what Buxfer has." if fields else ""
 
 def readback(t, url):
     """The fields we compare, from a website transaction (and its edit form's url)."""
@@ -111,7 +120,7 @@ def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]
     bad = [i for i in ids if not i.isdigit()]
     if bad:
-        raise ValueError(f"'{bad[0]}' isn't a transaction id (a number from list_transactions)")
+        raise Problem(f"{quote(bad[0])} isn't a transaction id (a number from list_transactions)")
     return list(dict.fromkeys(ids))
 
 class ConfirmGo(BaseModel):
@@ -137,31 +146,31 @@ async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
         most = max_without_dialog()
         if len(lines) > most:
             how = f"at most {most} items per call" if most > 1 else "one item per call"
-            raise ValueError(f"This app can't show a confirmation dialog (MCP elicitation), so the server takes {how} "
-                             f"and this has {len(lines)}. Nothing was changed. Make several smaller calls, so the "
-                             "person can approve each one (limit: BUXFER_BULK_MAX_WITHOUT_DIALOG).")
+            raise Problem(f"This app can't show a confirmation dialog (MCP elicitation), so the server takes {how} "
+                          f"and this has {len(lines)}. Nothing was changed. Make several smaller calls, so the "
+                          "person can approve each one (limit: BUXFER_BULK_MAX_WITHOUT_DIALOG).")
         return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
                       "its tool approval alone.\n\n")
     result = await ctx.elicit(heading + "\n" + "\n".join(lines), schema)
     return result.action == "accept" and result.data.confirm, ""
 
-def unchecked(error, look):
+def unchecked(error, look, rows=(), *notes):
     """The answer when Buxfer accepted a write but reading it back failed. A warning, not a failure:
-    an agent that takes it for a failure would send the write again."""
+    an agent that takes it for a failure would send the write again. rows: more lines for the block."""
     audit.done(matches=False)
     logger.warning(f"Read-back failed: {type(error).__name__}")
-    return f"⚠️ Buxfer accepted this, but it couldn't be checked: {error}\n\nDon't send it again. {look}"
+    text, own = explain(error)
+    return answer(f"⚠️ Buxfer accepted this, but it couldn't be checked: {text}\n\nDon't send it again. {look}",
+                  [*own, *rows], *notes)
 
 def stopped(total, line, error, deleted):
     """The answer when a bulk delete stops part-way. deleted: what was said of the ones already deleted."""
     count = len(deleted)
-    text = f"❌ Stopped after deleting {count} of {total}, at:\n{line}\n  ❌ {error}"
-    if deleted:
-        text += "\n\n🗑️ Already deleted:\n" + "\n".join(deleted)
+    text, own = explain(error)
     left = total - count - 1
-    if left:
-        text += f"\n\n{left} more {'was' if left == 1 else 'were'} not tried."
-    return text
+    return answer(f"❌ Stopped after deleting {count} of {total}: {text}",
+                  ["Stopped at:", line, *own, *(["Already deleted:", *deleted] if deleted else [])],
+                  f"{left} more {'was' if left == 1 else 'were'} not tried." if left else "")
 
 def split_refs(text):
     return list(dict.fromkeys(r.strip() for r in str(text).split(",") if r.strip()))

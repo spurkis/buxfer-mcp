@@ -50,7 +50,7 @@ def log(monkeypatch, tmp_path):
 
 def test_failures_set_is_error_and_keep_their_text():
     text, is_error = call("delete_transactions", {"transaction_ids": "abc"})
-    assert is_error and text.startswith("❌ Error: 'abc' isn't a transaction id")
+    assert is_error and text.startswith('❌ Error: "abc" isn\'t a transaction id')
     text, is_error = call("list_rules", {})
     assert is_error and text.startswith("🔒")
 

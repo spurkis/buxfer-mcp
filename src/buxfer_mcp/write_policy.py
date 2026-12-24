@@ -9,6 +9,8 @@ every account. Set both in the `env` block of the Claude config; changes apply a
 import os
 import re
 
+from .formatting import ident, quote
+
 ALL = {"all", "*"}
 ON = {"on", "all", "*"}
 KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
@@ -33,7 +35,11 @@ HOW_TO = "see the README, 'Allow writes'"
 
 
 class PolicyError(Exception):
-    """A write the policy doesn't allow."""
+    """A write the policy doesn't allow. rows: the names it's about, quoted (see formatting.explain)."""
+
+    def __init__(self, text, rows=()):
+        super().__init__(text)
+        self.rows = list(rows)
 
 
 def allowed():
@@ -76,13 +82,12 @@ def check(accounts, kind="transactions"):
         return
     if not isinstance(accounts, dict):
         accounts = dict.fromkeys(accounts)
-    blocked = sorted(
-        f"{i} ({n})" if n else str(i)
-        for i, n in accounts.items()
-        if i not in (None, "", 0, "0") and not is_allowed(i, n, entries))
+    blocked = sorted((ident(i), str(n or "")) for i, n in accounts.items()
+                     if i not in (None, "", 0, "0") and not is_allowed(i, n, entries))
     if blocked:
         raise PolicyError(
-            f"Writes to account {', '.join(blocked)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({HOW_TO}).")
+            f"Writes to account {', '.join(i for i, _ in blocked)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({HOW_TO}).",
+            [f"Account {i}: {quote(n)}" for i, n in blocked if n])
 
 
 # --- tags: BUXFER_WRITE_TAGS ---
@@ -121,8 +126,8 @@ def check_tags(names, kind="tags"):
         return
     blocked = sorted({str(n) for n in names if n and not tag_allowed(n, entries)})
     if blocked:
-        raise PolicyError(f"Writes to tag {', '.join(repr(b) for b in blocked)} aren't allowed: "
-                          f"not in BUXFER_WRITE_TAGS ({HOW_TO}).")
+        raise PolicyError(f"Writes to {'this tag' if len(blocked) == 1 else 'these tags'} aren't allowed: "
+                          f"not in BUXFER_WRITE_TAGS ({HOW_TO}).", [f"Tag: {quote(b)}" for b in blocked])
 
 
 def all_accounts_allowed():

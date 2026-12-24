@@ -11,7 +11,8 @@ The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `
 - `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log
 - `audit.py`: the log of writes. A write tool calls `audit.write(ids, fields, before=...)` just before sending and `audit.done(...)` after reading back; values passed as `before`/`after` are kept only with `BUXFER_AUDIT_LOG_VALUES=on`, so never put them in other arguments
 - `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
-- `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: shared formatters
+- `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: how answers are written. **Never put text from Buxfer in an answer as it came:** use `quote` (free text), `name_of`, `ident`, `day`, `word` or `fmt_amount`, and pass those lines as `rows` to `answer(head, rows, *notes)`, which makes the one `<buxfer-data>` block; our own words go in `head` and `notes`. See docs/ADR/0002
+- Errors: raise `Problem` (or `apix.BuxferError`), never a bare `ValueError`, with our words as the text, Buxfer's message in `says=` and other Buxfer text, quoted, in `rows=`. Answer with `failure(e)`; use `explain(e)` to build one error into another. Any other exception is treated as foreign and quoted
 - `public_api.py`: everything that calls the public API (`/api`). The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way
 - `pacing.py`: the gate every request to Buxfer goes through (gaps, back-off on 429 and 503). Wrap each `client.get/post/request` in `pacing.read` or `pacing.write` (any POST), never add a delay in a tool, and never resend a write; see docs/design.md, Request pacing. A `BusyError` isn't a `ValueError`: let it through
 - `apix.py` (website-API client), `credentials.py` (keyring), `write_policy.py`, `login.py` (the sign-in window, run in its own process), `default_browser.py`, `version.py`
@@ -92,7 +93,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Flexible date ranges (start/end or month)
 - Status filtering (pending/cleared/reconciled)
 - Transfers show as `From --> To`; expenses show as negative
-- `raw=true` returns the unmodified Buxfer JSON
+- `raw=true` returns Buxfer's JSON, values whole, with a `notice` that it's data; invisible characters are `\u` escapes
 - `summary=true` returns counts by status instead of the list, from the total on the website's list page (`apix.fetch_total`, `/a/transactions`); `by_account=true` adds a row per account (website only)
 - The public API does not return the memo seen in the Buxfer web UI; `details=true` adds it (with currency, split and attachment flags) from the website API
 
@@ -116,7 +117,8 @@ The server implements comprehensive error handling:
 
 ### Response Formatting
 
-All tools return formatted strings with:
+All tools return text only (`structured_output=False`, docs/ADR/0003), with:
+- **Marked Data**: Buxfer's text quoted, in one `<buxfer-data>` block
 - **Emoji Indicators**: ✅ Success, ❌ Error, ℹ️ Info, 📊 Data, 📋 Lists
 - **Structured Data**: Hierarchical display with clear sections
 - **Currency Formatting**: Proper decimal places and thousand separators
@@ -320,8 +322,9 @@ result = await apix.fetch_items("things")  # website API; public_api.make_buxfer
 
 3. **Format response**:
 ```python
-return format_new_data(result)
+return answer(f"📋 **Things** ({len(result)})", [f"• {name_of(t)} (ID {ident(t.get('id'))})" for t in result])
 ```
+Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 
 4. **Restart Claude Desktop** to pick up the new tool.
 
