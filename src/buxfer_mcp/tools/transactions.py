@@ -35,7 +35,7 @@ def period(f):
     return f["start_date"], f["end_date"]
 
 FUTURE_NOTE = ("ℹ️ Buxfer leaves transactions dated after today out unless you search by keyword, so some may be missing here. "
-               "To find them, give `keywords` (needs sign_in).")
+               "To find them, give a word from the description or memo as `keywords` (needs sign_in).")
 
 def future_note(f):
     """FUTURE_NOTE, unless the filters f have keywords or end today or earlier."""
@@ -48,6 +48,15 @@ def future_note(f):
     except ValueError:
         pass  # a date we can't read may be a future one
     return FUTURE_NOTE
+
+def bad_keywords(f):
+    """Why the keywords can't be searched for, or "". Buxfer finds nothing at all for a lone *, without an error, which
+    would look as if there were no such transactions. A phrase or exact search can look for the symbol itself."""
+    words = f["keywords"]
+    literal = MATCH_TYPES.get((f["match_type"] or "any").lower()) in ("phrase", "exact_match")
+    if not words or words.strip("* ") or (literal and words.strip()):
+        return ""
+    return "❌ Error: `*` alone finds nothing in Buxfer: give a word from the description or memo"
 
 async def web_params(f):
     """Website filter parameters for the filters f (list_transactions' arguments, by name): (params, type_filter). ValueError if invalid."""
@@ -154,7 +163,7 @@ WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast")
     "details": "is gone: the website's answers always have the memo, currency, split and attachment flags",
     "page": "is now `start`, the first record wanted (each answer gives the next one)"})
 async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", start: int = 1, raw: bool = False) -> str:
-    """Find Buxfer transactions, one per line. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Looks through up to limit transactions (default 50, max 500), fewer when the answer is full; when there may be more, it gives the start to ask for next (begin again at 1 if the answer's source changes). Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out, whatever the dates asked for: only keywords find them. raw=true returns Buxfer's JSON, which keeps a memo's line breaks. To count, use count_transactions. Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount or forecast options and no memo."""
+    """Find Buxfer transactions, one per line. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* ends a word; alone it finds nothing); amount with amount_match =, >, >=, < or <= (on the absolute amount). Looks through up to limit transactions (default 50, max 500), fewer when the answer is full; when there may be more, it gives the start to ask for next (begin again at 1 if the answer's source changes). Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out, whatever the dates asked for: only keywords find them. raw=true returns Buxfer's JSON, which keeps a memo's line breaks. To count, use count_transactions. Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount or forecast options and no memo."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
@@ -167,6 +176,8 @@ async def list_transactions(account_id: str = "", account_name: str = "", tag_na
         return listing.BAD_START
     if "," in account_id:
         return "❌ Error: account_id takes one account when listing (count_transactions takes several)"
+    if bad_keywords(f):
+        return bad_keywords(f)
     notes = [future_note(f)]
 
     async def website():
@@ -188,6 +199,8 @@ async def count_transactions(account_id: str = "", account_name: str = "", tag_n
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
              untagged=untagged, keywords=keywords, match_type=match_type, amount=amount, amount_match=amount_match)
+    if bad_keywords(f):
+        return bad_keywords(f)
     try:
         return with_source(await web_counts(f, by_account), "website")
     except apix.SessionError as e:

@@ -71,7 +71,7 @@ Marking makes naive attacks less likely to work. It doesn't stop a determined on
 
 ### 5. Say when future transactions may be missing
 
-- `list_transactions` and `count_transactions` add a note when there are no `keywords`, unless the dates asked for end today or earlier: Buxfer leaves transactions after today out unless the query has keywords, so search by keyword to find them. A list without dates leaves them out too, which live check 22 found, so the note is on most lists. It also goes on an empty answer, and in `raw=true` as a field. We don't add the missing rows ourselves, as we know no request that returns them all.
+- `list_transactions` and `count_transactions` add a note when there are no `keywords`, unless the dates asked for end today or earlier: Buxfer leaves transactions after today out unless the query has keywords, so search by keyword to find them. A list without dates leaves them out too, which live check 22 found, so the note is on most lists. A lone `*` as `keywords`, the next thing to try, finds nothing at all (check 23), so both tools refuse it. It also goes on an empty answer, and in `raw=true` as a field. We don't add the missing rows ourselves, as we know no request that returns them all.
 - When a create dated up to today can't be confirmed, and Buxfer couldn't search for its description beforehand, the answer advises listing that date. Today `how_to_find` always advises keywords, which would fail again. Future dates and searchable descriptions keep the present advice.
 
 ## Two PRs, in this order

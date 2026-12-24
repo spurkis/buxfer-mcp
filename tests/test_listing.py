@@ -327,6 +327,16 @@ def test_a_future_transaction_is_missing_with_a_note_or_found_by_keyword(dates):
     assert '"Txn 2"' in text and "dated after today" not in text
 
 
+@pytest.mark.parametrize("tool", ["list_transactions", "count_transactions"])
+def test_a_lone_star_is_refused_as_it_would_look_like_none_found(tool):
+    site = Site([row(1)])
+    for args in ({"keywords": "*", "match_type": "wildcard"}, {"keywords": " * * "}, {"keywords": " "}, {"keywords": " ", "match_type": "exact"}):
+        text, is_error = site.call(tool, account_name="Sample", **args)
+        assert is_error and "give a word from the description or memo" in text and site.requests == []
+    for args in ({"keywords": "Txn*", "match_type": "wildcard"}, {"keywords": "***", "match_type": "exact"}):
+        assert not site.call(tool, **args)[1]
+
+
 # --- check 18: advice when a new transaction can't be found ---
 
 @pytest.mark.usefixtures("allow_writes")
