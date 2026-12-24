@@ -2,8 +2,6 @@
 
 What the server protects, who might attack it, what stops them, and which risks we accept. First version, 2026-12-23. Every review checks a change against it, and a full review of the server uses it before each release ([workflow.md](workflow.md)). Update it in the PR that changes a safeguard.
 
-**Planned** marks a safeguard that is designed in [ADR 0002](ADR/0002-safer-shorter-reads.md) but not built. Until then its threat is open.
-
 ## What we protect
 
 1. **The person's Buxfer records:** no unwanted change or loss, as they are the basis for bookkeeping.
@@ -44,9 +42,9 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 | Threat | What answers it | What's left |
 | --- | --- | --- |
-| 6. A write is saved twice | Writes are never sent again; an unclear answer says it may have been saved; one save at a time; a new transaction is looked for | An agent that ignores the warning. **Planned:** better advice when Buxfer can't search for the description |
+| 6. A write is saved twice | Writes are never sent again; an unclear answer says it may have been saved; one save at a time; a new transaction is looked for, and when it isn't found the answer says how to look: by date if Buxfer can't search for its description, else by keyword | An agent that ignores the warning |
 | 7. Buxfer changes a form, and a write does something else | Expected form fields are checked first, or nothing is sent; every write is read back | A change that keeps the form but alters its meaning, caught only by the read-back |
-| 8. A list looks complete but isn't, so the agent adds a duplicate or reports wrong totals | Answers say when more match. **Planned:** a note about future transactions, cut answers that say where to go on, and unknown arguments refused | Limits in Buxfer that we haven't found |
+| 8. A list looks complete but isn't, so the agent adds a duplicate or reports wrong totals | Answers say when there are more, and where to go on; a list or count by date says that future transactions may be missing; arguments a tool doesn't know are refused, not ignored | Limits in Buxfer that we haven't found |
 | 9. A write goes to the wrong record | Forms are checked to be for the record asked for; bulk writes check every record first | The agent picks the wrong id, and the person approves it |
 | 10. No one can tell what was changed | The audit log, on by default | It's an ordinary file that the same user can edit, and it can be turned off |
 

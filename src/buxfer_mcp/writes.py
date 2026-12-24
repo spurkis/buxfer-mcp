@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, audit, public_api, write_policy
 from .app import logger
-from .formatting import Problem, answer, explain, quote
+from .formatting import Problem, answer, explain, quote, quote_memo
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -92,8 +92,9 @@ def compare(wanted, got):
             same = str(have or "") == str(want or "")
         if not same:
             have = ", ".join(map(str, have)) if isinstance(have, list) else "" if have is None else have
-            asked, has = quote(want), quote(have)
-            diffs[field] = f"{field}: asked for {asked}, Buxfer has {has}" + (f" ({HIDDEN_DIFFERENCE})" if asked == has else "")
+            show = quote_memo if field == "memo" else quote
+            diffs[field] = (f"{field}: asked for {show(want)}, Buxfer has {show(have)}"
+                            + (f" ({HIDDEN_DIFFERENCE})" if quote(want) == quote(have) else ""))
     return diffs
 
 def diffs_note(fields):

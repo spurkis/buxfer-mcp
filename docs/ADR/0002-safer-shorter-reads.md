@@ -1,10 +1,10 @@
 # 0002: Answers are short text, with Buxfer's data marked
 
-Status: Accepted, 2026-12-23
+Status: Accepted, 2026-12-23. Changed 2026-12-24: a memo says when its line breaks are shown as spaces, and `raw=true` stays one JSON object when the session has expired
 
 ## Context
 
-This is the design for findings 3 and 5 of the [design review](../design.md#design-review-21-dec-2026), and for splitting `list_transactions`. The server isn't changed yet. What we found:
+This is the design for findings 3 and 5 of the [design review](../design.md#design-review-21-dec-2026), and for splitting `list_transactions`. What we found, before either PR:
 
 - **Text written by others reaches the model unmarked.** Anyone who can put words in a bank description, an e-transfer message or a statement file can write to the agent, next to tools that change data. A line break in a description can fake a whole record, or a line in the dialog that asks a person to confirm a delete.
 - **Results have limits:** about 150,000 characters in claude.ai and the desktop app, and 25,000 tokens in Claude Code ([Anthropic](https://claude.com/docs/connectors/building)). A transaction takes about 220 characters today, and over 1,000 with `raw=true`, so 500 of them can pass both.
@@ -25,6 +25,7 @@ One helper in `formatting.py` writes every piece of free text that came from Bux
 - **Quoted as a JSON string**, so a quote mark or a line break inside it can't end the field.
 - **Cleaned:** line breaks and tabs become spaces; other control characters and invisible ones (text-direction marks, zero-width characters, Unicode tags) are removed.
 - **At most 1,000 characters**, which is Buxfer's own limit for a memo, so a memo is never cut. A longer text is cut, with a note *outside* the quotes: `"POS ..." (cut from 5,000 characters)`. An agent then can't save a cut text back by mistake.
+- **A memo's line breaks** are part of what the person wrote, so a memo that has any gets a note outside the quotes too: `memo "Paid in two parts" (line breaks shown as spaces)`. Otherwise an agent that adds a line and saves the memo back would flatten it. `raw=true` has the memo with its breaks.
 - **Ids, dates, amounts, types and statuses** are written bare only when they look like one; otherwise they are quoted too.
 
 Each answer that holds Buxfer's text puts it in one block, with a random id made for that answer:
@@ -55,7 +56,7 @@ Marking makes naive attacks less likely to work. It doesn't stop a determined on
 - **The server stops fetching** once the answer is full, so a call for 500 doesn't make requests for rows it can't show.
 - **Website pages stay at 1, 11, 21.** For `start=36` the server asks for 31 and drops five, since other positions are untested.
 - **An empty answer isn't "none found" while more remain.** Types Buxfer can't filter, such as loans, are filtered after fetching. If none of the rows checked fit, the answer says how many were checked and where to go on from. Today it says there are none.
-- **`raw=true`** gains `next_start` beside the transactions. Values are complete; invisible characters are shown as `\u` escapes.
+- **`raw=true`** gains `next_start` beside the transactions. Values are complete; invisible characters are shown as `\u` escapes. Our notes, such as the one about an expired session, go in a `notes` list, so the answer is always one JSON object, also when nothing is found.
 - **The public API fallback** gives the same lines, `start`, `limit` and size limit.
 
 `list_accounts` and `list_budgets` are marked but not cut: a person has too few to reach a limit.

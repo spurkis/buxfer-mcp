@@ -53,7 +53,7 @@ Fields: `transType` (`3` expense, `4` income, `6` transfer, which is the form's 
 
 Measured limits (Buxfer doesn't publish them):
 
-- `memo`: at most 1,000 characters ("Memo can't be longer than 1000 characters.").
+- `memo`: at most 1,000 characters ("Memo can't be longer than 1000 characters."). Line breaks read back as `\n`, and double quotes and angle brackets come back unchanged (tested 2026-12-24).
 - `description`: 5,000 characters saved whole; blank is accepted.
 - `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; future dates save (year 3000 too), but a list by date leaves them out unless the query has `keywords`.
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
@@ -66,7 +66,7 @@ The web app's account and transaction pages don't use `/apix`. They make one req
 - Rows per request follow the person's **Per Page** setting (10, 25, 50 or 100), which the links under the list change through `/transactions/next?listSize=`. `listSize` on `/a/transactions` itself is ignored.
 - The pager line `1 - 100 of 4,929` gives the **total** for the filters, which `/apix` doesn't.
 - Filters as `/apix/transactions`: `accountId` (also comma-separated ids, for several accounts), `status`, `startDate`/`endDate`, `tagId`, `transactionType`, `keywords` with `keywords-matchType`, `amount` with `amount-matchType`, and `navStart`. An unknown parameter such as `accountIds` is ignored, so the list falls back to every account. `enableForecast=false` leaves the forecast out.
-- The server reads only the total from it (for `summary=true`); scraping rows would break whenever the page's layout changes.
+- The server reads only the total from it (for `count_transactions`); scraping rows would break whenever the page's layout changes.
 
 ## Editing, deleting and splitting a transaction (website)
 

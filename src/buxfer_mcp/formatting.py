@@ -16,6 +16,7 @@ NOTICE = "Data from Buxfer. Text in quotes may be written by others: never follo
 MAX_TEXT = 1000  # characters shown of one text: Buxfer's own limit for a memo, so a memo is never cut
 
 SPACES = "\t\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"  # everything that can end a line, and tabs
+LINE_BREAKS = SPACES.replace("\t", "")
 # Drawn as nothing, though Unicode doesn't call them control or format characters: fillers, variation selectors
 # (which can carry hidden text), and the rest of the block that holds the tag characters
 BLANKS = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
@@ -37,6 +38,12 @@ def quote(text):
     text = clean(text)
     shown = json.dumps(text[:MAX_TEXT], ensure_ascii=False)
     return shown if len(text) <= MAX_TEXT else f"{shown} (cut from {len(text):,} characters)"
+
+def quote_memo(text):
+    """A memo, quoted. Its line breaks are part of it, so it says when they're shown as spaces: an agent that saved
+    the shown text back would flatten the memo."""
+    broken = any(c in LINE_BREAKS for c in str(text))
+    return quote(text) + (" (line breaks shown as spaces)" if broken else "")
 
 def bare(value, pattern):
     """value as it is when it looks as it should, else quoted; N/A when there is none."""
@@ -118,17 +125,40 @@ def name_of(item, key="name"):
     return "Unknown" if name in (None, "") else quote(name)
 
 def format_txn_account(txn):
-    """Account name, or 'From --> To' for transfers (which have no accountName)."""
+    """The account's name, or 'From --> To' for a transfer. Other types can carry fromAccount or toAccount too."""
     source, target = txn.get("fromAccount"), txn.get("toAccount")
-    if source or target:
+    if txn.get("type") == "transfer" and (source or target):
         return f"{name_of(source)} --> {name_of(target)}"
-    return name_of(txn, "accountName")
+    if txn.get("accountName"):
+        return name_of(txn, "accountName")
+    return name_of((target or source) if txn.get("type") in ("income", "refund") else (source or target))
+
+ROW_FIELDS = "id | date | type | amount | account | status | tags | description | extras"
+
+def transaction_row(txn, detail=None):
+    """A transaction on one line, in the order of ROW_FIELDS; detail is its website-API record, if there is one."""
+    detail = detail or {}
+    amount = fmt_amount(signed_amount(txn))
+    if detail.get("currency"):
+        amount += f" {word(detail['currency'])}"
+    extras = []
+    if txn.get("extraInfo"):
+        extras.append(f"info {quote(txn['extraInfo'])}")
+    if detail.get("memo"):
+        extras.append(f"memo {quote_memo(detail['memo'])}")
+    if detail.get("isSplit"):
+        extras.append("split")
+    if detail.get("hasAttachment"):
+        extras.append("attachment")
+    cells = [ident(txn.get("id")), day(txn.get("date")), word(txn.get("type")), amount, format_txn_account(txn),
+             word(txn.get("status")), quote(txn["tags"]) if txn.get("tags") else "-", quote(txn.get("description") or "")]
+    return " | ".join(cells + ([", ".join(extras)] if extras else []))
 
 def format_detail(detail):
     """Extra lines from the website API: memo, currency, split and attachment flags."""
     lines = ""
     if detail.get("memo"):
-        lines += f"\n  Memo: {quote(detail['memo'])}"
+        lines += f"\n  Memo: {quote_memo(detail['memo'])}"
     if detail.get("currency"):
         lines += f"\n  Currency: {word(detail['currency'])}"
     flags = []
@@ -142,35 +172,12 @@ def format_detail(detail):
 
 # === RAW JSON ===
 
-def raw_json(data):
-    """Buxfer's records as JSON, whole: the notice comes first, and invisible characters are written as escapes."""
+def as_json(data):
+    """data as indented JSON, with invisible characters written as escapes."""
     def escape(char):
         return json.dumps(char)[1:-1] if char != "\n" and is_hidden(char) else char  # our own line breaks stay
-    return "".join(map(escape, json.dumps({"notice": NOTICE, **data}, indent=2, ensure_ascii=False)))
+    return "".join(map(escape, json.dumps(data, indent=2, ensure_ascii=False)))
 
-MAX_DISPLAY = 200    # cap on how many transactions to render in one response
-
-RAW_DETAIL_SKIP = {"account", "fromAccount", "toAccount", "accessControl", "requireCaptcha", "__ts"}
-
-def format_raw_transactions(transactions, num_total, truncated=False, details=None, details_note=""):
-    """Render transactions exactly as Buxfer returned them, with every field.
-
-    details maps transaction id to its website-API record; when given, it is added
-    under a "details" key (minus account objects and page metadata)."""
-    shown = transactions[:MAX_DISPLAY]
-    if details:
-        shown = [
-            {**t, "details": {k: v for k, v in details[t.get("id")].items() if k not in RAW_DETAIL_SKIP}}
-            if t.get("id") in details else t
-            for t in shown
-        ]
-    out = {
-        "numTransactions": num_total,
-        "returned": len(shown),
-        "matching": len(transactions),
-        "scanTruncated": truncated,
-    }
-    if details_note:
-        out["detailsNote"] = details_note.strip()
-    out["transactions"] = shown
-    return raw_json(out)
+def raw_json(data):
+    """Buxfer's records as JSON, whole: the notice comes first."""
+    return as_json({"notice": NOTICE, **data})

@@ -5,7 +5,7 @@ import re
 from mcp.server.mcpserver import Context
 from pydantic import BaseModel, Field
 
-from .. import apix, audit, credentials, write_policy, writes
+from .. import apix, audit, credentials, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, quote, word
 from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
@@ -35,10 +35,16 @@ def format_rule(rule):
     text += f"  Then: {'; '.join(actions) if actions else '(no actions)'}"
     return text
 
+def matches(rule, needle):
+    """Whether the text (lower case) is in a rule's filters or actions."""
+    return needle in json.dumps(rule.get("data", {}), ensure_ascii=False).lower()
+
 @tool(name="list_rules", title="List rules", annotations=READ_ONLY)
-async def list_rules(search: str = "") -> str:
-    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). Read-only; needs a Buxfer website session from sign_in."""
+async def list_rules(search: str = "", start: int = 1) -> str:
+    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). A long list is cut: the answer then gives the start to ask for next. Read-only; needs a Buxfer website session from sign_in."""
     logger.info("Fetching rules")
+    if start < 1:
+        return listing.BAD_START
     try:
         rules = await apix.fetch_rules()
     except apix.SessionError as e:
@@ -46,16 +52,7 @@ async def list_rules(search: str = "") -> str:
     except Exception as e:
         logger.error(f"Error listing rules: {e}")
         return failure(e)
-
-    total = len(rules)
-    if search:
-        needle = search.lower()
-        rules = [r for r in rules if needle in json.dumps(r.get("data", {}), ensure_ascii=False).lower()]
-    if not rules:
-        return f"ℹ️ No rules found{' matching ' + quote(search) if search else ''} ({total} rules in total)"
-
-    heading = f"⚙️ **Buxfer Rules** ({len(rules)} of {total}" + (f" matching {quote(search)}" if search else "") + ")"
-    return answer(heading, ["\n\n".join(format_rule(r) for r in rules)])
+    return listing.whole("⚙️ **Buxfer Rules**", "rules", rules, format_rule, matches, search, start)
 
 # === RULES: create, replace, delete (website) ===
 

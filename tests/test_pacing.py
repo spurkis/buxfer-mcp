@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 import buxfer_mcp
-from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools, website
+from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools
 
 from test_after_sending import Buxfer
 from test_website_deletes import Site as DeleteSite, txn
@@ -547,7 +547,7 @@ def busy_transport(sent, status=429, wait="300"):
 
 @pytest.mark.parametrize("name, args", [
     ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
-    ("list_transactions", {}), ("list_transactions", {"summary": True}),
+    ("list_transactions", {}), ("count_transactions", {}),
     ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
     ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
     ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),
@@ -588,15 +588,15 @@ def test_a_bulk_dialog_that_met_a_busy_buxfer_changed_nothing(clock):
     assert send.call_count == 1
 
 
-def test_details_stop_at_a_busy_buxfer_and_keep_what_they_have(clock):
-    lookup = AsyncMock(side_effect=[{"id": 1}, pacing.BusyError(429, 60, sent=True, write=False)])
-    with patch.object(apix, "fetch_transaction", lookup):
-        details, note = run(website.fetch_details([{"id": i} for i in (1, 2, 3)]))
-    assert details == {1: {"id": 1}} and "at least 60 s" in note and lookup.call_count == 2
+def test_a_file_upload_gets_its_own_time_limit():
+    """ADR 0002, check 19: the upload itself, and nothing else."""
+    limits = []
 
-
-def test_public_pages_are_fetched_in_order():
-    async def request(method, endpoint, params=None, data=None):
-        return {"response": {"numTransactions": 250, "transactions": [params["page"]]}}
-    with patch.object(public_api, "make_buxfer_request", request):
-        assert run(public_api.fetch_all_transactions({})) == ([1, 2, 3], 250, False)
+    async def gate(send, limit=None):
+        limits.append(limit)
+        html = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>'
+        return httpx.Response(200, text=html if len(limits) == 1 else "no id")
+    with patch.object(pacing, "read", gate), patch.object(pacing, "write", gate), \
+         patch.object(credentials, "get_session", return_value="s=1"), pytest.raises(apix.BuxferError, match="confirm"):
+        run(apix.upload_file("a.ofx", b"x"))
+    assert limits == [None, pacing.UPLOAD_LIMIT] and pacing.UPLOAD_LIMIT > pacing.REQUEST_LIMIT

@@ -1,7 +1,7 @@
 """Repeating transactions: list_repeats."""
-from .. import apix
+from .. import apix, listing
 from ..app import READ_ONLY, logger, tool
-from ..formatting import answer, day, failure, fmt_amount, ident, name_of, quote, word
+from ..formatting import day, failure, fmt_amount, ident, name_of, quote, word
 
 def tag_names(r):
     return ", ".join(str(t.get("name") or "") for t in r.get("tags") or [] if isinstance(t, dict))
@@ -29,9 +29,11 @@ def format_repeat(r):
     return text
 
 @tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
-async def list_repeats(search: str = "") -> str:
-    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. Needs a Buxfer website session from sign_in."""
+async def list_repeats(search: str = "", start: int = 1) -> str:
+    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account, tags, how often, and the next date. search keeps those whose description, account or tags contain the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next. Needs a Buxfer website session from sign_in."""
     logger.info("Fetching repeating transactions")
+    if start < 1:
+        return listing.BAD_START
     try:
         repeats = await apix.fetch_items("reminders")
     except apix.SessionError as e:
@@ -39,10 +41,5 @@ async def list_repeats(search: str = "") -> str:
     except Exception as e:
         logger.error(f"Error listing repeats: {e}")
         return failure(e)
-    total = len(repeats)
-    if search:
-        repeats = [r for r in repeats if matches(r, search.lower())]
-    if not repeats:
-        return f"ℹ️ No repeating transactions found{' matching ' + quote(search) if search else ''} ({total} in total)"
-    return answer(f"🔁 **Buxfer Repeating Transactions** ({len(repeats)} of {total})",
-                  ["\n\n".join(format_repeat(r) for r in repeats)])
+    return listing.whole("🔁 **Buxfer Repeating Transactions**", "repeating transactions", repeats, format_repeat,
+                         matches, search, start)

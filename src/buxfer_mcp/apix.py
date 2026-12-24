@@ -122,6 +122,15 @@ async def fetch_transactions(params, limit, start=1):
         nav += len(batch)
 
 
+async def fetch_page(params, position):
+    """The page of transactions that holds this position (from 1): (position of its first item, items, position of
+    the next page, or None at the end). Pages start at 1, 11, 21: other starts are untested."""
+    first = (position - 1) // PAGE_SIZE * PAGE_SIZE + 1
+    page = await apix_get("transactions", {**params, "navStart": first})
+    items = page.get("items", []) or []
+    return first, items, first + len(items) if len(items) >= PAGE_SIZE else None
+
+
 TOTAL_RE = re.compile(r"\d[\d,]*\s*-\s*\d[\d,]*\s+of\s+(\d[\d,]*)")
 
 

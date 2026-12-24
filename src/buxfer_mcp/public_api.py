@@ -9,12 +9,11 @@ import json
 
 import httpx
 
-from . import credentials, pacing
+from . import credentials, listing, pacing
 from .app import logger
-from .formatting import (MAX_DISPLAY, Problem, answer, day, failure, filters_line, fmt_amount, format_detail,
-                         format_raw_transactions, format_txn_account, ident, name_of, quote, signed_amount, word)
+from .formatting import (Problem, answer, day, failure, fmt_amount, format_detail, format_txn_account, ident, name_of,
+                         quote, signed_amount, word)
 from .version import USER_AGENT
-from .website import fetch_details
 
 BUXFER_API_BASE = "https://www.buxfer.com/api"
 
@@ -219,25 +218,10 @@ async def public_tx_accounts() -> str:
         logger.error(f"Error listing accounts: {e}")
         return failure(e)
 
-MAX_AUTO_PAGES = 60  # safety cap when auto-paginating client-side filters (~6000 txns)
+PAGE_SIZE = 100  # /api/transactions returns 100 per page
 
-async def fetch_all_transactions(params):
-    """Fetch all pages for the given server-side filters. Returns (transactions, num_total, truncated)."""
-    first = await make_buxfer_request("GET", "transactions", params={**params, "page": 1})
-    resp = first.get("response", {})
-    transactions = list(resp.get("transactions", []))
-    num_total = int(resp.get("numTransactions", 0))
-    total_pages = (num_total + 99) // 100
-    pages_to_fetch = min(total_pages, MAX_AUTO_PAGES)
-
-    for p in range(2, pages_to_fetch + 1):
-        r = await make_buxfer_request("GET", "transactions", params={**params, "page": p})
-        transactions.extend(r.get("response", {}).get("transactions", []))
-
-    return transactions, num_total, total_pages > MAX_AUTO_PAGES
-
-async def public_tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, page: str = "1", raw: bool = False, details: bool = False) -> str:
-    """Transactions from the public API (100 a page); details adds website fields for the first 50."""
+async def public_tx_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, start: int = 1, limit: int = 50, raw: bool = False, notes=()) -> str:
+    """Transactions from the public API. It can't filter by type or for no tags, so that is done here."""
     logger.info("Fetching transactions")
 
     try:
@@ -258,71 +242,23 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
         if status:
             params["status"] = status
 
-        want_untagged = untagged
-        client_filtering = bool(transaction_type) or want_untagged
+        async def fetch(position):
+            page = (position - 1) // PAGE_SIZE + 1
+            # A copy: make_buxfer_request adds the token to params
+            result = await make_buxfer_request("GET", "transactions", params={**params, "page": page})
+            if "transactions" not in result.get("response", {}):
+                raise Problem("Unexpected response format from Buxfer API")
+            items = result["response"]["transactions"] or []
+            total = int(result["response"].get("numTransactions") or 0)
+            following = page * PAGE_SIZE + 1
+            return following - PAGE_SIZE, items, following if items and following <= total else None
 
-        # A copy: make_buxfer_request adds the token to params
-        used = {**params, **({"type": transaction_type} if transaction_type else {}), **({"untagged": "true"} if want_untagged else {})}
-        filters = "\n\n" + filters_line(used) if used else ""
+        def keep(txn):
+            return ((not transaction_type or str(txn.get("type", "")).lower() == transaction_type.lower())
+                    and not (untagged and txn.get("tags")))
 
-        if client_filtering:
-            transactions, num_total, truncated = await fetch_all_transactions(params)
-
-            if transaction_type:
-                transactions = [t for t in transactions if t.get("type", "").lower() == transaction_type.lower()]
-            if want_untagged:
-                transactions = [t for t in transactions if not t.get("tags")]
-
-            if not transactions:
-                return "ℹ️ No transactions found matching your criteria"
-
-            if raw:
-                detail_map, detail_note = await fetch_details(transactions[:MAX_DISPLAY]) if details else ({}, "")
-                return format_raw_transactions(transactions, num_total, truncated, detail_map, detail_note)
-
-            head = f"📋 **Buxfer Transactions** ({len(transactions)} matching, scanned {num_total} total){filters}"
-            if truncated:
-                head += f"\n\n⚠️ Only the most recent {MAX_AUTO_PAGES * 100} transactions were scanned — narrow the date range for a complete view."
-
-            shown = transactions[:MAX_DISPLAY]
-            detail_map, detail_note = await fetch_details(shown) if details else ({}, "")
-            if detail_note:
-                head += "\n\n" + detail_note.strip()
-            more = len(transactions) - MAX_DISPLAY
-            # No total: accounts may be in different currencies
-            return answer(head, ["\n\n".join(format_transaction(t, detail_map.get(t.get("id"))) for t in shown)],
-                          f"…and {more} more (showing first {MAX_DISPLAY})." if more > 0 else "")
-
-        # Default: single-page behavior
-        if page:
-            params["page"] = page
-
-        result = await make_buxfer_request("GET", "transactions", params=params)
-
-        if "response" in result and "transactions" in result["response"]:
-            transactions = result["response"]["transactions"]
-            num_total = int(result["response"].get("numTransactions", 0))
-
-            if not transactions:
-                return "ℹ️ No transactions found matching your criteria"
-
-            if raw:
-                detail_map, detail_note = await fetch_details(transactions) if details else ({}, "")
-                return format_raw_transactions(transactions, num_total, details=detail_map, details_note=detail_note)
-
-            current_page = int(page) if page else 1
-            head = f"📋 **Buxfer Transactions** (Page {current_page}, {len(transactions)} of {num_total} total){filters}"
-
-            detail_map, detail_note = await fetch_details(transactions) if details else ({}, "")
-            if detail_note:
-                head += "\n\n" + detail_note.strip()
-
-            total_pages = (num_total + 99) // 100  # Round up
-            return answer(head, ["\n\n".join(format_transaction(t, detail_map.get(t.get("id"))) for t in transactions)],
-                          f"**Page {current_page} of {total_pages}** (Use page parameter to view more)"
-                          if num_total > len(transactions) else "")
-
-        return "❌ Error: Unexpected response format from Buxfer API"
+        used = {**params, **({"type": transaction_type} if transaction_type else {}), **({"untagged": "true"} if untagged else {})}
+        return await listing.transactions(fetch, start, limit, keep, lambda t: (t, None), used, raw, notes)
 
     except Exception as e:
         logger.error(f"Error listing transactions: {e}")
@@ -367,7 +303,7 @@ def format_tag(tag):
         text += f" | Parent ID: {ident(parent_id)}"
     return text
 
-async def public_tx_tags() -> str:
+async def public_tx_tags(search: str = "", start: int = 1) -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
     logger.info("Fetching tags list")
 
@@ -377,10 +313,7 @@ async def public_tx_tags() -> str:
         if "response" in result and "tags" in result["response"]:
             tags = result["response"]["tags"]
 
-            if not tags:
-                return "ℹ️ No tags found"
-
-            return answer(f"🏷️ **Buxfer Tags** ({len(tags)} total)", ["\n\n".join(map(format_tag, tags))])
+            return listing.tags(tags, format_tag, search, start)
 
         return "❌ Error: Unexpected response format from Buxfer API"
 
