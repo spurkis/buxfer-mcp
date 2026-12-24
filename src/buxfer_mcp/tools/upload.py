@@ -134,8 +134,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                              + (f" (choices: {quoted(labels.values())})" if labels else ""))
             if not labels:
                 suggested.append(date_format_hint(body.get("html")))
+            as_csv = "" if is_csv else "upload_type csv (Buxfer reads this file as a CSV), "
             return answer("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:",
-                          suggested, "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
+                          suggested, f"Call again with {as_csv}csv_columns (in column order, e.g. 'date,description,amount,ignore') "
                           "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
         if len(columns) != n_cols:

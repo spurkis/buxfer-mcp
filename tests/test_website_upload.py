@@ -93,7 +93,7 @@ def test_csv_without_columns_returns_the_suggestion_and_imports_nothing():
     out = site.call(account_id="11", content=CSV, file_name="s.csv")
     assert len(site.posts) == 1 and site.total == 5
     assert "shouldUsePreviousFieldMap" not in site.posts[0]  # always ask for the map
-    assert "Nothing was imported yet" in out and "column 1: date" in out and "date format: (not set)" in out
+    assert "upload_type" not in out and "Nothing was imported yet" in out and "column 1: date" in out and "date format: (not set)" in out
 
 
 def test_csv_with_columns_posts_the_map():

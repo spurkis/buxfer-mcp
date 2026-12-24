@@ -214,7 +214,13 @@ def test_a_csv_under_another_name_gets_no_saved_map(tag_limit, name, kind):
     site = upload.Site(csv=True)
     out = site.call(account_id="11", content=upload.CSV, file_name=name, upload_type=kind)
     assert "shouldUsePreviousFieldMap" not in site.posts[0]
-    assert len(site.posts) == 1 and "Nothing was imported yet" in out
+    assert len(site.posts) == 1 and "Nothing was imported yet" in out and "Call again with upload_type csv" in out
+    out = site.call(account_id="11", content=upload.CSV, file_name=name, csv_columns="date,description,amount")
+    assert name == "s.csv" or "only applies to CSV" in out
+    site = upload.Site(csv=True)  # the advice works
+    out = site.call(account_id="11", content=upload.CSV, file_name=name, upload_type="csv",
+                    csv_columns="date,description,amount", date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and len(site.posts) == 2
 
 
 def test_upload_without_a_limit_imports_tags():
@@ -235,6 +241,7 @@ def test_a_misspelled_setting_stops_every_tool(monkeypatch, name):
             text, is_error = call_server(tool, args)
         assert is_error and text.startswith("❌") and f'"{name.strip()}' in text and "restart the app" in text
         assert "BUXFER_WRITE_ACCOUNTS, BUXFER_WRITE_TAGS" in text and "private value" not in text
+        assert "leaving out an account or tag limit allows every" in text
 
 
 @pytest.mark.parametrize("name", write_policy.LIMITS)
