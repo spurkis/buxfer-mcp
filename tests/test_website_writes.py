@@ -19,9 +19,10 @@ def run(coro):
 
 @pytest.fixture
 def policy(monkeypatch):
-    def set_policy(writes, accounts=""):
+    def set_policy(writes, accounts=None):
         monkeypatch.setenv("BUXFER_WRITES", writes)
-        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", accounts)
+        if accounts is not None:
+            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", accounts)
     return set_policy
 
 
@@ -88,7 +89,7 @@ def test_policy_ids_only_need_no_names(policy):
     assert not write_policy.needs_names()
 
 
-@pytest.mark.parametrize("accounts", ["all", "*", "ALL", " , "])
+@pytest.mark.parametrize("accounts", ["all", "*", "ALL"])
 def test_policy_all_accounts(policy, accounts):
     policy("on", accounts)
     write_policy.check({"99", "unknown"})

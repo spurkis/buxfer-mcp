@@ -1,0 +1,216 @@
+"""The write limits: BUXFER_WRITE_TAGS on transactions, and settings with a mistake in them."""
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from buxfer_mcp import apix, credentials, public_api, server, tools, write_policy, writes
+
+import test_website_bulk_split as bulk
+import test_website_upload as upload
+from test_hardening import call as call_server
+from test_website_writes import FakeSite, call as save, run, web_txn
+
+pytestmark = pytest.mark.usefixtures("allow_writes")
+
+P = tools.splits.SplitPiece
+
+
+@pytest.fixture
+def tag_limit(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample, Sample / *, Home / *")
+
+
+def refused(out, *rows):
+    return out.startswith("🔒") and "BUXFER_WRITE_TAGS" in out and all(r in out for r in rows)
+
+
+# === the rule itself ===
+
+@pytest.mark.parametrize("before, after, rows", [
+    ([], ["Sample"], []),
+    ([], ["sample / new", " SAMPLE "], []),
+    (["Other"], ["other"], []),                       # stays: not a change
+    (["Other"], ["Other", "Sample"], []),
+    (["Sample"], [], []),
+    ([], ["Other"], ['Would add: "Other"']),
+    (["Other"], ["Sample"], ['Would remove: "Other"']),
+    (["Other"], ["Third"], ['Would add: "Third"', 'Would remove: "Other"']),
+])
+def test_only_changed_tags_are_checked(tag_limit, before, after, rows):
+    if not rows:
+        return write_policy.check_transaction_tags([(before, after)])
+    with pytest.raises(write_policy.PolicyError, match="BUXFER_WRITE_TAGS") as e:
+        write_policy.check_transaction_tags([(before, after)])
+    assert e.value.rows == rows
+
+
+def test_without_a_limit_any_tag_goes():
+    write_policy.check_transaction_tags([(["Other"], ["Third"])])
+
+
+# === save_transaction ===
+
+def test_create_with_a_tag_outside_the_limit_is_refused(tag_limit):
+    site = FakeSite(None, web_txn())
+    out = save(site, description="x", amount="1", account_id="11", tags="home / repairs, groceries")
+    assert refused(out, 'Would add: "Groceries"') and "Home" not in out and site.posted is None
+
+
+def test_create_with_an_allowed_tag_or_none(tag_limit):
+    for tags, saved in (("home / repairs", ["Home / Repairs"]), ("", [])):
+        new = web_txn(i=8, description="New", tagNames=saved)
+        site = FakeSite(None, new, listing=[[], [new]])
+        with patch.object(writes, "read_url", AsyncMock(return_value="")):
+            out = save(site, description="New", amount="4", account_id="11", tags=tags, date="2026-12-19")
+        assert out.startswith("✅") and site.posted is not None
+
+
+def test_edit_may_leave_an_outside_tag_in_place(tag_limit):
+    site = FakeSite(web_txn(), web_txn(memo="new"))
+    out = save(site, transaction_id="7", memo="new")
+    assert out.startswith("✅") and site.posted["tagNames"] == "Groceries"
+    site = FakeSite(web_txn(), web_txn(tagNames=["Groceries", "Home / Repairs"]))
+    out = save(site, transaction_id="7", tags="groceries, home / repairs")
+    assert out.startswith("✅") and site.posted["tagNames"] == "Groceries,Home / Repairs"
+
+
+def test_edit_that_drops_an_outside_tag_is_refused(tag_limit):
+    site = FakeSite(web_txn(), web_txn())
+    out = save(site, transaction_id="7", tags="Home / Repairs")
+    assert refused(out, 'Would remove: "Groceries"') and site.posted is None
+
+
+def test_a_tag_that_does_not_exist_is_refused_even_if_allowed(tag_limit):
+    site = FakeSite(web_txn(), web_txn())
+    out = save(site, transaction_id="7", tags="Sample / New")
+    assert 'No tag named "Sample / New"' in out and site.posted is None
+
+
+@pytest.mark.parametrize("args, sent", [
+    ({"tags": "Other"}, False),
+    ({"tags": "Sample, Other"}, False),
+    ({"tags": "Sample"}, True),
+    ({}, True),
+    ({"transaction_id": "7", "tags": "Sample"}, False),  # it can't say which tags this would replace
+    ({"transaction_id": "7"}, True),
+])
+def test_public_api_fallback(tag_limit, args, sent):
+    with patch.object(credentials, "get_session", return_value=""), \
+         patch.object(credentials, "get_token", return_value="t"), \
+         patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")) as post:
+        out = run(tools.transactions.save_transaction(description="d", amount="1", account_id="11", **args))
+    assert post.called == sent and (out.startswith("✅") if sent else refused(out))
+
+
+# === edit_transactions ===
+
+@pytest.mark.parametrize("ids", ["7", "7,8"])
+@pytest.mark.parametrize("kwargs, row", [
+    ({"tags_to_add": "Other"}, 'Would add: "Other"'), ({"tags_to_remove": "Other"}, 'Would remove: "Other"')])
+def test_bulk_edit_refuses_outside_tags_before_asking(tag_limit, ids, kwargs, row):
+    site = bulk.Site([bulk.txn(7), bulk.txn(8)])
+    ctx, asked = bulk.fake_ctx()
+    out = site.call(tools.bulk.edit_transactions, ids, ctx=ctx, **kwargs)
+    assert refused(out, row) and site.posts == [] and asked == []
+
+
+@pytest.mark.parametrize("ids", ["7", "7,8"])
+def test_bulk_edit_leaves_outside_tags_alone(tag_limit, ids):
+    site = bulk.Site([bulk.txn(7), bulk.txn(8)])
+    out = site.call(tools.bulk.edit_transactions, ids, tags_to_add="Sample", memo="m", ctx=bulk.fake_ctx()[0])
+    assert out.startswith("✅") and site.txns["7"]["tagNames"] == ["Other", "Sample"]
+
+
+# === split_transaction ===
+
+def test_split_pieces_take_only_allowed_tags(tag_limit):
+    site = bulk.Site([bulk.txn(7)])  # its own tag, Other, is outside the limit and stays on it
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4", tags="Other")])
+    assert refused(out, 'Would add: "Other"') and site.posts == []
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4")])
+    assert out.startswith("✅ Transaction split")
+
+
+def test_changing_a_split_keeps_outside_tags_on_their_piece(tag_limit):
+    rows = {"7": [("3:-", "5", "A", "Other", ""), ("3:-", "5", "B", "", "")]}
+    for tags, row in ((("", ""), 'Would remove: "Other"'), (("", "Other"), 'Would add: "Other"')):
+        site = bulk.Site([bulk.txn(7)], splits=rows)
+        out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags=tags[0]), P(amount="3", tags=tags[1])])
+        assert refused(out, row) and site.posts == []
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags="Other"), P(amount="3", tags="Sample")])
+    assert out.startswith("✅ Split changed")
+
+
+def test_a_refused_smaller_split_keeps_the_old_one(tag_limit):
+    site = bulk.Site([bulk.txn(7)], splits={"7": [("3:-", "4", "A", ""), ("3:-", "3", "B", ""), ("3:-", "3", "C", "")]})
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags="Other"), P(amount="3")])
+    assert refused(out) and site.posts == [] and len(site.splits["7"]) == 3
+
+
+# === upload_statement ===
+
+def test_upload_does_not_import_tags_from_the_file(tag_limit):
+    site = upload.Site()
+    out = site.call(account_id="11", content=upload.OFX, file_name="s.ofx")
+    assert "shouldImportTags" not in site.posts[0] and "not to import tags" in out and out.startswith("✅")
+    site = upload.Site(csv=True)
+    site.call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,description,tags")
+    assert site.uploads == [] and site.posts == []
+
+
+def test_upload_refuses_a_tags_column_by_name(tag_limit):
+    out = upload.Site(csv=True).call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,Tags,amount")
+    assert refused(out)
+
+
+def test_upload_without_a_limit_imports_tags():
+    site = upload.Site()
+    out = site.call(account_id="11", content=upload.OFX, file_name="s.ofx")
+    assert site.posts[0]["shouldImportTags"] == "on" and "BUXFER_WRITE_TAGS" not in out
+
+
+# === settings with a mistake ===
+
+@pytest.mark.parametrize("name", ["BUXFER_WRITE", "BUXFER_WRITE_TAG", "BUXFER_WRITES_ACCOUNTS", "buxfer_write_tags",
+                                  "BUXFER_WRITE_ACCOUNTS "])
+def test_a_misspelled_setting_stops_every_tool(monkeypatch, name):
+    monkeypatch.setenv(name, "a private value")
+    for tool, args in (("list_accounts", {}), ("sign_in", {}), ("delete_transactions", {"transaction_ids": "7"})):
+        with patch.object(apix, "fetch_items", AsyncMock(side_effect=AssertionError("called Buxfer"))), \
+             patch.object(apix, "fetch_transaction", AsyncMock(side_effect=AssertionError("called Buxfer"))):
+            text, is_error = call_server(tool, args)
+        assert is_error and text.startswith("❌") and f'"{name.strip()}' in text and "restart the app" in text
+        assert "BUXFER_WRITE_ACCOUNTS, BUXFER_WRITE_TAGS" in text and "private value" not in text
+
+
+@pytest.mark.parametrize("name", write_policy.LIMITS)
+@pytest.mark.parametrize("value", ["", "  ", " , "])
+def test_an_empty_limit_stops_every_tool(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    text, is_error = call_server("list_accounts", {})
+    assert is_error and f"{name} is empty" in text
+
+
+def test_writes_check_the_settings_too(monkeypatch):
+    """Even when a tool isn't called through the server."""
+    monkeypatch.setenv("BUXFER_WRITE_TAG", "Sample")
+    site = FakeSite(web_txn(), web_txn())
+    out = save(site, transaction_id="7", memo="x")
+    assert out.startswith("🔒") and "BUXFER_WRITE_TAG" in out and site.posted is None
+
+
+def test_good_settings_and_unset_limits_are_fine(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITES", "")
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
+    monkeypatch.setenv("BUXFER_REQUEST_DELAY", "1")
+    assert write_policy.settings_problem() == ""
+    for name in write_policy.SETTINGS:
+        monkeypatch.delenv(name)
+    assert write_policy.settings_problem() == ""
+
+
+def test_start_logs_the_mistake_and_still_answers(monkeypatch, caplog):
+    monkeypatch.setenv("BUXFER_WRITE_TAG", "Sample")
+    with patch.object(server.mcp, "run") as ran:
+        server.main()
+    assert ran.called and any("BUXFER_WRITE_TAG" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)

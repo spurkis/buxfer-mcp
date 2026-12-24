@@ -8,7 +8,7 @@ import sys
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 
-from . import audit, pacing
+from . import audit, pacing, write_policy
 from .formatting import word
 from .version import __version__
 
@@ -63,7 +63,9 @@ def refuse_unknown(name, arguments):
 
 class Server(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        refusal = refuse_unknown(name, arguments)
+        # Said here rather than by not starting: apps show a server that won't start only as an error in their log
+        problem = write_policy.settings_problem()
+        refusal = f"❌ Error: {problem}" if problem else refuse_unknown(name, arguments)
         if refusal:
             return CallToolResult(content=[TextContent(type="text", text=refusal)], is_error=True)
         return await super().call_tool(name, arguments, context)

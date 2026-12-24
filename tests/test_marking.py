@@ -428,11 +428,20 @@ def refused_tag(x):
         return tag_site(x).call(tools.tags.delete_tags, "4")
 
 
+def refused_transaction_tag(x):
+    """The transaction has a tag outside the limit, and the edit would drop it."""
+    with patch.dict("os.environ", BUXFER_WRITE_TAGS="Sample"):
+        return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+                             patch.object(apix, "fetch_items", AsyncMock(return_value=[{"id": 1, "name": "Sample"}])),
+                             patch.object(apix, "fetch_transaction", AsyncMock(return_value=txn(7, tagNames=[x])))],
+                            lambda: tools.transactions.save_transaction(transaction_id="7", tags="Sample"))
+
+
 SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
-             upload_not_confirmed, refused_tag]
+             upload_not_confirmed, refused_tag, refused_transaction_tag]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)

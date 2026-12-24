@@ -108,6 +108,9 @@ async def website_set_split(tid, pieces):
     if abs(total - want) >= 0.005:
         return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
                 "(expenses count as negative). Nothing was changed.")
+    # Row N changes piece N. A piece that is dropped is deleted, which isn't a change of tags
+    old_tags = [r[3].split(",") for r in before] + [()] * len(rows)
+    write_policy.check_transaction_tags([(old, r[3].split(",")) for old, r in zip(old_tags, rows)])
 
     audit.write([top], ["pieces"], before={top: before})
     was = labelled("Was:", before)
@@ -164,7 +167,7 @@ async def website_set_split(tid, pieces):
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
     logger.info(f"Splitting transaction {transaction_id}")
     try:
         tid = parse_ids(transaction_id)

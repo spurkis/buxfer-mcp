@@ -137,13 +137,17 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | --- | --- | --- |
 | `BUXFER_WRITES` | which kinds of write are on: `on` (or `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` or unset: none | off |
 | `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them | every account |
-| `BUXFER_WRITE_TAGS` | the tags tag writes, budgets and rules may create, change, delete or add, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
+| `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
 | `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
 | `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
 | `BUXFER_REQUEST_DELAY` | the fewest seconds (up to 5) to leave after each request to Buxfer, to slow the server down. A save takes seven or more requests, so 3 makes it take about half a minute | 0.1 after a read, 0.5 after a write |
 
-`BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test Account"` (your test account's full name), `"BUXFER_WRITE_TAGS": "Test, Test / *"`. Check how you spell these names: a `BUXFER_WRITE_<THING>` that is unset, empty or misspelled allows everything.
+`BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test Account"` (your test account's full name), `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
+
+**What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, or a split's pieces, list such a tag again to keep it. Deleting a transaction or removing its splits needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file, and changing a transaction's tags needs the website session. Buxfer's own rules can still tag new transactions.
+
+**Mistakes in these settings.** If the config has a setting that starts with `BUXFER_WRITE` but isn't in the table (such as `BUXFER_WRITE_TAG`), or an empty `BUXFER_WRITE_ACCOUNTS` or `BUXFER_WRITE_TAGS`, every tool refuses to run and says what to fix. An unset limit allows everything. The server can't notice a name misspelled earlier on, such as `BUXFER_WRTE_TAGS`, or a wrong account or tag name in a value, so check those yourself.
 
 Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
 
@@ -249,6 +253,8 @@ Once installed, you can interact with your Buxfer data using natural language in
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
 | **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Reads need it; without it they use the API token, if saved. |
 | **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
+| **"Adding or removing these tags on a transaction isn't allowed"** | The tag isn't in `BUXFER_WRITE_TAGS`. Add it there and restart Claude Desktop, or use another tag. |
+| **"The Buxfer server's write settings have a mistake"** | Correct the setting it names in the server's `env` block (Installation step 5), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"Buxfer is busy or wants fewer requests"** | Wait as long as the message says, then try again. If it was a save, check in Buxfer first whether it went through. |
 | **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |

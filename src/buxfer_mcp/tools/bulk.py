@@ -216,6 +216,7 @@ async def website_bulk_edit(ids, a, ctx):
     for t in found:
         accounts |= txn_accounts(t)
     await check_policy(accounts)
+    write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
 
     lines = [delete_line(t) for t in found]
     note = ""
@@ -257,7 +258,7 @@ async def website_bulk_edit(ids, a, ctx):
 
 @tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
 async def edit_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
-    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
+    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow, or if it doesn't allow a tag to add or remove. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Bulk-editing transactions")
     a = dict(description=description, amount=amount, date=date, status=status, memo=memo, url=url,
              tags_to_add=tags_to_add, tags_to_remove=tags_to_remove)

@@ -3,8 +3,10 @@
 BUXFER_WRITES says which kinds of write are on: `on` or `all` for every kind, or a comma-separated
 list of KINDS (e.g. `transactions, tags`). Unset, empty or `off`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
-`*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, empty, `all` or `*` allows
-every account. Set both in the `env` block of the Claude config; changes apply after restarting Claude.
+`*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, `all` or `*` allows every
+account. BUXFER_WRITE_TAGS does the same for tags (below). Set them in the `env` block of the Claude
+config; changes apply after restarting Claude. A limit that is there but empty, or a misspelled
+BUXFER_WRITE... name, stops every tool: see settings_problem.
 """
 import os
 import re
@@ -14,6 +16,25 @@ from .formatting import ident, quote
 ALL = {"all", "*"}
 ON = {"on", "all", "*"}
 KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
+LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS")
+SETTINGS = ("BUXFER_WRITES", *LIMITS)
+HOW_TO = "see the README, 'Allow writes'"
+
+
+def settings_problem():
+    """What is wrong with the write settings' names or empty limits; "" when nothing is. A limit the server
+    doesn't see allows everything, so a mistake here must stop the server rather than pass unnoticed.
+    Only names that start with BUXFER_WRITE are checked. The text never shows a setting's value."""
+    problems = [f"{quote(name)} isn't a setting (the write settings are {', '.join(SETTINGS)})"
+                for name in sorted(os.environ)
+                if name.strip().upper().startswith("BUXFER_WRITE") and name not in SETTINGS]
+    problems += [f"{name} is empty: list what writes may change, use `all`, or remove the setting to allow everything"
+                 for name in LIMITS if name in os.environ and not os.environ[name].replace(",", " ").strip()]
+    if not problems:
+        return ""
+    return (f"The Buxfer server's write settings have a mistake, so it does nothing until it's fixed: "
+            f"{'; '.join(problems)}. The person has to correct the `env` block of the server's entry in the app's "
+            f"config and restart the app ({HOW_TO}).")
 
 
 def writes_on(kind="transactions"):
@@ -24,6 +45,9 @@ def writes_on(kind="transactions"):
 
 
 def check_on(kind="transactions"):
+    problem = settings_problem()
+    if problem:
+        raise PolicyError(problem)
     raw = os.environ.get("BUXFER_WRITES", "")
     unknown = sorted({e.strip().lower() for e in raw.split(",") if e.strip()} - ON - set(KINDS) - {"off"})
     if unknown:
@@ -31,7 +55,6 @@ def check_on(kind="transactions"):
                           f"{', '.join(KINDS)} ({HOW_TO}).")
     if not writes_on(kind):
         raise PolicyError(f"Buxfer {kind} writes are off: BUXFER_WRITES isn't on and doesn't list {kind} ({HOW_TO}).")
-HOW_TO = "see the README, 'Allow writes'"
 
 
 class PolicyError(Exception):
@@ -92,10 +115,10 @@ def check(accounts, kind="transactions"):
 
 # --- tags: BUXFER_WRITE_TAGS ---
 # Tags belong to no account, and deleting one strips it from every transaction and deletes its
-# budgets, so tag writes (and budgets, and rules that add tags) have their own limit: full tag
-# names or `*` patterns, comma-separated, matched like account names: the whole name, case ignored,
+# budgets, so tag writes (and budgets, rules that add tags, and the tags put on or taken off a
+# transaction) have their own limit: full tag names or `*` patterns, comma-separated, matched like account names: the whole name, case ignored,
 # `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it).
-# Unset, empty, `all` or `*` allows every tag.
+# Unset, `all` or `*` allows every tag.
 
 def allowed_tags():
     """The BUXFER_WRITE_TAGS entries; None means every tag."""
@@ -128,6 +151,28 @@ def check_tags(names, kind="tags"):
     if blocked:
         raise PolicyError(f"Writes to {'this tag' if len(blocked) == 1 else 'these tags'} aren't allowed: "
                           f"not in BUXFER_WRITE_TAGS ({HOW_TO}).", [f"Tag: {quote(b)}" for b in blocked])
+
+
+def check_transaction_tags(changes):
+    """Raise PolicyError if a transaction would gain or lose a tag that isn't allowed. A tag that stays as it
+    is isn't a change, so other fields of a transaction with such a tag can still be edited.
+
+    changes: [(tag names before, tag names after)], one pair per transaction or piece.
+    """
+    check_on("transactions")
+    entries = allowed_tags()
+    if entries is None:
+        return
+    rows = set()
+    for before, after in changes:
+        before, after = ({str(n).strip().lower(): str(n).strip() for n in names if str(n).strip()}
+                         for names in (before, after))
+        rows |= {f"Would add: {quote(n)}" for k, n in after.items() if k not in before and not tag_allowed(n, entries)}
+        rows |= {f"Would remove: {quote(n)}" for k, n in before.items() if k not in after and not tag_allowed(n, entries)}
+    if rows:
+        raise PolicyError("Adding or removing these tags on a transaction isn't allowed: not in BUXFER_WRITE_TAGS "
+                          f"({HOW_TO}). Nothing was changed. A tag outside the limit can stay on a transaction: "
+                          "when replacing its tags, give that one again too.", sorted(rows))
 
 
 def all_accounts_allowed():

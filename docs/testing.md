@@ -45,16 +45,17 @@ Don't rely on the agent to keep to these rules. Set limits in the server's `env`
 
 - **Kinds:** list only the kinds under test. `on` allows them all.
 - **Accounts:** give full names or ids. A pattern such as `Test *` also matches a real account whose name starts that way.
-- **If the account or tag setting is unset, empty or has its name misspelled, everything is allowed**, without a warning. So never trust a limit you haven't seen refuse something:
+- **An unset limit allows everything**, without a warning. The server stops when a setting that starts with `BUXFER_WRITE` is misspelled, or when the account or tag limit is empty, and every tool says so. It can't notice a name misspelled earlier on (`BUXFER_WRTE_TAGS`), which counts as unset, or a pattern that allows too much. So never trust a limit you haven't seen refuse something:
   - **Accounts:** before any other write, try one to a test account you left out (case 1 below).
-  - **Tags,** if `tags` or `rules` is on: set `BUXFER_WRITE_TAGS` to only the tags the run uses, such as `Test / Run *`, and first try to create another tag under `Test`, such as `Test / Refused`. The refusal must name `BUXFER_WRITE_TAGS`: with only `rules` on, it says tag writes are off, which proves nothing about the limit, so turn `tags` on too. If the tag gets created, stop, delete it and fix the setting.
+  - **Tags on transactions:** before any other tag, try to put a test tag you left out of the limit, such as an existing `Test / Refused`, on a test transaction. The refusal must name `BUXFER_WRITE_TAGS`. "No tag named" proves nothing about the limit: the tag must exist.
+  - **Tag writes,** if `tags` or `rules` is on: set `BUXFER_WRITE_TAGS` to only the tags the run uses, such as `Test / Run *`, and first try to create another tag under `Test`, such as `Test / Refused`. The refusal must name `BUXFER_WRITE_TAGS`: with only `rules` on, it says tag writes are off, which proves nothing about the limit, so turn `tags` on too. If the tag gets created, stop, delete it and fix the setting.
 - **Restart the app** after a change. Put your own settings back afterwards.
 
 What these limits don't cover, so check it by hand:
 
 - **Reads.** The agent can list every real account and transaction, and what it lists ends up in the chat or the saved output.
 - **Other records in an allowed account.** `transactions` allows edits, bulk edits, splits, uploads and deletes of anything in that account, the test transactions kept as fixtures included.
-- **Tags on transactions.** `BUXFER_WRITE_TAGS` limits tag writes and the tags that rules add, not the tags put on a transaction.
+- **Tags added by Buxfer's own rules.** `BUXFER_WRITE_TAGS` limits the tags the server adds or removes. A rule already in Buxfer can still tag an imported or changed row.
 - **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account.
 - **Account type.** The server compares names and ids. It doesn't check that an account's type is `TEST`.
 - **Scripts that use the saved session directly.** The limits are in the server's tools, so make test writes through those.
