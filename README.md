@@ -251,6 +251,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
+-   **Code and dependency checks**: CodeQL scans every pull request, and Dependabot proposes dependency updates.
 
 ## Running Tests
 
