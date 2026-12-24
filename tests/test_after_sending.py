@@ -99,7 +99,7 @@ def test_create_without_a_clear_answer_says_it_may_be_saved(log, how):
 def test_advice_after_a_create_is_to_search_by_keyword(fail_on, days):
     """A list by date leaves future rows out, so an agent that only tried that would save it again."""
     text, _ = Buxfer(fail_on, "timeout").create(days)
-    assert f"keywords 'Private words', start_date and end_date {ahead(days)}" in text
+    assert f'keywords "Private words", start_date and end_date {ahead(days)}' in text
     assert "a list by date alone leaves out future transactions" in text
 
 
@@ -197,15 +197,15 @@ def test_rules_delete_that_stops_says_what_is_gone(monkeypatch):
     site.rules = [{"id": i, "data": {"filters": [{"filter": "description", "matchType": "x", "value": f"Words {i}"}],
                                      "actions": []}} for i in (601, 602, 603)]
     out = fail_second_post(site).call(tools.rules.delete_rules, "601,602,603")
-    assert out.startswith("❌ Stopped after deleting 1 of 3, at:\n• Rule 602")
+    assert out.startswith("❌ Stopped after deleting 1 of 3: ") and "Stopped at:\n• Rule 602" in out
     gone = out.split("Already deleted:")[1]
     assert "Rule 601" in gone and "Words 601" in gone and "1 more was not tried" in gone
 
 
 def test_tags_delete_that_stops_says_what_is_gone():
     out = fail_second_post(TagSite()).call(tools.tags.delete_tags, "Sample, Sample / Sub")
-    assert out.startswith("❌ Stopped after deleting 1 of 2, at:\n• Sample (ID")
-    assert "Already deleted:\n• Sample / Sub (ID 2)" in out
+    assert out.startswith("❌ Stopped after deleting 1 of 2: ") and 'Stopped at:\n• "Sample" (ID' in out
+    assert 'Already deleted:\n• "Sample / Sub" (ID 2)' in out
 
 
 @pytest.mark.parametrize("tool, arg, reads", [("delete_rules", None, "fetch_rules"), ("delete_tags", "Sample / Sub", "fetch_items")])

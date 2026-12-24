@@ -1,24 +1,31 @@
 """Repeating transactions: list_repeats."""
 from .. import apix
 from ..app import READ_ONLY, logger, tool
-from ..formatting import fmt_amount
+from ..formatting import answer, day, failure, fmt_amount, ident, name_of, quote, word
+
+def tag_names(r):
+    return ", ".join(str(t.get("name") or "") for t in r.get("tags") or [] if isinstance(t, dict))
+
+def matches(r, needle):
+    """Whether the text (lower case) is in a repeat's description, account or tags."""
+    texts = (r.get("description") or r.get("name"), (r.get("account") or {}).get("name"), tag_names(r))
+    return any(needle in str(t or "").lower() for t in texts)
 
 def format_repeat(r):
-    unit = r.get("periodUnit") or ""
+    unit = word(r.get("periodUnit"))
     size = r.get("periodSize") or 1
-    every = f"every {size} {unit}s" if size != 1 else f"every {unit}"
-    text = f"• {r.get('description') or r.get('name', 'Unknown')}\n"
-    text += f"  ID: {r.get('id', 'N/A')} | Type: {r.get('type', 'N/A')} | Amount: {fmt_amount(r.get('amount', 0))}\n"
-    account = (r.get("account") or {}).get("name")
-    text += f"  Account: {account or r.get('accountId', 'N/A')}\n"
-    text += f"  Repeats {every} from {r.get('startDate', '?')}"
+    every = f"every {ident(size)} {unit}s" if size != 1 else f"every {unit}"
+    text = f"• {name_of(r, 'description' if r.get('description') else 'name')}\n"
+    text += f"  ID: {ident(r.get('id'))} | Type: {word(r.get('type'))} | Amount: {fmt_amount(r.get('amount', 0))}\n"
+    account = r.get("account") or {}
+    text += f"  Account: {name_of(account) if account.get('name') else ident(r.get('accountId'))}\n"
+    text += f"  Repeats {every} from {day(r.get('startDate'))}"
     if r.get("stopDate"):
-        text += f" until {r['stopDate']}"
+        text += f" until {day(r['stopDate'])}"
     if r.get("nextExecution"):
-        text += f" | Next: {r['nextExecution']}"
-    tags = ", ".join(t.get("name", "") for t in r.get("tags") or [] if isinstance(t, dict))
-    if tags:
-        text += f"\n  Tags: {tags}"
+        text += f" | Next: {day(r['nextExecution'])}"
+    if tag_names(r):
+        text += f"\n  Tags: {quote(tag_names(r))}"
     return text
 
 @tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
@@ -28,15 +35,14 @@ async def list_repeats(search: str = "") -> str:
     try:
         repeats = await apix.fetch_items("reminders")
     except apix.SessionError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except Exception as e:
         logger.error(f"Error listing repeats: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
     total = len(repeats)
     if search:
-        needle = search.lower()
-        repeats = [r for r in repeats if needle in format_repeat(r).lower()]
+        repeats = [r for r in repeats if matches(r, search.lower())]
     if not repeats:
-        return f"ℹ️ No repeating transactions found{' matching ' + repr(search) if search else ''} ({total} in total)"
-    heading = f"🔁 **Buxfer Repeating Transactions** ({len(repeats)} of {total})\n\n"
-    return heading + "\n\n".join(format_repeat(r) for r in repeats)
+        return f"ℹ️ No repeating transactions found{' matching ' + quote(search) if search else ''} ({total} in total)"
+    return answer(f"🔁 **Buxfer Repeating Transactions** ({len(repeats)} of {total})",
+                  ["\n\n".join(format_repeat(r) for r in repeats)])

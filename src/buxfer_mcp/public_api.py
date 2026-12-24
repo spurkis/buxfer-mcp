@@ -11,7 +11,8 @@ import httpx
 
 from . import credentials, pacing
 from .app import logger
-from .formatting import MAX_DISPLAY, fmt_amount, format_detail, format_raw_transactions, format_txn_account, signed_amount
+from .formatting import (MAX_DISPLAY, Problem, answer, day, failure, filters_line, fmt_amount, format_detail,
+                         format_raw_transactions, format_txn_account, ident, name_of, quote, signed_amount, word)
 from .version import USER_AGENT
 from .website import fetch_details
 
@@ -20,29 +21,29 @@ BUXFER_API_BASE = "https://www.buxfer.com/api"
 def format_account(account):
     """Format a single account for display."""
     balance = account.get("balance", 0)
-    last_synced = account.get("lastSynced", "Never")
-    return f"• {account.get('name', 'Unknown')} ({account.get('bank', 'N/A')})\n  ID: {account.get('id', 'N/A')}\n  Balance: {fmt_amount(balance)}\n  Last Synced: {last_synced}"
+    last_synced = day(account["lastSynced"]) if account.get("lastSynced") else "Never"
+    return f"• {name_of(account)} (bank: {name_of(account, 'bank')})\n  ID: {ident(account.get('id'))}\n  Balance: {fmt_amount(balance)}\n  Last Synced: {last_synced}"
 
 def format_transaction(txn, detail=None):
     """Format a single transaction for display; detail is its website-API record, if fetched."""
-    txn_type = txn.get("type", "unknown")
+    txn_type = word(txn.get("type"))
     status = txn.get("status", "")
     tags = txn.get("tags", "")
     account_name = format_txn_account(txn)
     
-    result = f"• {txn.get('description', 'No description')} ({txn.get('date', 'No date')})\n"
-    result += f"  ID: {txn.get('id', 'N/A')}\n"
+    result = f"• {quote(txn.get('description') or '')} ({day(txn.get('date'))})\n"
+    result += f"  ID: {ident(txn.get('id'))}\n"
     result += f"  Type: {txn_type} | Amount: {fmt_amount(signed_amount(txn))}\n"
     result += f"  Account: {account_name}"
     
     if status:
-        result += f" | Status: {status}"
+        result += f" | Status: {word(status)}"
     if tags:
-        result += f" | Tags: {tags}"
+        result += f" | Tags: {quote(tags)}"
     
     extra_info = txn.get("extraInfo", "")
     if extra_info:
-        result += f"\n  Info: {extra_info}"
+        result += f"\n  Info: {quote(extra_info)}"
 
     if detail:
         result += format_detail(detail)
@@ -53,7 +54,7 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
     """Make a request to the Buxfer API."""
     token = credentials.get_token()  # read on every call: keyring changes apply at once
     if not token:
-        raise ValueError("No Buxfer API token: ask Claude to sign in to Buxfer's website with sign_in, or save a token in the OS keyring (service 'buxfer-mcp', entry 'api-token')")
+        raise Problem("No Buxfer API token: ask Claude to sign in to Buxfer's website with sign_in, or save a token in the OS keyring (service 'buxfer-mcp', entry 'api-token')")
     
     url = f"{BUXFER_API_BASE}/{endpoint}"
     
@@ -74,27 +75,27 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
             elif method.upper() == "POST":
                 response = await pacing.write(lambda: client.post(url, params=params, data=data))
             else:
-                raise ValueError(f"Unsupported HTTP method: {method}")
+                raise Problem(f"Unsupported HTTP method: {method}")
 
             response.raise_for_status()
             result = response.json()
     except pacing.BusyError as e:
         if not (e.sent and unsure):
             raise
-        raise ValueError(str(e).rstrip(".") + unsure) from None
+        raise Problem(str(e).rstrip(".") + unsure, e.rows) from None
     except httpx.HTTPStatusError as e:
         maybe = unsure if e.response.status_code >= 500 else ""
-        raise ValueError(f"Buxfer API returned HTTP {e.response.status_code} for endpoint '{endpoint}'{maybe}") from None
+        raise Problem(f"Buxfer API returned HTTP {e.response.status_code} for endpoint '{endpoint}'{maybe}") from None
     except httpx.HTTPError as e:
-        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer endpoint '{endpoint}'{unsure}") from None
+        raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer endpoint '{endpoint}'{unsure}") from None
     except json.JSONDecodeError:
-        raise ValueError(f"Buxfer endpoint '{endpoint}' returned invalid JSON{unsure}") from None
+        raise Problem(f"Buxfer endpoint '{endpoint}' returned invalid JSON{unsure}") from None
 
     # Check for API-level errors
     if "response" in result:
         status = result["response"].get("status", "")
         if status.startswith("ERROR"):
-            raise ValueError(f"Buxfer API error: {status}")
+            raise Problem("Buxfer's API returned an error", says=status)
 
     return result
 
@@ -102,19 +103,18 @@ async def make_buxfer_request(method, endpoint, params=None, data=None):
 
 def format_saved_transaction(txn, heading, fallback_id="N/A"):
     """Format the transaction Buxfer echoes back after a create or change."""
-    response_text = f"✅ {heading}\n\n"
-    response_text += f"ID: {txn.get('id', fallback_id)}\n"
-    response_text += f"Description: {txn.get('description', 'N/A')}\n"
+    response_text = f"ID: {ident(txn.get('id', fallback_id))}\n"
+    response_text += f"Description: {quote(txn['description']) if txn.get('description') else 'N/A'}\n"
     response_text += f"Amount: {fmt_amount(signed_amount(txn))}\n"
-    response_text += f"Type: {txn.get('type', 'N/A')}\n"
-    response_text += f"Date: {txn.get('date', 'N/A')}\n"
+    response_text += f"Type: {word(txn.get('type'))}\n"
+    response_text += f"Date: {day(txn.get('date'))}\n"
     response_text += f"Account: {format_txn_account(txn)}\n"
-    response_text += f"Status: {txn.get('status', 'N/A')}"
+    response_text += f"Status: {word(txn.get('status'))}"
 
     if txn.get('tags'):
-        response_text += f"\nTags: {txn.get('tags')}"
+        response_text += f"\nTags: {quote(txn['tags'])}"
 
-    return response_text
+    return answer(f"✅ {heading}", [response_text])
 
 async def public_set_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
     """Create or change a transaction with the public API (no memo, url or reconciled status)."""
@@ -195,7 +195,7 @@ async def public_set_transaction(transaction_id: str = "", description: str = ""
 
     except Exception as e:
         logger.error(f"Error setting transaction: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
 async def public_tx_accounts() -> str:
     """Get all Buxfer accounts with their current balances, IDs, banks, and last sync times."""
@@ -210,19 +210,14 @@ async def public_tx_accounts() -> str:
             if not accounts:
                 return "ℹ️ No accounts found"
             
-            response_text = f"📊 **Buxfer Accounts** ({len(accounts)} total)\n\n"
-            
-            for account in accounts:
-                response_text += format_account(account) + "\n\n"
-            
             # No grand total: accounts may be in different currencies
-            return response_text.rstrip()
+            return answer(f"📊 **Buxfer Accounts** ({len(accounts)} total)", ["\n\n".join(map(format_account, accounts))])
         
         return "❌ Error: Unexpected response format from Buxfer API"
         
     except Exception as e:
         logger.error(f"Error listing accounts: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
 MAX_AUTO_PAGES = 60  # safety cap when auto-paginating client-side filters (~6000 txns)
 
@@ -266,24 +261,9 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
         want_untagged = untagged
         client_filtering = bool(transaction_type) or want_untagged
 
-        # Build the shared filter-description line
-        filters_applied = []
-        if account_name:
-            filters_applied.append(f"Account: {account_name}")
-        elif account_id:
-            filters_applied.append(f"Account ID: {account_id}")
-        if tag_name:
-            filters_applied.append(f"Tag: {tag_name}")
-        if start_date and end_date:
-            filters_applied.append(f"Date: {start_date} to {end_date}")
-        elif month:
-            filters_applied.append(f"Month: {month}")
-        if status:
-            filters_applied.append(f"Status: {status}")
-        if transaction_type:
-            filters_applied.append(f"Type: {transaction_type}")
-        if want_untagged:
-            filters_applied.append("Untagged only")
+        # A copy: make_buxfer_request adds the token to params
+        used = {**params, **({"type": transaction_type} if transaction_type else {}), **({"untagged": "true"} if want_untagged else {})}
+        filters = "\n\n" + filters_line(used) if used else ""
 
         if client_filtering:
             transactions, num_total, truncated = await fetch_all_transactions(params)
@@ -300,23 +280,18 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
                 detail_map, detail_note = await fetch_details(transactions[:MAX_DISPLAY]) if details else ({}, "")
                 return format_raw_transactions(transactions, num_total, truncated, detail_map, detail_note)
 
-            response_text = f"📋 **Buxfer Transactions** ({len(transactions)} matching, scanned {num_total} total)\n\n"
-            if filters_applied:
-                response_text += f"**Filters:** {', '.join(filters_applied)}\n\n"
+            head = f"📋 **Buxfer Transactions** ({len(transactions)} matching, scanned {num_total} total){filters}"
             if truncated:
-                response_text += f"⚠️ Only the most recent {MAX_AUTO_PAGES * 100} transactions were scanned — narrow the date range for a complete view.\n\n"
+                head += f"\n\n⚠️ Only the most recent {MAX_AUTO_PAGES * 100} transactions were scanned — narrow the date range for a complete view."
 
             shown = transactions[:MAX_DISPLAY]
             detail_map, detail_note = await fetch_details(shown) if details else ({}, "")
             if detail_note:
-                response_text += detail_note + "\n"
-            for txn in shown:
-                response_text += format_transaction(txn, detail_map.get(txn.get("id"))) + "\n\n"
-            if len(transactions) > MAX_DISPLAY:
-                response_text += f"…and {len(transactions) - MAX_DISPLAY} more (showing first {MAX_DISPLAY}).\n\n"
-
+                head += "\n\n" + detail_note.strip()
+            more = len(transactions) - MAX_DISPLAY
             # No total: accounts may be in different currencies
-            return response_text.rstrip()
+            return answer(head, ["\n\n".join(format_transaction(t, detail_map.get(t.get("id"))) for t in shown)],
+                          f"…and {more} more (showing first {MAX_DISPLAY})." if more > 0 else "")
 
         # Default: single-page behavior
         if page:
@@ -336,29 +311,33 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
                 return format_raw_transactions(transactions, num_total, details=detail_map, details_note=detail_note)
 
             current_page = int(page) if page else 1
-            response_text = f"📋 **Buxfer Transactions** (Page {current_page}, {len(transactions)} of {num_total} total)\n\n"
-
-            if filters_applied:
-                response_text += f"**Filters:** {', '.join(filters_applied)}\n\n"
+            head = f"📋 **Buxfer Transactions** (Page {current_page}, {len(transactions)} of {num_total} total){filters}"
 
             detail_map, detail_note = await fetch_details(transactions) if details else ({}, "")
             if detail_note:
-                response_text += detail_note + "\n"
-            for txn in transactions:
-                response_text += format_transaction(txn, detail_map.get(txn.get("id"))) + "\n\n"
+                head += "\n\n" + detail_note.strip()
 
-            # Add pagination info
-            if num_total > len(transactions):
-                total_pages = (num_total + 99) // 100  # Round up
-                response_text += f"**Page {current_page} of {total_pages}** (Use page parameter to view more)"
-
-            return response_text
+            total_pages = (num_total + 99) // 100  # Round up
+            return answer(head, ["\n\n".join(format_transaction(t, detail_map.get(t.get("id"))) for t in transactions)],
+                          f"**Page {current_page} of {total_pages}** (Use page parameter to view more)"
+                          if num_total > len(transactions) else "")
 
         return "❌ Error: Unexpected response format from Buxfer API"
 
     except Exception as e:
         logger.error(f"Error listing transactions: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
+
+def format_budget(budget):
+    text = f"• {name_of(budget)}\n"
+    text += f"  ID: {ident(budget.get('id'))}\n"
+    text += f"  Limit: {fmt_amount(budget.get('limit'))} | Remaining: {fmt_amount(budget.get('remaining', 0))}\n"
+    text += f"  Period: {word(budget.get('period'))}"
+    if budget.get("currentPeriod"):
+        text += f" ({quote(budget['currentPeriod'])})"
+    if budget.get("tags"):
+        text += f"\n  Tags: {quote(budget['tags'])}"
+    return text
 
 async def public_tx_budgets() -> str:
     """Get all Buxfer budgets with their limits, remaining amounts, periods, and associated tags."""
@@ -373,28 +352,20 @@ async def public_tx_budgets() -> str:
             if not budgets:
                 return "ℹ️ No budgets found"
 
-            response_text = f"📊 **Buxfer Budgets** ({len(budgets)} total)\n\n"
-
-            for budget in budgets:
-                limit = budget.get("limit", "N/A")
-                remaining = budget.get("remaining", 0)
-                response_text += f"• {budget.get('name', 'Unknown')}\n"
-                response_text += f"  ID: {budget.get('id', 'N/A')}\n"
-                response_text += f"  Limit: {limit} | Remaining: {fmt_amount(remaining)}\n"
-                response_text += f"  Period: {budget.get('period', 'N/A')}"
-                if budget.get("currentPeriod"):
-                    response_text += f" ({budget.get('currentPeriod')})"
-                if budget.get("tags"):
-                    response_text += f"\n  Tags: {budget.get('tags')}"
-                response_text += "\n\n"
-
-            return response_text
+            return answer(f"📊 **Buxfer Budgets** ({len(budgets)} total)", ["\n\n".join(map(format_budget, budgets))])
 
         return "❌ Error: Unexpected response format from Buxfer API"
 
     except Exception as e:
         logger.error(f"Error listing budgets: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
+
+def format_tag(tag):
+    text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
+    parent_id = tag.get("parentId", -1)
+    if parent_id and parent_id != -1:
+        text += f" | Parent ID: {ident(parent_id)}"
+    return text
 
 async def public_tx_tags() -> str:
     """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
@@ -409,20 +380,10 @@ async def public_tx_tags() -> str:
             if not tags:
                 return "ℹ️ No tags found"
 
-            response_text = f"🏷️ **Buxfer Tags** ({len(tags)} total)\n\n"
-
-            for tag in tags:
-                response_text += f"• {tag.get('name', 'Unknown')}\n"
-                response_text += f"  ID: {tag.get('id', 'N/A')}"
-                parent_id = tag.get("parentId", -1)
-                if parent_id and parent_id != -1:
-                    response_text += f" | Parent ID: {parent_id}"
-                response_text += "\n\n"
-
-            return response_text
+            return answer(f"🏷️ **Buxfer Tags** ({len(tags)} total)", ["\n\n".join(map(format_tag, tags))])
 
         return "❌ Error: Unexpected response format from Buxfer API"
 
     except Exception as e:
         logger.error(f"Error listing tags: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)

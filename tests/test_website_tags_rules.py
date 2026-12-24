@@ -134,13 +134,13 @@ def test_create_tag_under_a_parent():
     site = Site()
     out = site.call(tools.tags.save_tag, name="Sample/ New")
     assert site.posts == [("/w/tag/add", {"name": "New", "parentTagName": "Sample"})]
-    assert out.startswith("✅ Created tag 'Sample / New' (ID 901)")
+    assert out.startswith("✅ Created the tag") and '"Sample / New" (ID 901)' in out
 
 
 def test_create_tag_checks_names_and_parents():
     site = Site()
     assert "comma" in site.call(tools.tags.save_tag, name="A, B")
-    assert "No parent tag named 'Nope'" in site.call(tools.tags.save_tag, name="Nope / New")
+    assert 'No parent tag named "Nope"' in site.call(tools.tags.save_tag, name="Nope / New")
     assert "already exists" in site.call(tools.tags.save_tag, name="sample / sub")
     assert site.posts == []
 
@@ -149,7 +149,7 @@ def test_rename_and_move_tag():
     site = Site()
     out = site.call(tools.tags.save_tag, name="Sample / Sub", new_name="Other / Moved")
     assert site.posts[0][1] == {"id": "2", "newName": "Moved", "parentTagName": "Other"}
-    assert "Renamed tag 'Sample / Sub' to 'Other / Moved' (ID 2)" in out
+    assert 'Was: "Sample / Sub"\nNow: "Other / Moved" (ID 2)' in out
 
 
 def test_tag_policy_blocks_live_tags(monkeypatch):
@@ -195,7 +195,7 @@ def test_create_rule_maps_names_and_reads_back():
     assert (f["filter-0"], f["matchType-description-filter-0"], f["value-description-filter-0"]) == ("description", "phrase", "SHOP")
     assert (f["filter-1"], f["matchType-account-filter-1"], f["value-account-filter-1"]) == ("account", "equal", "11")
     assert f["value-tag_add-action-0"] == "Sample / Sub" and f["value-status_edit-action-1"] == "1"
-    assert "applyRule" not in f and out.startswith("✅ Created rule 901")
+    assert "applyRule" not in f and out.startswith("✅ Created the rule") and "Rule 901" in out
 
 
 def test_rule_menus_keep_to_their_own_choices():
@@ -245,7 +245,7 @@ def test_replace_rule_checks_the_old_rule_too(monkeypatch):
     out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")],
                     rule_id="500", apply_to_past=True)
     assert site.posts[0][1]["id"] == "500" and site.posts[0][1]["applyRule"] == "on"
-    assert out.startswith("✅ Replaced rule 500. It was also applied")
+    assert out.startswith("✅ Replaced the rule. It was also applied") and "Rule 500" in out
 
 
 def test_rule_input_errors():

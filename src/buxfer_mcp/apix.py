@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 import httpx
 
 from . import credentials, pacing
+from .formatting import Problem, explain, quote
 from .version import USER_AGENT
 
 SITE = "https://www.buxfer.com"
@@ -28,6 +29,7 @@ TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
 
 class SessionError(Exception):
     """No website session, or it has expired."""
+    rows = ()  # the text is all ours: see formatting.explain
 
 
 async def apix_get(path, params=None):
@@ -43,7 +45,7 @@ async def apix_get(path, params=None):
             ))
     except httpx.HTTPError as e:
         # Never echo the request: headers carry the session.
-        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer /apix/{path}") from None
+        raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer /apix/{path}") from None
 
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
@@ -52,13 +54,13 @@ async def apix_get(path, params=None):
     try:
         data = r.json()
     except ValueError:
-        raise ValueError(f"Buxfer /apix/{path} returned invalid JSON") from None
+        raise Problem(f"Buxfer /apix/{path} returned invalid JSON") from None
     err = data.get("error") if isinstance(data, dict) else None
     if r.status_code >= 400 or err:
         msg = err.get("message", "") if isinstance(err, dict) else str(err or "")
         if any(w in msg.lower() for w in ("access denied", "log in", "login", "session")):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise ValueError(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code}): {msg}".strip())
+        raise Problem(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
     return data
 
 
@@ -130,7 +132,7 @@ async def fetch_total(params):
     read from it, so no rows are scraped. Same filters as /apix/transactions; forecast left out."""
     body = await _site_request("GET", "/a/transactions", {**params, "enableForecast": "false"})
     if body.get("status") != "OK":
-        raise BuxferError(str(body.get("mesg") or "Buxfer's transaction list returned an error").strip())
+        raise BuxferError("Buxfer's transaction list returned an error", says=body.get("mesg"))
     html = body.get("html") or ""
     m = TOTAL_RE.search(html)
     if m:
@@ -142,7 +144,7 @@ async def fetch_total(params):
 
 # === Website forms (writes). See docs/website-api.md, "Adding a transaction". ===
 
-class BuxferError(ValueError):
+class BuxferError(Problem):
     """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
 
 
@@ -150,9 +152,9 @@ class UnsureError(BuxferError):
     """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, so
     nothing sends the write again through the public API."""
 
-    def __init__(self, reason):
+    def __init__(self, reason, rows=()):
         super().__init__(f"Buxfer gave no clear answer, so this may or may not have gone through: {reason} "
-                         "Check in Buxfer before sending it again.")
+                         "Check in Buxfer before sending it again.", rows)
 
 
 class _FormParser(HTMLParser):
@@ -253,7 +255,7 @@ async def _site_request(method, path, params=None, data=None):
                 method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
                 data=data, headers=_site_headers(cookie)))
     except httpx.HTTPError as e:
-        raise ValueError(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
+        raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
     try:
@@ -280,7 +282,7 @@ async def get_form_page(path, params=None):
         msg = str(body.get("mesg") or "").strip()
         if "log in" in msg.lower() or "login" in msg.lower():
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise BuxferError(msg or f"Buxfer {path} returned an error")
+        raise BuxferError(f"Buxfer {path} returned an error", says=msg)
     action, fields = parse_form(body.get("html"))
     if not action or not body.get("authToken"):
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
@@ -295,7 +297,8 @@ async def _post_write(action, token, fields):
             raise
         raise UnsureError(str(e)) from None
     except (SessionError, ValueError) as e:
-        raise UnsureError(str(e).rstrip(".") + ".") from None
+        text, rows = explain(e)
+        raise UnsureError(text.rstrip(".") + ".", rows) from None
     if "status" not in body:
         raise UnsureError("the reply had no status.")
     return body
@@ -306,7 +309,7 @@ async def post_form(action, token, fields):
     it may have been saved."""
     body = await _post_write(action, token, fields)
     if body.get("status") != "OK":
-        raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
+        raise BuxferError("Buxfer refused the change", says=body.get("mesg"))
     return str(body.get("mesg") or "")
 
 
@@ -314,7 +317,7 @@ async def post_form_body(action, token, fields):
     """POST a website form and return Buxfer's whole answer (for replies that hold a next form)."""
     body = await _post_write(action, token, fields)
     if body.get("status") != "OK":
-        raise BuxferError(str(body.get("mesg") or "Buxfer refused the change").strip())
+        raise BuxferError("Buxfer refused the change", says=body.get("mesg"))
     return body
 
 
@@ -325,7 +328,7 @@ async def post_for_form(path, token, data):
     except pacing.BusyError as e:
         raise BuxferError(f"{e} This only asked for a form; nothing was changed") from None
     if body.get("status") != "OK":
-        raise BuxferError(str(body.get("mesg") or f"Buxfer {path} returned an error").strip())
+        raise BuxferError(f"Buxfer {path} returned an error", says=body.get("mesg"))
     action, fields = parse_form(body.get("html"))
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
@@ -370,7 +373,7 @@ async def upload_file(file_name, data):
     except pacing.BusyError as e:
         raise BuxferError(f"{e} The file was at most staged; nothing was imported") from None
     except httpx.HTTPError as e:
-        raise ValueError(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
+        raise Problem(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
     m = UPLOAD_ID_RE.search(r.text)
@@ -383,11 +386,11 @@ async def upload_file(file_name, data):
                if i not in (fields["idPrefix"], "uploadId")]
         upload_id = ids[-1] if ids else ""
     if not upload_id:
-        raise BuxferError(f"Buxfer didn't confirm the upload (HTTP {r.status_code}): {_redact(r.text)!r}; nothing was imported")
+        raise BuxferError(f"Buxfer didn't confirm the upload (HTTP {r.status_code}); nothing was imported",
+                          [f"Buxfer's reply: {quote(_redact(r.text))}"])
     # The website then asks for the staged file's details (FileUploader.finishUpload); do the same
     info = {**{"idPrefix": fields["idPrefix"], "inputName": "uploadId"}, **options, "uploadId": upload_id}
     body = await _site_request("GET", "/upload/file/info", info)
     if body.get("status") != "OK" or parse_form(f'<form action="x">{body.get("html") or ""}</form>')[1].get("uploadId") != upload_id:
-        raise BuxferError("Buxfer didn't accept the staged file: " + str(body.get("mesg") or "no reason given").strip()
-                          + "; nothing was imported")
+        raise BuxferError("Buxfer didn't accept the staged file; nothing was imported", says=body.get("mesg"))
     return upload_id

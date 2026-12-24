@@ -67,9 +67,10 @@ def test_policy_names_and_patterns(policy):
     policy("on", "12, Everyday Chequing, loan *")
     assert write_policy.needs_names()
     write_policy.check({"12": None, "5": "everyday chequing", "6": "Loan Cabin", "7": "LOAN Home"})
-    with pytest.raises(write_policy.PolicyError, match=r"8 \(Everyday Chequing 2\)"):
+    with pytest.raises(write_policy.PolicyError, match="account 8 aren't") as e:
         write_policy.check({"8": "Everyday Chequing 2"})
-    with pytest.raises(write_policy.PolicyError, match="9 \\(Home Loan\\)"):
+    assert e.value.rows == ['Account 8: "Everyday Chequing 2"']
+    with pytest.raises(write_policy.PolicyError, match="account 9 aren't"):
         write_policy.check({"9": "Home Loan"})
     with pytest.raises(write_policy.PolicyError, match="account 10 aren't"):
         write_policy.check({"10": None})
@@ -178,7 +179,7 @@ def test_edit_reports_fields_that_did_not_save(policy):
     policy("on", "11")
     site = FakeSite(web_txn(), web_txn(memo="truncated"))
     out = call(site, transaction_id="7", memo="new memo")
-    assert "⚠️ memo: asked for 'new memo', Buxfer has 'truncated'" in out
+    assert '⚠️ memo: asked for "new memo", Buxfer has "truncated"' in out and "⚠️ Not saved as asked: memo" in out
 
 
 def test_edit_blocked_by_account_allowlist(policy):
@@ -219,7 +220,7 @@ def test_unknown_tag_is_refused(policy):
     policy("on", "all")
     site = FakeSite(web_txn(), web_txn())
     out = call(site, transaction_id="7", tags="Groceries, Nope")
-    assert "No tag named 'Nope'" in out and site.posted is None
+    assert 'No tag named "Nope"' in out and site.posted is None
 
 
 @pytest.mark.parametrize("kwargs, msg", [
@@ -244,7 +245,7 @@ def test_create_finds_the_new_transaction(policy):
     assert p["transType"] == "3" and p["fromAccountId"] == "11" and p["toAccountId"] == ""
     assert p["tagNames"] == "Home / Repairs" and p["amount"] == "12.50" and p["periodUnit"] == "never"
     assert out.startswith("✅ Transaction added (website)")
-    assert "ID: 8" in out and "URL: https://example.com/r" in out and "⚠️" not in out
+    assert "ID: 8" in out and 'URL: "https://example.com/r"' in out and "⚠️" not in out
 
 
 def test_create_income_puts_account_on_the_to_side(policy):
@@ -313,7 +314,7 @@ def test_policy_by_account_name_pattern(policy):
     site, out = run_with("loan *")
     assert out.startswith("✅") and site.posted["memo"] == "m"
     site, out = run_with("Everyday")
-    assert "11 (Loan Cabin) aren't allowed" in out and site.posted is None
+    assert 'account 11 aren\'t allowed' in out and 'Account 11: "Loan Cabin"' in out and site.posted is None
 
 
 def test_public_fallback_checks_account_name(policy):
@@ -322,4 +323,4 @@ def test_public_fallback_checks_account_name(policy):
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
         assert "✅ ok" in run(tools.transactions.save_transaction(description="d", amount="1", account_name="loan home"))
         out = run(tools.transactions.save_transaction(description="d", amount="1", account_name="Everyday"))
-    assert "'Everyday' aren't allowed" in out
+    assert '"Everyday" aren\'t allowed' in out

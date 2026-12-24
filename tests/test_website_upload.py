@@ -77,7 +77,7 @@ def test_ofx_from_content_imports_and_counts():
     [posted] = site.posts
     assert posted["accountId"] == "11" and posted["uploadId"] == "up-1" and posted["uploadType"] == "auto"
     assert "shouldCreateReminder" not in posted and "" not in posted
-    assert "1 new transaction in the account (5 → 6)" in out and "Buxfer says: 1 new transaction downloaded" in out
+    assert "1 new transaction in the account (5 → 6)" in out and 'Buxfer says: "1 new transaction downloaded"' in out
 
 
 def test_ofx_from_a_file_by_account_name(tmp_path):
@@ -116,7 +116,7 @@ def test_csv_with_the_wrong_number_of_columns_stops():
     ({"content": OFX, "file_name": "s.ofx"}, "Give account_id or account_name"),
     ({"account_id": "11", "content": OFX}, "Give file_name"),
     ({"account_id": "11"}, "Give file_path"),
-    ({"account_id": "11", "file_path": "/nope/x.ofx"}, "No file at /nope/x.ofx"),
+    ({"account_id": "11", "file_path": "/nope/x.ofx"}, 'No file at "/nope/x.ofx"'),
     ({"account_id": "11", "content": OFX, "file_name": "s.ofx", "upload_type": "pdf"}, "upload_type must be"),
     ({"account_id": "11", "content": OFX, "file_name": "s.ofx", "csv_columns": "date"}, "only applies to CSV"),
     ({"account_id": "11", "content": CSV, "file_name": "s.csv", "csv_columns": "date,when"}, "unknown 'when'"),
@@ -166,7 +166,7 @@ def test_redact_url_encoded_token():
 def test_csv_suggestion_lists_date_formats_and_refuses_an_unknown_one():
     site = Site(csv=True)
     out = site.call(account_id="11", content=CSV, file_name="s.csv")
-    assert "date format: (not set) (choices: YYYY/MM/DD, MM/DD/YYYY)" in out
+    assert 'date format: (not set) (choices: "YYYY/MM/DD", "MM/DD/YYYY")' in out
     site = Site(csv=True)
     out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date, memo, amount", date_format="DD.MM.YY")
     assert "isn't one of Buxfer's" in out and len(site.posts) == 1 and site.total == 5

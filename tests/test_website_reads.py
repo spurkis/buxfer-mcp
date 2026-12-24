@@ -63,7 +63,7 @@ def test_accounts_from_website_when_signed_in():
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS)),
              patch.object(public_api, "make_buxfer_request", public)):
         out = run(tools.accounts.list_accounts())
-    assert "Everyday Chequing (Some Bank)" in out
+    assert '"Everyday Chequing" (bank: "Some Bank")' in out
     assert "Balance: 1,234.50\n" in out and "Last Synced: 2026-12-18" in out
     assert "Balance: 50.00 GBP" in out
     assert "Total" not in out
@@ -76,7 +76,7 @@ def test_expired_session_falls_back_to_public_with_note():
              patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public))):
         out = run(tools.accounts.list_accounts())
     assert out.startswith("ℹ️ The Buxfer website session has expired")
-    assert "Checking (Bank)" in out
+    assert '"Checking" (bank: "Bank")' in out
     assert out.endswith("_Source: Buxfer public API_")
 
 
@@ -98,7 +98,7 @@ def test_no_session_uses_public_api():
     with patch.object(credentials, "get_session", return_value=""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
         out = run(tools.tags.list_tags())
-    assert "• Food" in out
+    assert '• "Food"' in out
 
 
 def test_reads_are_marked_read_only():
@@ -114,8 +114,8 @@ def test_tags_from_website():
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=TAGS))):
         out = run(tools.tags.list_tags())
     assert "(3 total)" in out
-    assert "• Home / Repairs\n  ID: 2 | Parent ID: 1" in out
-    assert "• Home\n  ID: 1\n" in out
+    assert '• "Home / Repairs"\n  ID: 2 | Parent ID: 1' in out
+    assert '• "Home"\n  ID: 1\n' in out
 
 
 def test_budgets_from_website():
@@ -123,7 +123,7 @@ def test_budgets_from_website():
               "amounts": {"budgeted": {"amount": 500}, "activity": {"amount": 650.5}, "available": {"amount": -150.5}}}
     with Ctx(signed_in(), patch.object(apix, "fetch_budgets", AsyncMock(return_value=([budget], [])))):
         out = run(tools.budgets.list_budgets())
-    assert "• Home / Repairs\n  Tag ID: 5" in out
+    assert '• "Home / Repairs"\n  Tag ID: 5' in out
     assert "Budgeted: 500.00 | Spent: 650.50 | Available: -150.50" in out
     assert "Over budget" in out
 
@@ -191,7 +191,7 @@ def test_ambiguous_tag_name_is_an_error():
 def test_unknown_account_name_is_an_error():
     with Ctx(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.transactions.list_transactions(account_name="Nope"))
-    assert "No account named 'Nope'" in out and "list_accounts" in out
+    assert 'No account named "Nope"' in out and "list_accounts" in out
 
 
 def test_transactions_show_memo_and_hide_forecast():
@@ -200,9 +200,9 @@ def test_transactions_show_memo_and_hide_forecast():
     with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fake_transactions(items))):
         out = run(tools.transactions.list_transactions())
         with_forecast = run(tools.transactions.list_transactions(include_forecast=True))
-    assert "• Txn 1 (2026-12-01)" in out
-    assert "Amount: -4.00" in out and "Account: Everyday Chequing" in out and "Tags: Home / Repairs" in out
-    assert "Memo: https://example.com/receipt" in out and "Flags: split" in out
+    assert '• "Txn 1" (2026-12-01)' in out
+    assert "Amount: -4.00" in out and 'Account: "Everyday Chequing"' in out and 'Tags: "Home / Repairs"' in out
+    assert 'Memo: "https://example.com/receipt"' in out and "Flags: split" in out
     assert "Future repeat" not in out
     assert "Future repeat" in with_forecast
 
@@ -213,7 +213,7 @@ def test_transfer_from_website_shows_both_accounts():
     del item["account"]
     with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fake_transactions([item]))):
         out = run(tools.transactions.list_transactions())
-    assert "Account: Chequing --> Savings" in out and "Amount: 10.00" in out
+    assert 'Account: "Chequing" --> "Savings"' in out and "Amount: 10.00" in out
 
 
 def test_paging_and_more_hint():
@@ -314,7 +314,7 @@ def test_summary_by_account_skips_empty_statuses():
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.transactions.list_transactions(summary=True, by_account=True, status="Cleared"))
     assert [c.get("accountId") for c in calls] == [None] + [str(a["id"]) for a in ACCOUNTS]
-    assert "| Everyday Chequing | 2 | 2 |" in out and "| **All** | 3 | 3 |" in out
+    assert '| "Everyday Chequing" | 2 | 2 |' in out and "| **All** | 3 | 3 |" in out
 
 
 def test_summary_by_account_splits_an_account_list():
@@ -323,13 +323,13 @@ def test_summary_by_account_splits_an_account_list():
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.transactions.list_transactions(summary=True, by_account=True, account_id="11, 12", status="cleared"))
     assert [c["accountId"] for c in calls] == ["11, 12", "11", "12"]
-    assert "| Everyday Chequing | 2 | 2 |" in out and "| **All** | 3 | 3 |" in out
+    assert '| "Everyday Chequing" | 2 | 2 |' in out and "| **All** | 3 | 3 |" in out
 
 
 def test_summary_refuses_types_it_cannot_filter():
     with Ctx(signed_in()):
         out = run(tools.transactions.list_transactions(summary=True, transaction_type="loan"))
-    assert "summary can't filter by type 'loan'" in out
+    assert 'summary can\'t filter by type "loan"' in out
 
 
 def test_summary_needs_the_website():

@@ -3,6 +3,7 @@ transaction details, name lookups and the transaction-search vocabulary."""
 
 from . import apix, credentials, pacing
 from .app import FAILED, logger
+from .formatting import Problem, failure, quote
 
 MAX_DETAILS = 50  # website-API lookups per list_transactions call
 
@@ -58,12 +59,12 @@ async def website_or_public(website, public):
             return with_source(await website(), "website")
         except apix.SessionError as e:
             if not credentials.get_token():
-                return f"🔒 {e}"
+                return failure(e, "🔒")
             logger.info("Website session expired; using the public API")
             return with_source(with_note(FALLBACK_NOTE, await public()), "public API")
         except Exception as e:
             logger.error(f"Website read failed: {e}")
-            return f"❌ Error: {str(e)}"
+            return failure(e)
     if not credentials.get_token():
         return f"🔒 {apix.SIGN_IN_MESSAGE}"
     return with_source(await public(), "public API")
@@ -82,8 +83,8 @@ def find_by_name(items, name, kind, keys=("name",)):
     if len(ids) == 1:
         return matches[0].get("id")
     if not ids:
-        raise ValueError(f"No {kind} named '{name}' (see list_{kind}s)")
-    raise ValueError(f"More than one {kind} is named '{name}': give the full name or the id")
+        raise Problem(f"No {kind} named {quote(name)} (see list_{kind}s)")
+    raise Problem(f"More than one {kind} is named {quote(name)}: give the full name or the id")
 
 def web_txn(t):
     """A website-API transaction in the public API's shape, for format_transaction."""
@@ -95,7 +96,7 @@ def web_txn(t):
         "id": t.get("id"), "description": t.get("description"), "date": t.get("date"),
         "type": t.get("transactionType"), "amount": amount, "status": t.get("status"),
         "tags": ", ".join(t.get("tagNames") or []),
-        "accountName": (t.get("account") or {}).get("name", "Unknown"),
+        "accountName": (t.get("account") or {}).get("name"),
     }
     for side in ("fromAccount", "toAccount"):
         if t.get(side):

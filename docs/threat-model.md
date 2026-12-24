@@ -34,9 +34,9 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 | Threat | What answers it | What's left |
 | --- | --- | --- |
-| 1. A description tells the agent to change or delete records | Writes are off by default; `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS` and `BUXFER_WRITE_TAGS` are limits the model can't change; write tools set `destructiveHint`, so apps can ask each time; bulk writes ask in a dialog or are kept small. **Planned:** Buxfer's text is quoted, cleaned and marked as data | Marking can be beaten. If the person has chosen "always allow", only the limits stand in the way |
-| 2. A description tells the agent to send data out through another tool, such as web or mail | **Planned:** marking, and the server's instructions. This server itself only talks to Buxfer | We can't control other tools. See accepted risk A |
-| 3. A line break or hidden character fakes a record, our own notes, or a line in the confirmation dialog | **Planned:** quoting, cleaning, and a random block id | Look-alike letters can still mislead a person |
+| 1. A description tells the agent to change or delete records | Writes are off by default; `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS` and `BUXFER_WRITE_TAGS` are limits the model can't change; write tools set `destructiveHint`, so apps can ask each time; bulk writes ask in a dialog or are kept small. Buxfer's text is quoted, cleaned and marked as data | Marking can be beaten. If the person has chosen "always allow", only the limits stand in the way |
+| 2. A description tells the agent to send data out through another tool, such as web or mail | Marking, and the server's instructions. This server itself only talks to Buxfer | We can't control other tools. See accepted risk A |
+| 3. A line break or hidden character fakes a record, our own notes, or a line in the confirmation dialog | Quoting, cleaning, and a random block id, in answers and in the dialog | Look-alike letters can still mislead a person |
 | 4. Planted text ends up in a rule, which goes on changing new transactions | Rules are their own kind of write; with accounts limited, a rule must be limited to an allowed account; the answer shows the rule as saved | A rule the person approves without reading |
 | 5. A tricked call uploads the wrong file | Statement file types only, links followed and checked, 5 MB at most, and it goes only to the person's own Buxfer account | A private `.json` or `.csv` file could reach Buxfer. Limiting folders is the agent's job |
 
@@ -71,7 +71,7 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 ## Risks we accept
 
-- **A. An agent with other tools can leak what it reads.** Private data, text from strangers and a way out are enough for a leak, and the server supplies the first two. Only the app and the person can limit the third. Advice for the README: when working with Buxfer, turn off tools you don't need, and don't choose "always allow" for ones that write or send.
+- **A. An agent with other tools can leak what it reads.** Private data, text from strangers and a way out are enough for a leak, and the server supplies the first two. Only the app and the person can limit the third. The README's [Security section](../README.md#security) advises turning off tools you don't need, and not choosing "always allow" for ones that write or send.
 - **B. The person's own user account is trusted.** Code running as the person may read the keychain entries, change the config or edit the audit log. The write limits bind this server, not code that uses the credentials directly.
 - **C. The model sees the person's financial data.** That's the purpose. How the app and its provider handle it is between them and the person.
 - **D. A yes in the app is taken at its word.** The server can't tell a careful approval from a hasty one.
@@ -82,11 +82,10 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 For the full security review, before the first release:
 
 1. Pin the whole dependency tree with hashes, and check that Dependabot alerts and security updates are on in the repository settings (threat 16).
-2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15).
-3. Add risk A's advice to the README. This can go in the marking PR.
-4. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
-5. Check KWallet, and test on each system what another program can read (threat 11).
-6. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12).
-7. Fuzz the text helper and the form parser with random input (threats 3 and 7).
+2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15). Our own errors now carry Buxfer's text apart from ours, so it's no longer logged with them; Python's errors, which can repeat a value, still are.
+3. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
+4. Check KWallet, and test on each system what another program can read (threat 11).
+5. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12).
+6. Fuzz the text helper and the form parser with random input (threats 3 and 7).
 
-Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6, plus gap 7.
+Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6 (`tests/test_marking.py`), plus gap 6.

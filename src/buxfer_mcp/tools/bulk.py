@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, credentials, write_policy, writes
 from ..app import WRITE, logger, tool
+from ..formatting import Problem, answer, day, explain, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
 from ..website import web_txn, with_note, with_source
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
 from .transactions import FORM_FIELDS
@@ -20,10 +21,8 @@ class ConfirmChange(BaseModel):
 
 def delete_line(t):
     w = web_txn(t)
-    account = w.get("accountName")
-    if w.get("fromAccount") or w.get("toAccount"):
-        account = f"{(w.get('fromAccount') or {}).get('name', '')} --> {(w.get('toAccount') or {}).get('name', '')}"
-    return f"• {w['id']}: {w.get('date')} {w.get('description')} | {w.get('type')} {w.get('amount')} | {account} | {w.get('status')}"
+    return (f"• {ident(w['id'])}: {day(w.get('date'))} {name_of(w, 'description')} | {word(w.get('type'))} "
+            f"{fmt_amount(w.get('amount'))} | {format_txn_account(w)} | {word(w.get('status'))}")
 
 async def confirm_bulk(ctx, lines, verb="Delete"):
     return await writes.confirm_items(ctx, f"{verb} these {len(lines)} Buxfer transactions?", lines,
@@ -72,18 +71,19 @@ async def website_delete_transactions(ids, ctx):
             await check_deleted(tid)
         except Exception as e:  # stop at the first surprise: the website may have changed
             if accepted:
-                e = f"Buxfer accepted the delete, but it couldn't be confirmed: {e}"
+                text, rows = explain(e)
+                e = Problem(f"Buxfer accepted the delete, but it couldn't be confirmed: {text}", rows)
             return with_note(note, writes.stopped(len(found), lines[n], e, deleted))
         deleted.append(lines[n])
-    return (f"{note}🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} "
-            "(Buxfer can restore them for 45 days):\n" + "\n".join(deleted))
+    return note + answer(f"🗑️ Deleted {len(deleted)} transaction{'s' if len(deleted) != 1 else ''} "
+                         "(Buxfer can restore them for 45 days):", deleted)
 
 async def check_deleted(tid):
     """Raise unless Buxfer says the transaction is deleted."""
     try:
         await apix.get_form("/transaction/edit", {"id": tid})
     except apix.BuxferError as e:
-        if "deleted" in str(e).lower():
+        if "deleted" in e.says.lower():
             return
         raise
     raise apix.BuxferError("Buxfer still shows it after the delete")
@@ -102,14 +102,14 @@ async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_delete_transactions(ids, ctx), "website")
     except apix.SessionError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except write_policy.PolicyError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error deleting transactions: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)
 
 # === BULK EDIT: several transactions at once, on the website ===
 
@@ -239,23 +239,21 @@ async def website_bulk_edit(ids, a, ctx):
             after = await apix.fetch_transaction(str(t.get("id")))
             url = await writes.read_url(after.get("id")) if "url" in wanted else None
         except Exception as e:
-            text = writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.")
-            if out:
-                text += "\n\nChecked:\n" + "\n".join(out)
-            return note + text + date_note(wanted.get("date"))
-        diffs = compare(wanted, readback(after, url))
+            return note + writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.",
+                                           ["Checked:", *out] if out else (), date_note(wanted.get("date")))
+        diffs = list(compare(wanted, readback(after, url)).values())
         tags = tag_set(after)
-        diffs += [f"⚠️ tag {x!r} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
-        diffs += [f"⚠️ tag {x!r} is still there" for x in remove.split(",") if x and x.lower() in tags]
+        diffs += [f"tag {quote(x)} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
+        diffs += [f"tag {quote(x)} is still there" for x in remove.split(",") if x and x.lower() in tags]
         audit.done(after=snapshot(after, url), matches=not diffs)
         if diffs:
             bad += 1
-        status = f" | status {t.get('status')} → {after.get('status')}"
-        out.append(delete_line(after) + status + "".join(f"\n  {d}" for d in diffs))
+        status = f" | status {word(t.get('status'))} → {word(after.get('status'))}"
+        out.append(delete_line(after) + status + "".join(f"\n  ⚠️ {d}" for d in diffs))
     head = f"✅ Changed {len(found)} transaction{'s' if len(found) != 1 else ''}"
     if bad:
         head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"
-    return f"{note}{head} (website):\n" + "\n".join(out) + date_note(wanted.get("date"))
+    return note + answer(f"{head} (website):", out, date_note(wanted.get("date")))
 
 @tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
 async def edit_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
@@ -273,11 +271,11 @@ async def edit_transactions(transaction_ids: str, description: str = "", amount:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_bulk_edit(ids, a, ctx), "website")
     except apix.SessionError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except write_policy.PolicyError as e:
-        return f"🔒 {e}"
+        return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:
-        return f"❌ Error: {e}"
+        return failure(e)
     except Exception as e:
         logger.error(f"Error bulk-editing transactions: {e}")
-        return f"❌ Error: {str(e)}"
+        return failure(e)

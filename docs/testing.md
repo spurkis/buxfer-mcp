@@ -14,6 +14,7 @@ The fakes should copy what Buxfer really does, and cover at least:
 - The edit form (`GET /transaction/edit?id=&__mode=async`): `url`, `memo`, `status` and a future date; and the generic error page for an unknown id.
 - A busy Buxfer: 429 and 503, with and without `Retry-After`, at each step of a save. Real Buxfer has not been seen to send either. A fake clock (`tests/test_pacing.py`) keeps these from waiting.
 - An expired session: Buxfer's generic "Sorry, an error was encountered" page, which the server must report as a sign-in problem, not a failed write.
+- Hostile text: quotes, line breaks, a forged `</buxfer-data>` line and invisible characters, wherever Buxfer has free text, its error messages included. `tests/test_marking.py` runs each tool with plain and hostile text and compares the answers; add a scenario there for any new tool or answer that shows Buxfer's text.
 
 Server-side checks the tests should cover: `periodUnit` is pinned to `never`; an amount of 0 is refused before posting (Buxfer accepts it, which a bookkeeper almost never wants); dates outside 1980 to 2999 are refused; the new id is found by reading back.
 
