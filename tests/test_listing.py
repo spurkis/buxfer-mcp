@@ -37,11 +37,13 @@ class Site:
         self.requests.append((path, dict(query)))
         if not path.startswith("/api/") and self.session == "expired":
             return httpx.Response(302, request=request)
+        # Without keywords, Buxfer leaves future rows out, whatever the dates
+        rows = [r for r in self.rows if "keywords" in query or r.get("date", "") <= datetime.date.today().isoformat()]
         if path == "/apix/transactions":
             at = int(query["navStart"])
             assert at % 10 == 1
             self.asked.append(at)
-            body = {"items": self.rows[at - 1:at + 9]}
+            body = {"items": rows[at - 1:at + 9]}
         elif path == "/api/transactions":
             page = int(query.get("page", 1))
             self.asked.append(page)
@@ -49,7 +51,7 @@ class Site:
                      for r in self.rows[(page - 1) * 100:page * 100]]
             body = {"response": {"status": "OK", **({"numTransactions": len(self.rows)} if self.counted else {}), "transactions": found}}
         elif path == "/a/transactions":
-            body = {"status": "OK", "html": f"1 - 1 of {self.total}"}
+            body = {"status": "OK", "html": f"1 - 1 of {self.total or len(rows)}"}
         elif path == "/api/tags":
             body = {"response": {"status": "OK", "tags": self.others}}
         else:
@@ -219,6 +221,7 @@ A, B = {"id": 1, "name": "From here"}, {"id": 2, "name": "To there"}
     ({"transactionType": "income", "toAccount": B, "account": None}, '"To there"'),
     ({"transactionType": "transfer", "fromAccount": A, "toAccount": B}, '"From here" --> "To there"'),
     ({"transactionType": "transfer", "fromAccount": A}, '"From here" --> Unknown'),
+    ({"transactionType": "transfer", "toAccount": B}, 'Unknown --> "To there"'),
     ({"transactionType": "transfer", "fromAccount": {"id": 0, "name": ""}, "toAccount": B}, 'Unknown --> "To there"')])
 def test_the_arrow_is_only_for_transfers(fields, shown):
     text, _ = Site([row(1, **fields)]).call("list_transactions")
@@ -299,7 +302,7 @@ class MidMonth(datetime.date):
     ({"start_date": "2026-12-01", "end_date": "2026-12-16"}, True), ({"start_date": "2026-12-01"}, True),
     ({"end_date": "2026-12-16"}, True), ({"month": "dec 2026"}, True), ({"month": "dec"}, True),
     ({"start_date": "2026-12-01", "end_date": "2026-12-15"}, False), ({"end_date": "2026-12-15"}, False),
-    ({"month": "nov 2026"}, False), ({}, False), ({"start_date": "2026-12-01", "keywords": "x"}, False)])
+    ({"month": "nov 2026"}, False), ({}, True), ({"status": "cleared"}, True), ({"keywords": "x"}, False), ({"start_date": "2026-12-01", "keywords": "x"}, False)])
 def test_the_note_about_future_transactions(args, noted):
     with patch.object(datetime, "date", MidMonth):
         for rows in ([row(1)], []):
@@ -311,6 +314,17 @@ def test_the_note_about_future_transactions(args, noted):
         if "keywords" not in args:
             text, _ = Site([row(1)], session="", token="t").call("list_transactions", **args)
             assert ("dated after today" in text) is noted
+
+
+@pytest.mark.parametrize("dates", [{}, {"start_date": ahead(0), "end_date": ahead(7)}])
+def test_a_future_transaction_is_missing_with_a_note_or_found_by_keyword(dates):
+    site = Site([row(1, date=ahead(0)), row(2, date=ahead(1))], total=0)
+    text, _ = site.call("list_transactions", **dates)
+    assert '"Txn 1"' in text and '"Txn 2"' not in text and "dated after today" in text
+    text, _ = site.call("count_transactions", **dates)
+    assert "| **All** | 1 | 1 | 1 | 3 |" in text and "dated after today" in text
+    text, _ = site.call("list_transactions", keywords="Txn", **dates)
+    assert '"Txn 2"' in text and "dated after today" not in text
 
 
 # --- check 18: advice when a new transaction can't be found ---

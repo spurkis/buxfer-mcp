@@ -190,7 +190,7 @@ def test_transactions_work_without_session():
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
         out = run(tools.transactions.list_transactions())
     assert "Acme Power Co" in out
-    assert "sign_in" not in out
+    assert "Not signed in" not in out and "Ask Claude" not in out
 
 
 # === sign_in ===

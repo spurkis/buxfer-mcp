@@ -34,7 +34,7 @@ def date_note(iso):
     if (day - datetime.date.today()).days <= FAR_AHEAD:
         return ""
     return (f"\n\n⚠️ {day} is more than {FAR_AHEAD} days ahead: check the date is right. Buxfer leaves future dates out "
-            "of lists by date, so search for it with keywords (list_transactions).")
+            "of lists, so search for it with keywords (list_transactions).")
 
 def check_amount(amount):
     try:
