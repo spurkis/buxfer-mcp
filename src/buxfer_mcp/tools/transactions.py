@@ -1,11 +1,11 @@
-"""Transactions: list_transactions and save_transaction."""
+"""Transactions: list_transactions, count_transactions and save_transaction."""
 import asyncio
 import calendar
 import datetime
 
-from .. import apix, audit, credentials, public_api, write_policy, writes
+from .. import apix, audit, credentials, listing, public_api, write_policy, writes
 from ..app import FAILED, READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, explain, failure, filters_line, quote, raw_json, word
+from ..formatting import Problem, answer, explain, failure, filters_line, quote, word
 from ..public_api import format_transaction
 from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
 from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, diffs_note, readback, snapshot, txn_accounts, web_date
@@ -28,8 +28,38 @@ def month_range(text, today=None):
         return f"{year}-{d.month:02d}-01", f"{year}-{d.month:02d}-{last:02d}"
     raise Problem(f"Couldn't read month {quote(text)}: use e.g. 'jan 2024' or '2024-01'")
 
+def period(f):
+    """(first day, last day) asked for, each "" when open. ValueError if the month can't be read."""
+    if f["month"] and not (f["start_date"] or f["end_date"]):
+        return month_range(f["month"])
+    return f["start_date"], f["end_date"]
+
+FUTURE_NOTE = ("ℹ️ Buxfer leaves transactions dated after today out unless you search by keyword, so some may be missing here. "
+               "To find them, give a word from the description or memo as `keywords` (needs sign_in).")
+
+def future_note(f):
+    """FUTURE_NOTE, unless the filters f have keywords or end today or earlier."""
+    if f["keywords"]:
+        return ""
+    try:
+        _, end = period(f)
+        if end and datetime.datetime.strptime(end.strip(), "%Y-%m-%d").date() <= datetime.date.today():
+            return ""
+    except ValueError:
+        pass  # a date we can't read may be a future one
+    return FUTURE_NOTE
+
+def bad_keywords(f):
+    """Why the keywords can't be searched for, or "". Buxfer finds nothing at all for a lone *, without an error, which
+    would look as if there were no such transactions. A phrase or exact search can look for the symbol itself."""
+    words = f["keywords"]
+    literal = MATCH_TYPES.get((f["match_type"] or "any").lower()) in ("phrase", "exact_match")
+    if not words or words.strip("* ") or (literal and words.strip()):
+        return ""
+    return "❌ Error: `*` alone finds nothing in Buxfer: give a word from the description or memo"
+
 async def web_params(f):
-    """Website filter parameters for list_transactions' arguments f: (params, type_filter). ValueError if invalid."""
+    """Website filter parameters for the filters f (list_transactions' arguments, by name): (params, type_filter). ValueError if invalid."""
     params = {}
     if f["account_id"]:
         params["accountId"] = f["account_id"]
@@ -41,9 +71,7 @@ async def web_params(f):
         params["tagId"] = 0
     elif f["tag_name"]:
         params["tagId"] = find_by_name(await apix.fetch_items("tags"), f["tag_name"], "tag", ("name", "relativeName"))
-    start, end = f["start_date"], f["end_date"]
-    if f["month"] and not (start or end):
-        start, end = month_range(f["month"])
+    start, end = period(f)
     if start:
         params["startDate"] = start
     if end:
@@ -71,51 +99,27 @@ async def web_params(f):
         params["amount-matchType"] = match
     return params, type_filter
 
-async def web_transactions(f):
-    """Website listing for the filters f (a dict of list_transactions' arguments)."""
-    try:
-        params, type_filter = await web_params(f)
-    except ValueError as e:
-        return failure(e)
-    if "," in str(params.get("accountId", "")) and not f.get("summary"):
-        return "❌ Error: account_id takes one account when listing (several only with summary=true)"
-    if f.get("summary"):
-        if type_filter:
-            return f"❌ Error: summary can't filter by type {quote(type_filter)} (only expense, income, transfer, refund)"
-        return await web_summary(params, f.get("by_account"))
+async def web_transactions(f, start, limit, raw, include_forecast, notes):
+    """Website listing for the filters f."""
+    params, type_filter = await web_params(f)
 
-    try:
-        limit = int(f["limit"] or DEFAULT_LIMIT)
-        page = max(1, int(f["page"] or 1))
-    except ValueError:
-        return "❌ Error: limit and page must be whole numbers"
-    limit = min(MAX_LIMIT, max(1, limit))
-    page_span = -(-limit // apix.PAGE_SIZE) * apix.PAGE_SIZE  # whole website pages
-    items, more = await apix.fetch_transactions(params, limit, start=(page - 1) * page_span + 1)
+    async def fetch(position):
+        return await apix.fetch_page(params, position)
 
-    if not f["include_forecast"]:
-        items = [t for t in items if not t.get("isForecastTransaction")]
-    if type_filter:
-        items = [t for t in items if str(t.get("transactionType", "")).lower() == type_filter]
-    if not items:
-        return "ℹ️ No transactions found matching your criteria" + (
-            f" on page {page}" if page > 1 else "")
+    def keep(t):
+        return ((include_forecast or not t.get("isForecastTransaction"))
+                and (not type_filter or str(t.get("transactionType", "")).lower() == type_filter))
 
-    if f["raw"]:
-        return raw_json({"page": page, "returned": len(items), "more": more, "transactions": items})
-
-    text = f"📋 **Buxfer Transactions** (page {page}, {len(items)} shown)"
-    if params:
-        text += f"\n\n{filters_line(params)}"
-    if type_filter:
-        text += f"\n\nℹ️ Type {quote(type_filter)} was filtered after fetching, so a page can hold fewer than {limit}."
-    return answer(text, ["\n\n".join(format_transaction(web_txn(t), t) for t in items)],
-                  f"**More transactions match:** ask for page={page + 1}" if more else "")
+    used = {**params, **({"type": type_filter} if type_filter else {})}
+    return await listing.transactions(fetch, start, limit, keep, lambda t: (web_txn(t), t), used, raw, notes)
 
 STATUSES = ("pending", "cleared", "reconciled")
 
-async def web_summary(params, by_account=False):
+async def web_counts(f, by_account=False):
     """Counts by status (and by account when asked), from the totals on Buxfer's list pages."""
+    params, type_filter = await web_params(f)
+    if type_filter:
+        raise Problem(f"Buxfer can't count by type {quote(type_filter)} (only expense, income, transfer, refund)")
     statuses = [params["status"]] if params.get("status") else list(STATUSES)
     base = {k: v for k, v in params.items() if k != "status"}
     totals = {}
@@ -134,7 +138,7 @@ async def web_summary(params, by_account=False):
                 count = await apix.fetch_total({**base, "accountId": aid, "status": st})
                 if count:
                     rows.setdefault(str(names.get(aid) or aid), {})[st] = count
-    head = "📊 **Buxfer Transactions summary**"
+    head = "📊 **Buxfer Transaction Counts**"
     if params:
         head += f"\n\n{filters_line(params)}"
     table = ["| Account | " + " | ".join(st.title() if st in STATUSES else quote(st) for st in statuses) + " | Total |",
@@ -145,33 +149,65 @@ async def web_summary(params, by_account=False):
                      + f" | {sum(row.values()):,} |")
     table.append("| **All** | " + " | ".join(f"{totals[st]:,}" for st in statuses) + f" | {sum(totals.values()):,} |")
     if rows:
-        return answer(head, table, "A transfer between two accounts counts under each account, but once in All.")
+        return answer(head, table, "A transfer between two accounts counts under each account, but once in All.",
+                      future_note(f))
     # Without names, the table holds only our own words and counts
-    return answer(head + "\n\n" + "\n".join(table), (), "" if by_account else "Add by_account=true for a row per account.")
+    return answer(head + "\n\n" + "\n".join(table), (), "" if by_account else "Add by_account=true for a row per account.",
+                  future_note(f))
 
-WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast", "summary")
+WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast")
 
-@tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY)
-async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", page: str = "1", raw: bool = False, details: bool = False, summary: bool = False, by_account: bool = False) -> str:
-    """Find Buxfer transactions. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* per word); amount with amount_match =, >, >=, < or <= (on the absolute amount). Each result includes memo, currency, split and attachment flags. Returns up to limit transactions (default 50, max 500) per page; ask for page=2 and on when more match. Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out of a list by date: give keywords to find them. raw=true returns Buxfer's JSON. summary=true returns counts by status (pending, cleared, reconciled) instead of the list, e.g. how many need reconciling; add by_account=true for a row per account (slower: one request per account). Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount, forecast or summary options and no memo unless details=true."""
+@tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY, removed={
+    "summary": "is now the tool count_transactions",
+    "by_account": "is now an argument of the tool count_transactions",
+    "details": "is gone: the website's answers always have the memo, currency, split and attachment flags",
+    "page": "is now `start`, the first record wanted (each answer gives the next one)"})
+async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", include_forecast: bool = False, limit: str = "", start: int = 1, raw: bool = False) -> str:
+    """Find Buxfer transactions, one per line. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* ends a word; alone it finds nothing); amount with amount_match =, >, >=, < or <= (on the absolute amount). Looks through up to limit transactions (default 50, max 500), fewer when the answer is full; when there may be more, it gives the start to ask for next (begin again at 1 if the answer's source changes). Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out, whatever the dates asked for: only keywords find them. raw=true returns Buxfer's JSON, which keeps a memo's line breaks. To count, use count_transactions. Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount or forecast options and no memo."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
-             untagged=untagged, keywords=keywords, match_type=match_type, amount=amount,
-             amount_match=amount_match, include_forecast=include_forecast, limit=limit, page=page, raw=raw,
-             summary=summary, by_account=by_account)
+             untagged=untagged, keywords=keywords, match_type=match_type, amount=amount, amount_match=amount_match)
+    try:
+        most = min(MAX_LIMIT, max(1, int(limit or DEFAULT_LIMIT)))
+    except ValueError:
+        return "❌ Error: limit must be a whole number"
+    if start < 1:
+        return listing.BAD_START
+    if "," in account_id:
+        return "❌ Error: account_id takes one account when listing (count_transactions takes several)"
+    if bad_keywords(f):
+        return bad_keywords(f)
+    notes = [future_note(f)]
 
     async def website():
-        return await web_transactions(f)
+        return await web_transactions(f, start, most, raw, include_forecast, notes)
 
     async def public():
-        used = [k for k in WEB_ONLY_FILTERS if f[k]]
+        used = [k for k in WEB_ONLY_FILTERS if {**f, "include_forecast": include_forecast}[k]]
         if used:
             return f"🔒 {', '.join(used)} need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
         return await public_api.public_tx_transactions(account_id, account_name, tag_name, start_date, end_date, month,
-                                            status, transaction_type, untagged, page, raw, details)
+                                                       status, transaction_type, untagged, start, most, raw, notes)
 
-    return await website_or_public(website, public)
+    return await website_or_public(website, public, start)
+
+@tool(name="count_transactions", title="Count transactions", annotations=READ_ONLY)
+async def count_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: str = "", transaction_type: str = "", untagged: bool = False, keywords: str = "", match_type: str = "", amount: str = "", amount_match: str = "", by_account: bool = False) -> str:
+    """Count Buxfer transactions by status (pending, cleared, reconciled), e.g. how many need reconciling. Takes the filters of list_transactions, in the same form, except that account_id may hold several ids (comma-separated) and transaction_type only expense, income, transfer or refund. by_account=true adds a row per account; it is slower, with up to three more requests for each account. The forecast isn't counted. Needs the Buxfer website session (sign_in)."""
+    logger.info("Counting transactions")
+    f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
+             end_date=end_date, month=month, status=status, transaction_type=transaction_type,
+             untagged=untagged, keywords=keywords, match_type=match_type, amount=amount, amount_match=amount_match)
+    if bad_keywords(f):
+        return bad_keywords(f)
+    try:
+        return with_source(await web_counts(f, by_account), "website")
+    except apix.SessionError as e:
+        return failure(e, "🔒")
+    except Exception as e:
+        logger.error(f"Error counting transactions: {type(e).__name__}")
+        return failure(e)
 
 # === WRITES: transactions on the website, public API as the fallback ===
 
@@ -299,7 +335,7 @@ async def website_set_transaction(a):
     changed = list(wanted) + [k for k in ACCOUNT_ARGS if a[k]]
     audit.write([tid] if tid else [], changed, before=snapshot(before, old_url) if tid else None,
                 action="edit" if tid else "create", source="website")
-    look = f"Look for transaction {tid} in Buxfer first." if tid else how_to_find(query, wanted["description"])
+    look = f"Look for transaction {tid} in Buxfer first." if tid else how_to_find(query, wanted["description"], queries)
     try:
         await apix.post_form(action, token, fields)
     except apix.UnsureError as e:
@@ -309,14 +345,18 @@ async def website_set_transaction(a):
     except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
         return writes.unchecked(e, look) + date_note(wanted.get("date"))
 
-def how_to_find(query, description):
+def how_to_find(query, description, queries):
     """How to look for a new transaction that couldn't be checked. Listing its date alone isn't enough: Buxfer
-    leaves future dates out, so it would look unsaved."""
+    leaves future dates out without keywords, so it would look unsaved. But when Buxfer couldn't search for the description (then
+    queries has no such search, and the date isn't a future one), the date is the way."""
+    if not any("keywords" in q for q in queries):
+        return (f"Look for it first, with list_transactions (account_id {quote(query['accountId'])}, start_date and "
+                f"end_date {query['startDate']}): Buxfer couldn't search for its description.")
     return (f"Look for it first, with list_transactions (keywords {quote(description[:200])}, start_date and end_date "
-            f"{query['startDate']}). Give the keywords: a list by date alone leaves out future transactions.")
+            f"{query['startDate']}). Give the keywords: without them, a list leaves out future transactions.")
 
 def new_queries(query, description):
-    """The two lists a new transaction can be in. Buxfer leaves future dates out of a list by date, but not
+    """The two lists a new transaction can be in. Buxfer leaves future dates out of a list, but not
     out of a keyword search. Any word may match, as find_new compares the whole description; the start of a
     long one will do, and keeps the address short."""
     return query, {**query, "keywords": description[:200], "keywords-matchType": "contains_text"}
@@ -348,7 +388,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
         if len(new) != 1:
             audit.done(matches=False)
             return ("⚠️ Buxfer accepted the new transaction, but it couldn't be found to check it "
-                    f"({len(new)} matches). Don't save it again. {how_to_find(query, wanted['description'])}")
+                    f"({len(new)} matches). Don't save it again. {how_to_find(query, wanted['description'], queries)}")
         after = await apix.fetch_transaction(new[0]["id"])
         heading = "✅ Transaction added (website)"
         status_line = ""

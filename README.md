@@ -14,10 +14,10 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
 - **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
 - **List Accounts**: View all your Buxfer accounts with current balances and sync status.
-- **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status).
+- **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
+- **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
 - **List Budgets & Tags**: View your budgets and transaction tags.
 - **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
-- **Transaction Details**: Add each transaction's memo, currency, split and attachment flags to a listing.
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
 - **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
 - **Marked Data**: Text from Buxfer, such as bank descriptions, is quoted and marked as data, so Claude is less likely to take it for instructions.
@@ -184,6 +184,17 @@ Then restart Claude Desktop.
 | `txUpload` | `upload_statement` |
 | `txSetSession` | `sign_in` |
 
+**Changed `list_transactions` (December 2026).** Update any skill or prompt that uses these arguments. They are refused now, with a message that says what to use:
+
+| Old | New |
+| --- | --- |
+| `summary=true` | the tool `count_transactions` |
+| `summary=true, by_account=true` | `count_transactions` with `by_account=true` |
+| `page=2` | `start=51`: the first record wanted. Each answer gives the next one |
+| `details=true` | nothing: the memo and flags are always there when you're signed in |
+
+Each transaction is now on one line, and every tool refuses arguments it doesn't know.
+
 ## Usage
 
 Once installed, you can interact with your Buxfer data using natural language in Claude.
@@ -227,6 +238,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Find all transactions tagged 'travel' from January 2024"
 -   "Show me pending transactions in my Credit Card account"
 -   "Show last week's transactions as raw JSON"
+-   "How many transactions need reconciling in each account?"
 
 ## Troubleshooting
 

@@ -131,7 +131,7 @@ def test_set_transaction_key_decides_endpoint():
 
 def test_tool_names():
     names = {t.name for t in run(server.mcp.list_tools())}
-    assert names == {"save_transaction", "list_accounts", "list_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
+    assert names == {"save_transaction", "list_accounts", "list_transactions", "count_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
                      "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
                      "save_tag", "delete_tags", "save_rule", "delete_rules"}
 
@@ -181,8 +181,7 @@ def test_tx_transactions_single_page():
     ]}}
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=mock_result)):
         out = run(tools.transactions.list_transactions())
-    assert "Coffee" in out
-    assert "Amount: -4.50" in out
+    assert '1 | 2026-06-10 | expense | -4.50 | "Cash" | N/A | - | "Coffee"\n' in out
 
 
 def test_tx_transactions_untagged_filter():
@@ -192,12 +191,12 @@ def test_tx_transactions_untagged_filter():
     ]}}
     with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=mock_result)):
         out = run(tools.transactions.list_transactions(untagged=True))
-    assert "Untagged" in out
-    assert "Tagged\n" not in out  # only the untagged txn rendered
+    assert '"Untagged"' in out
+    assert '"Tagged"' not in out  # only the untagged txn rendered
 
 
 def test_tx_transactions_type_filter_paginates():
-    """Client-side type filtering fetches all pages."""
+    """Filtering by type here still goes on to the next page, as far as limit reaches."""
     call_count = {"n": 0}
 
     async def fake_request(method, endpoint, params=None, data=None):
@@ -208,7 +207,7 @@ def test_tx_transactions_type_filter_paginates():
         ]}}
 
     with patch.object(public_api, "make_buxfer_request", fake_request):
-        out = run(tools.transactions.list_transactions(transaction_type="expense"))
+        out = run(tools.transactions.list_transactions(transaction_type="expense", limit="500"))
     assert call_count["n"] == 2  # 150 txns -> 2 pages
     assert "Page1" in out and "Page2" in out
 

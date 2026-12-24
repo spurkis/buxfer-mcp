@@ -178,7 +178,7 @@ def test_tx_rules_without_session_says_how_to_sign_in():
     assert "sign_in" in out
 
 
-# === token but no session: today's tools unchanged, details degrade ===
+# === token but no session: today's tools unchanged ===
 
 LISTING = {"response": {"numTransactions": 1, "transactions": [
     {"id": 7, "description": "Acme Power Co", "date": "2026-11-05", "type": "expense",
@@ -190,34 +190,7 @@ def test_transactions_work_without_session():
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
         out = run(tools.transactions.list_transactions())
     assert "Acme Power Co" in out
-    assert "sign_in" not in out
-
-
-def test_transaction_details_without_session_still_list():
-    with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(tools.transactions.list_transactions(details=True))
-    assert "Acme Power Co" in out
-    assert "sign_in" in out
-
-
-def test_transaction_details_show_memo_and_flags():
-    detail = {"id": 7, "memo": "https://drive.google.com/file/d/abc/view", "currency": None,
-              "isSplit": True, "hasAttachment": False}
-    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = run(tools.transactions.list_transactions(details=True))
-    assert 'Memo: "https://drive.google.com/file/d/abc/view"' in out
-    assert "Flags: split" in out
-    assert "Currency" not in out
-
-
-def test_transaction_details_partial_failure():
-    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(apix, "fetch_transaction", AsyncMock(side_effect=ValueError("SystemError"))):
-        out = run(tools.transactions.list_transactions(details=True))
-    assert "Acme Power Co" in out
-    assert "Details unavailable for 1" in out
+    assert "Not signed in" not in out and "Ask Claude" not in out
 
 
 # === sign_in ===
@@ -263,23 +236,6 @@ def test_run_login_script_crash(tmp_path):
     with patch.object(tools.sign_in, "LOGIN_SCRIPT", str(script)):
         ok, message = run(tools.sign_in.run_login_script())
     assert not ok and "exit code 3" in message
-
-
-def test_raw_with_details_adds_details_key():
-    detail = {"id": 7, "memo": "note", "currency": None, "isSplit": False, "account": {"id": 1}, "__ts": 1}
-    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)), \
-         patch.object(apix, "fetch_transaction", AsyncMock(return_value=detail)):
-        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
-    d = out["transactions"][0]["details"]
-    assert d["memo"] == "note" and "account" not in d and "__ts" not in d
-
-
-def test_raw_with_details_without_session_keeps_raw_output():
-    with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = json.loads(run(tools.transactions.list_transactions(raw=True, details=True)))
-    assert "details" not in out["transactions"][0]
-    assert "sign_in" in out["detailsNote"]
 
 
 # === sign-in also reports the API token ===

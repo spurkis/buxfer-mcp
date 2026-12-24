@@ -1,17 +1,18 @@
 # BUXFER MCP SERVER - CLAUDE INTEGRATION GUIDE
 
 ## Overview
-This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through seventeen tools: save_transaction, save_tag, delete_tags, save_rule, delete_rules, edit_transactions, split_transaction, upload_statement, delete_transactions, unsplit_transaction, list_accounts, list_transactions, list_budgets, list_tags, list_rules, list_repeats and sign_in. Tool names are snake_case verb + noun, as most MCP servers do: a read is `list_` + a plural noun, a create-or-change is `save_` + a noun (the id decides), a delete is `delete_` + a noun, and other actions name their verb (`upload_statement`, `split_transaction`, `sign_in`). MCP itself only asks for unique names. They replaced the `tx…` names inherited from upstream. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `website.py`). `save_transaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `delete_transactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `edit_transactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `split_transaction` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `unsplit_transaction` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `upload_statement` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `apix.py`; public-API calls stay in `public_api.py`; a missing or expired website session must never break the public-API tools.
+This MCP server provides Claude with the ability to manage Buxfer financial transactions and accounts through eighteen tools: save_transaction, save_tag, delete_tags, save_rule, delete_rules, edit_transactions, split_transaction, upload_statement, delete_transactions, unsplit_transaction, list_accounts, list_transactions, count_transactions, list_budgets, list_tags, list_rules, list_repeats and sign_in. Tool names are snake_case verb + noun, as most MCP servers do: a read is `list_` + a plural noun, a create-or-change is `save_` + a noun (the id decides), a delete is `delete_` + a noun, and other actions name their verb (`upload_statement`, `split_transaction`, `count_transactions`, `sign_in`). MCP itself only asks for unique names. They replaced the `tx…` names inherited from upstream. Reads use Buxfer's website API (`/apix`) with the website session, and fall back to the public API with a token when there is no valid session (`website_or_public` in `website.py`). `save_transaction` writes on the website (`website_set_transaction`: edit/add form, then read-back), with the public API as the fallback; every write first passes `write_policy.check` (env vars `BUXFER_WRITES`, off by default, and `BUXFER_WRITE_ACCOUNTS`: names, `*` patterns or ids, all when unset). `delete_transactions` deletes on the website one transaction at a time (delete form, then the edit form must say it's deleted), after checking every id and the write policy, and asks for confirmation by MCP elicitation when deleting more than one. `edit_transactions` bulk-edits with Buxfer's own bulk action (dialog from `POST /w/transaction/bulk/action`, then that form), after the same checks, and reads each one back. `split_transaction` fills the split form (`/transaction/split?tid=`; the pieces must add up to the total) and reads it back; `unsplit_transaction` uses Remove Splits (`/split/remove`). Both take the split transaction's id or any piece's id (a piece's split form is its split transaction's). A split's top can't be read on `/apix/transaction`, so its account comes from its pieces. `upload_statement` uploads a statement into one account (stage the file with `/w/upload/file`, then post the Upload dialog; a CSV answers with a column map to post back) and reports the account's transaction count before and after. Update this file as each implementation PR lands. Both credentials live in the OS keyring (`credentials.py`), with environment variables as a fallback. See docs/website-api.md and docs/design.md. Rules for changes here: never read, store or log the Buxfer password, session cookie or token; website-API calls stay in `apix.py`; public-API calls stay in `public_api.py`; a missing or expired website session must never break the public-API tools.
 
 ## Architecture
 
 ### Code layout
 The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install -e .`) do the same.
 - `server.py`: `main()`; importing `tools/` registers every tool
-- `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log
+- `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log. The server refuses arguments a tool doesn't take; when you remove one, name it in `@tool(removed={...})` with what to use instead
+- `listing.py`: long lists. Any list that can grow goes through `transactions` or `whole` there, which cut it to `MAX_ANSWER` characters and give the next `start`
 - `audit.py`: the log of writes. A write tool calls `audit.write(ids, fields, before=...)` just before sending and `audit.done(...)` after reading back; values passed as `before`/`after` are kept only with `BUXFER_AUDIT_LOG_VALUES=on`, so never put them in other arguments
-- `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
-- `website.py`: helpers for tools that read the website (the public-API fallback, details, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: how answers are written. **Never put text from Buxfer in an answer as it came:** use `quote` (free text), `name_of`, `ident`, `day`, `word` or `fmt_amount`, and pass those lines as `rows` to `answer(head, rows, *notes)`, which makes the one `<buxfer-data>` block; our own words go in `head` and `notes`. See docs/ADR/0002
+- `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list, count and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
+- `website.py`: helpers for tools that read the website (the public-API fallback, name lookups); `writes.py`: checks and confirmations shared by write tools; `formatting.py`: how answers are written. **Never put text from Buxfer in an answer as it came:** use `quote` (free text), `quote_memo`, `name_of`, `ident`, `day`, `word` or `fmt_amount`, and pass those lines as `rows` to `answer(head, rows, *notes)`, which makes the one `<buxfer-data>` block; our own words go in `head` and `notes`. See docs/ADR/0002
 - Errors: raise `Problem` (or `apix.BuxferError`), never a bare `ValueError`, with our words as the text, Buxfer's message in `says=` and other Buxfer text, quoted, in `rows=`. Answer with `failure(e)`; use `explain(e)` to build one error into another. Any other exception is treated as foreign and quoted
 - `public_api.py`: everything that calls the public API (`/api`). The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way
 - `pacing.py`: the gate every request to Buxfer goes through (gaps, back-off on 429 and 503). Wrap each `client.get/post/request` in `pacing.read` or `pacing.write` (any POST), never add a delay in a tool, and never resend a write; see docs/design.md, Request pacing. A `BusyError` isn't a `ValueError`: let it through
@@ -89,13 +90,13 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 **Key Features**:
 - Multiple filter types (account, tag, date, status)
 - Keyword search (`keywords`, `match_type`) and `amount` filters (website only)
-- Pagination: up to `limit` (default 50, max 500) per call; `page` for more
+- One line per transaction (`transaction_row`), at most 40,000 characters per answer. Looks through up to `limit` rows (default 50, max 500); an answer that isn't the end gives the next `start` (from 1, counting Buxfer's own list, rows left out included)
 - Flexible date ranges (start/end or month)
 - Status filtering (pending/cleared/reconciled)
-- Transfers show as `From --> To`; expenses show as negative
-- `raw=true` returns Buxfer's JSON, values whole, with a `notice` that it's data; invisible characters are `\u` escapes
-- `summary=true` returns counts by status instead of the list, from the total on the website's list page (`apix.fetch_total`, `/a/transactions`); `by_account=true` adds a row per account (website only)
-- The public API does not return the memo seen in the Buxfer web UI; `details=true` adds it (with currency, split and attachment flags) from the website API
+- Only transfers show as `From --> To`; expenses show as negative
+- Buxfer leaves future transactions out unless the query has `keywords`; a list or count says so, unless it ends today or earlier
+- `raw=true` returns Buxfer's JSON, always one object, values whole, with a `notice` that it's data, `next_start` and `notes`; invisible characters are `\u` escapes
+- Memo, currency, split and attachment flags come from the website only; the public API doesn't have them
 
 **Filter Combinations**:
 - Account + Date Range
@@ -104,6 +105,11 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Any combination supported by API
 
 **API Endpoint**: `GET /apix/transactions` (website, 10 per request; up to `limit` per call), `GET /api/transactions` (fallback, 100 per page)
+
+#### 4. count_transactions
+**Purpose**: Count transactions by status, and by account with `by_account=true` (up to three more requests per account)
+
+Takes the filters of `list_transactions` in the same form; `account_id` may hold several ids. Website only, never the public API. The numbers are the totals on the website's list page (`apix.fetch_total`, `/a/transactions`).
 
 ### Error Handling
 
@@ -171,7 +177,8 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 - "Show my recent transactions"
 - "List all expenses from last month"
 - "Find all pending transactions in my credit card account"
-- "Show page 2 of my transactions"
+- "Show me the next 50 transactions"
+- "How many transactions still need reconciling?" (`count_transactions`)
 
 ### Parameter Combinations
 
@@ -230,7 +237,7 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 ## Limitations and Constraints
 
 ### API Limitations
-- Maximum 100 transactions per page
+- 10 transactions per request on the website, 100 on the public API
 - Token may expire (require refresh)
 - Rate limiting may apply (not documented); a 429 or 503 pauses every request (`pacing.py`)
 
@@ -352,7 +359,7 @@ Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 ## Performance Considerations
 
 ### Optimization Strategies
-- **Pagination**: Use page parameter for large datasets
+- **Long lists**: Follow the `start` each answer gives
 - **Filtering**: Apply filters to reduce data transfer
 - **Caching**: Consider caching account list (rarely changes)
 - **Async**: All API calls are async for better performance
@@ -361,7 +368,7 @@ Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 - List accounts: < 1 second
 - Add transaction: < 2 seconds
 - List transactions (100): < 2 seconds
-- List transactions (paginated): < 2 seconds per page
+- List transactions on the website: 10 per request, one request at a time
 
 ## Maintenance
 

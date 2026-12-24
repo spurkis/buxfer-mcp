@@ -1,7 +1,7 @@
 """Tags: list_tags, save_tag and delete_tags."""
 from mcp.server.mcpserver import Context
 
-from .. import apix, audit, credentials, public_api, write_policy, writes
+from .. import apix, audit, credentials, listing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, name_of, quote
 from ..website import website_or_public, with_note, with_source
@@ -17,17 +17,20 @@ def format_tag(tag):
 def tag_line(tag):
     return f"• {name_of(tag)} (ID {ident(tag.get('id'))})"
 
-async def web_tags():
-    tags = await apix.fetch_items("tags")
-    if not tags:
-        return "ℹ️ No tags found"
-    return answer(f"🏷️ **Buxfer Tags** ({len(tags)} total)", ["\n\n".join(format_tag(t) for t in tags)])
-
 @tool(name="list_tags", title="List tags", annotations=READ_ONLY)
-async def list_tags() -> str:
-    """Get all Buxfer transaction tags with their IDs and parent tag relationships."""
+async def list_tags(search: str = "", start: int = 1) -> str:
+    """Get Buxfer's transaction tags with their IDs and parent tags. search keeps tags whose full name contains the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next."""
     logger.info("Fetching tags list")
-    return await website_or_public(web_tags, public_api.public_tx_tags)
+    if start < 1:
+        return listing.BAD_START
+
+    async def website():
+        return listing.tags(await apix.fetch_items("tags"), format_tag, search, start)
+
+    async def public():
+        return await public_api.public_tx_tags(search, start)
+
+    return await website_or_public(website, public, start)
 
 # === TAGS: create, rename/move, delete (website) ===
 

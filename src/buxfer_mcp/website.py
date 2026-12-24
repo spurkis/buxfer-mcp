@@ -1,42 +1,19 @@
 """Helpers shared by the tools that use the website API (apix.py): the public-API fallback,
-transaction details, name lookups and the transaction-search vocabulary."""
+name lookups and the transaction-search vocabulary."""
 
-from . import apix, credentials, pacing
+import json
+
+from . import apix, credentials
 from .app import FAILED, logger
-from .formatting import Problem, failure, quote
-
-MAX_DETAILS = 50  # website-API lookups per list_transactions call
-
-async def fetch_details(transactions):
-    """Fetch website-API details for up to MAX_DETAILS transactions.
-
-    Returns (details_by_id, note). Never raises: without a website session the
-    note explains how to sign in and the listing carries on without details.
-    """
-    ids = [t.get("id") for t in transactions[:MAX_DETAILS] if t.get("id")]
-    if not ids:
-        return {}, ""
-    details, failed, note = {}, 0, ""
-    for tid in ids:
-        try:
-            details[tid] = await apix.fetch_transaction(tid)
-        except apix.SessionError as e:
-            return {}, f"⚠️ {e}"
-        except pacing.BusyError as e:  # the rest would only meet the same pause
-            note = f"⚠️ Some details are missing: {e}\n"
-            break
-        except Exception:
-            failed += 1
-    if failed:
-        note += f"⚠️ Details unavailable for {failed} transaction(s) (for example the parent of a split).\n"
-    if len(transactions) > MAX_DETAILS:
-        note += f"ℹ️ Details shown for the first {MAX_DETAILS} transactions only.\n"
-    return details, note
+from .formatting import Problem, failure, quote, raw_json
 
 # === READS: website first, public API as the fallback ===
 
 FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes from the public API "
                  "(fewer fields). Ask Claude to sign in again with sign_in.\n\n")
+
+START_NOTE = ("⚠️ start counts rows in one source, and the website and the public API can hold different rows. If this start "
+              "came from a website answer, some records may be skipped: begin again at start=1.\n\n")
 
 def with_source(text, source):
     """Say which API answered (design principle 5), except on errors and raw JSON."""
@@ -45,15 +22,20 @@ def with_source(text, source):
     return f"{text.rstrip()}\n\n_Source: Buxfer {source}_"
 
 def with_note(note, text):
-    """Put a note before an answer, or after a failure, which must start with its mark."""
+    """Put a note before an answer, or after a failure, which must start with its mark. Raw JSON has it in its
+    notes, so that it stays one JSON object."""
     if note and text.startswith(FAILED):
         return f"{text}\n\n{note.strip()}"
+    if note and text.startswith("{"):
+        data = json.loads(text)
+        return raw_json({**data, "notes": [note.strip(), *data.get("notes", [])]})
     return note + text
 
-async def website_or_public(website, public):
+async def website_or_public(website, public, start=1):
     """Run the website read when signed in; otherwise, or if the session has expired, the public one.
 
-    website and public are zero-argument coroutine functions returning the tool's text."""
+    website and public are zero-argument coroutine functions returning the tool's text. start: where in a
+    list the person asked to go on; it may not fit the other source."""
     if credentials.get_session():
         try:
             return with_source(await website(), "website")
@@ -61,7 +43,7 @@ async def website_or_public(website, public):
             if not credentials.get_token():
                 return failure(e, "🔒")
             logger.info("Website session expired; using the public API")
-            return with_source(with_note(FALLBACK_NOTE, await public()), "public API")
+            return with_source(with_note(FALLBACK_NOTE + (START_NOTE if start > 1 else ""), await public()), "public API")
         except Exception as e:
             logger.error(f"Website read failed: {e}")
             return failure(e)

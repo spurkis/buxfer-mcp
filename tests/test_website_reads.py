@@ -144,7 +144,7 @@ def test_repeats_list_and_search():
     assert "Repeats every month from 2026-01-01 | Next: 2027-01-01" in out
     assert "Repeats every 2 weeks from 2026-01-05 until 2027-01-05" in out
     assert "Account: 11" in out
-    assert "(1 of 2)" in found and "Insurance" not in found
+    assert '(1 of 2 matching "cabin")' in found and "Insurance" not in found
 
 
 def test_repeats_without_session():
@@ -155,14 +155,14 @@ def test_repeats_without_session():
 
 # === transactions ===
 
-def fake_transactions(items, more=False):
-    return AsyncMock(return_value=(items, more))
+def fake_transactions(items):
+    return AsyncMock(return_value=(1, items, None))
 
 
 def test_transactions_map_filters_to_website_params():
     fetch = fake_transactions([web_item(1)])
     lists = AsyncMock(side_effect=lambda path, params=None: {"accounts": ACCOUNTS, "tags": TAGS}[path])
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fetch),
+    with Ctx(signed_in(), patch.object(apix, "fetch_page", fetch),
              patch.object(apix, "fetch_items", lists)):
         run(tools.transactions.list_transactions(account_name="everyday chequing", tag_name="Home / Repairs",
                                           month="feb 2024", status="Reconciled", transaction_type="income",
@@ -176,7 +176,7 @@ def test_transactions_map_filters_to_website_params():
 
 def test_untagged_uses_tag_zero():
     fetch = fake_transactions([])
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fetch)):
+    with Ctx(signed_in(), patch.object(apix, "fetch_page", fetch)):
         out = run(tools.transactions.list_transactions(untagged=True))
     assert fetch.call_args.args[0] == {"tagId": 0}
     assert "No transactions found" in out
@@ -197,12 +197,11 @@ def test_unknown_account_name_is_an_error():
 def test_transactions_show_memo_and_hide_forecast():
     items = [web_item(1, memo="https://example.com/receipt", isSplit=True),
              web_item(2, description="Future repeat", isForecastTransaction=True)]
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fake_transactions(items))):
+    with Ctx(signed_in(), patch.object(apix, "fetch_page", fake_transactions(items))):
         out = run(tools.transactions.list_transactions())
         with_forecast = run(tools.transactions.list_transactions(include_forecast=True))
-    assert '• "Txn 1" (2026-12-01)' in out
-    assert "Amount: -4.00" in out and 'Account: "Everyday Chequing"' in out and 'Tags: "Home / Repairs"' in out
-    assert 'Memo: "https://example.com/receipt"' in out and "Flags: split" in out
+    assert ('\n1 | 2026-12-01 | expense | -4.00 | "Everyday Chequing" | cleared | "Home / Repairs" | "Txn 1" | '
+            'memo "https://example.com/receipt", split\n') in out
     assert "Future repeat" not in out
     assert "Future repeat" in with_forecast
 
@@ -211,32 +210,16 @@ def test_transfer_from_website_shows_both_accounts():
     item = web_item(3, transactionType="transfer", totalAmount=10, amount=10,
                     fromAccount={"name": "Chequing"}, toAccount={"name": "Savings"})
     del item["account"]
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fake_transactions([item]))):
+    with Ctx(signed_in(), patch.object(apix, "fetch_page", fake_transactions([item]))):
         out = run(tools.transactions.list_transactions())
-    assert 'Account: "Chequing" --> "Savings"' in out and "Amount: 10.00" in out
-
-
-def test_paging_and_more_hint():
-    fetch = fake_transactions([web_item(i) for i in range(20)], more=True)
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fetch)):
-        out = run(tools.transactions.list_transactions(limit="15", page="3"))
-    assert fetch.call_args.args[1] == 15
-    assert fetch.call_args.kwargs["start"] == 41  # 15 rounds up to 2 website pages (20) a tool page
-    assert "ask for page=4" in out
-
-
-def test_limit_is_capped():
-    fetch = fake_transactions([])
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fetch)):
-        run(tools.transactions.list_transactions(limit="100000"))
-    assert fetch.call_args.args[1] == tools.transactions.MAX_LIMIT
+    assert ' | transfer | 10.00 | "Chequing" --> "Savings" | ' in out
 
 
 def test_raw_returns_website_json():
     item = web_item(1, someNewField={"x": 1})
-    with Ctx(signed_in(), patch.object(apix, "fetch_transactions", fake_transactions([item]))):
+    with Ctx(signed_in(), patch.object(apix, "fetch_page", fake_transactions([item]))):
         out = json.loads(run(tools.transactions.list_transactions(raw=True)))
-    assert out["transactions"] == [item] and out["more"] is False
+    assert out["transactions"] == [item] and out["more"] is False and out["next_start"] is None
 
 
 def test_bad_match_type():
@@ -287,7 +270,7 @@ def test_fetch_transactions_stops_at_limit():
     assert calls == [21, 31, 41] and len(items) == 25 and more is True
 
 
-# === summary ===
+# === count_transactions ===
 
 def fake_totals(counts):
     """fetch_total stand-in: counts keyed by (accountId or None, status)."""
@@ -299,44 +282,44 @@ def fake_totals(counts):
     return total, calls
 
 
-def test_summary_uses_list_totals():
+def test_count_uses_list_totals():
     total, calls = fake_totals({(None, "pending"): 1, (None, "cleared"): 1772})
     with Ctx(signed_in(), patch.object(apix, "fetch_total", total)):
-        out = run(tools.transactions.list_transactions(summary=True, month="feb 2024"))
+        out = run(tools.transactions.count_transactions(month="feb 2024"))
     assert [c["status"] for c in calls] == ["pending", "cleared", "reconciled"]
     assert calls[0]["startDate"] == "2024-02-01"
     assert "| **All** | 1 | 1,772 | 0 | 1,773 |" in out and "by_account=true" in out
 
 
-def test_summary_by_account_skips_empty_statuses():
+def test_count_by_account_skips_empty_statuses():
     total, calls = fake_totals({(None, "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
     with Ctx(signed_in(), patch.object(apix, "fetch_total", total),
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
-        out = run(tools.transactions.list_transactions(summary=True, by_account=True, status="Cleared"))
+        out = run(tools.transactions.count_transactions(by_account=True, status="Cleared"))
     assert [c.get("accountId") for c in calls] == [None] + [str(a["id"]) for a in ACCOUNTS]
     assert '| "Everyday Chequing" | 2 | 2 |' in out and "| **All** | 3 | 3 |" in out
 
 
-def test_summary_by_account_splits_an_account_list():
+def test_count_by_account_splits_an_account_list():
     total, calls = fake_totals({("11, 12", "cleared"): 3, ("11", "cleared"): 2, ("12", "cleared"): 1})
     with Ctx(signed_in(), patch.object(apix, "fetch_total", total),
              patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
-        out = run(tools.transactions.list_transactions(summary=True, by_account=True, account_id="11, 12", status="cleared"))
+        out = run(tools.transactions.count_transactions(by_account=True, account_id="11, 12", status="cleared"))
     assert [c["accountId"] for c in calls] == ["11, 12", "11", "12"]
     assert '| "Everyday Chequing" | 2 | 2 |' in out and "| **All** | 3 | 3 |" in out
 
 
-def test_summary_refuses_types_it_cannot_filter():
+def test_count_refuses_types_it_cannot_filter():
     with Ctx(signed_in()):
-        out = run(tools.transactions.list_transactions(summary=True, transaction_type="loan"))
-    assert 'summary can\'t filter by type "loan"' in out
+        out = run(tools.transactions.count_transactions(transaction_type="loan"))
+    assert 'can\'t count by type "loan"' in out
 
 
-def test_summary_needs_the_website():
+def test_count_needs_the_website():
     with Ctx(patch.object(credentials, "get_session", return_value=None),
              patch.object(credentials, "get_token", return_value="t")):
-        out = run(tools.transactions.list_transactions(summary=True))
-    assert "summary need Buxfer's website" in out
+        out = run(tools.transactions.count_transactions())
+    assert out.startswith("🔒") and "sign_in" in out
 
 
 @pytest.mark.parametrize("html, want", [
