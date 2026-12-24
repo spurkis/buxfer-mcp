@@ -64,8 +64,8 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 | Threat | What answers it | What's left |
 | --- | --- | --- |
-| 16. A dependency is malicious or has a known hole | Few direct dependencies, with exact versions | Their own dependencies aren't pinned, and nothing checks hashes or alerts us: see Gaps |
-| 17. A harmful change gets into the repo | One maintainer merges; every PR has a separate review; CI has read-only access | A mistake that both the review and the maintainer miss |
+| 16. A dependency is malicious or has a known hole | Few direct dependencies, with exact versions; Dependabot proposes updates weekly | Their own dependencies aren't pinned, and nothing checks hashes. Alerts for known holes are a repository setting: see Gaps |
+| 17. A harmful change gets into the repo | One maintainer merges; every PR has a separate review; CodeQL scans every PR; CI can't change the code (CodeQL's job can only add scan results) | A mistake that the scan, the review and the maintainer all miss |
 | 18. Private details get into this public repo | Made-up test data; the rule in `workflow.md`; a check in each review | A person or agent slips up. A leak must also be removed from git history |
 | 19. Too many requests get the account blocked | One request at a time, with pauses when Buxfer asks for them | Each running copy has its own gate |
 
@@ -81,9 +81,9 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 For the full security review, before the first release:
 
-1. Pin the whole dependency tree with hashes, and turn on alerts for known holes (threat 16).
+1. Pin the whole dependency tree with hashes, and check that Dependabot alerts and security updates are on in the repository settings (threat 16).
 2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15).
 3. Add risk A's advice to the README. This can go in the marking PR.
 4. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
 5. Check KWallet, and test on each system what another program can read (threat 11).
-6. Scan our code in CI for security mistakes (SAST), for example with CodeQL (threats 5, 12 and 17). Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6, plus random input (fuzzing) for the text helper and the form parser.
+6. Fuzz the text helper and the form parser (threats 5, 7 and 12). CodeQL covers static scanning (SAST). Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6, plus that random input.
