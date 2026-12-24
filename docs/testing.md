@@ -45,7 +45,7 @@ Don't rely on the agent to keep to these rules. Set limits in the server's `env`
 
 - **Kinds:** list only the kinds under test. `on` allows them all.
 - **Accounts:** give full names or ids. A pattern such as `Test *` also matches a real account whose name starts that way.
-- **An unset, empty or misspelled account or tag setting allows everything**, without a warning. So never trust a limit you haven't seen refuse something:
+- **If the account or tag setting is unset, empty or has its name misspelled, everything is allowed**, without a warning. So never trust a limit you haven't seen refuse something:
   - **Accounts:** before any other write, try one to a test account you left out (case 1 below).
   - **Tags,** if `tags` or `rules` is on: set `BUXFER_WRITE_TAGS` to only the tags the run uses, such as `Test / Run *`, and first try to create another tag under `Test`, such as `Test / Refused`. If it gets created, stop, delete it and fix the setting.
 - **Restart the app** after a change. Put your own settings back afterwards.
