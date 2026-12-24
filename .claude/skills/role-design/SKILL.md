@@ -20,7 +20,7 @@ Decide what to build and how we'll know it works, before any code. Skip this rol
 
 ## Hand over
 
-A docs-only PR with an ADR in [docs/ADR/](../../../docs/ADR/README.md): the decision, the reason, the rejected options and the acceptance checks. If the change adds or alters a threat, update `docs/threat-model.md` too, once it exists. Its description lists any question only the maintainer can answer, with your recommendation.
+A docs-only PR with an ADR in [docs/ADR/](../../../docs/ADR/README.md): the decision, the reason, the rejected options and the acceptance checks. If the change adds or alters a threat, update [docs/threat-model.md](../../../docs/threat-model.md) too. Its description lists any question only the maintainer can answer, with your recommendation.
 
 ## Limits
 
