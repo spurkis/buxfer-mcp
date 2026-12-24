@@ -71,11 +71,11 @@ async def transactions(fetch, start, limit, keep, shape, filters, raw, notes=())
         if left_out:
             head += f" ({len(rows.items)} shown; {left_out} left out: another type, tagged or forecast)"
         if rows.next:
-            head += f"; {'there are more' if left_out else 'more match'}: {go_on}"
+            head += f"; there may be more: {go_on}"
         return answer(head + used, [ROW_FIELDS, *rows.texts], *notes)
     if rows.next:
-        return answer(f"ℹ️ None of the {rows.checked} transactions checked ({start} to {last}) fit, but there are more: "
-                      f"{go_on}", (), *notes)
+        return answer(f"ℹ️ None of the {rows.checked} transactions checked ({start} to {last}) fit, but there may be more: "
+                      f"{go_on} (limit can be up to 500)", (), *notes)
     return answer("ℹ️ No transactions found matching your criteria" if start == 1 else
                   f"ℹ️ No more transactions match from start={start} on", (), *notes)
 

@@ -251,7 +251,8 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
             items = result["response"]["transactions"] or []
             total = int(result["response"].get("numTransactions") or 0)
             following = page * PAGE_SIZE + 1
-            return following - PAGE_SIZE, items, following if items and following <= total else None
+            more = following <= total if total else len(items) >= PAGE_SIZE  # without a total, a full page may not be the last
+            return following - PAGE_SIZE, items, following if items and more else None
 
         def keep(txn):
             return ((not transaction_type or str(txn.get("type", "")).lower() == transaction_type.lower())

@@ -30,7 +30,7 @@ async def list_tags(search: str = "", start: int = 1) -> str:
     async def public():
         return await public_api.public_tx_tags(search, start)
 
-    return await website_or_public(website, public)
+    return await website_or_public(website, public, start)
 
 # === TAGS: create, rename/move, delete (website) ===
 

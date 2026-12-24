@@ -12,6 +12,9 @@ from .formatting import Problem, failure, quote, raw_json
 FALLBACK_NOTE = ("ℹ️ The Buxfer website session has expired, so this comes from the public API "
                  "(fewer fields). Ask Claude to sign in again with sign_in.\n\n")
 
+START_NOTE = ("⚠️ start counts rows in one source, and the website and the public API can hold different rows. If this start "
+              "came from a website answer, some records may be skipped: begin again at start=1.\n\n")
+
 def with_source(text, source):
     """Say which API answered (design principle 5), except on errors and raw JSON."""
     if text.startswith(FAILED) or text.lstrip().startswith("{"):
@@ -28,10 +31,11 @@ def with_note(note, text):
         return raw_json({**data, "notes": [note.strip(), *data.get("notes", [])]})
     return note + text
 
-async def website_or_public(website, public):
+async def website_or_public(website, public, start=1):
     """Run the website read when signed in; otherwise, or if the session has expired, the public one.
 
-    website and public are zero-argument coroutine functions returning the tool's text."""
+    website and public are zero-argument coroutine functions returning the tool's text. start: where in a
+    list the person asked to go on; it may not fit the other source."""
     if credentials.get_session():
         try:
             return with_source(await website(), "website")
@@ -39,7 +43,7 @@ async def website_or_public(website, public):
             if not credentials.get_token():
                 return failure(e, "🔒")
             logger.info("Website session expired; using the public API")
-            return with_source(with_note(FALLBACK_NOTE, await public()), "public API")
+            return with_source(with_note(FALLBACK_NOTE + (START_NOTE if start > 1 else ""), await public()), "public API")
         except Exception as e:
             logger.error(f"Website read failed: {e}")
             return failure(e)
