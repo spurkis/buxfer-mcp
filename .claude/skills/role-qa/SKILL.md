@@ -14,8 +14,9 @@ Check that the change works against the real Buxfer, on test data only.
 1. Wait until review has no open **Must fix**. Check out the PR's branch, install its requirements, and note the commit you're testing.
 2. Follow every live test rule. Before each write, confirm that the account and tags are test ones; if either isn't, stop.
 3. Run the checks marked for live Buxfer, then try to break the change: odd input, an edit of something just created, the same call again.
-4. Check the result in Buxfer itself with a separate read, not just the tool's own answer.
-5. Clean up as the live test rules say, compare rules, repeats and budgets with the saved copy, and put the checkout back on `main`.
+4. Run the end-to-end cases in [docs/testing.md](../../../docs/testing.md#end-to-end-tests) when it says the change needs them.
+5. Check the result in Buxfer itself with a separate read, not just the tool's own answer.
+6. Clean up as the live test rules say, compare rules, repeats and budgets with the saved copy, and put the checkout back on `main`.
 
 ## Hand over
 

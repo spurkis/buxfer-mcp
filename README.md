@@ -143,7 +143,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
 | `BUXFER_REQUEST_DELAY` | the fewest seconds (up to 5) to leave after each request to Buxfer, to slow the server down. A save takes seven or more requests, so 3 makes it take about half a minute | 0.1 after a read, 0.5 after a write |
 
-`BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test *"`, `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
+`BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test Account"` (your test account's full name), `"BUXFER_WRITE_TAGS": "Test, Test / *"`. Check how you spell these names: a `BUXFER_WRITE_<THING>` that is unset, empty or misspelled allows everything.
 
 Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
 
