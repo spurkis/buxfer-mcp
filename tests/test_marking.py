@@ -433,6 +433,7 @@ def refused_transaction_tag(x):
     with patch.dict("os.environ", BUXFER_WRITE_TAGS="Sample"):
         return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
                              patch.object(apix, "fetch_items", AsyncMock(return_value=[{"id": 1, "name": "Sample"}])),
+                             patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", {"parentTid": "7"}))),
                              patch.object(apix, "fetch_transaction", AsyncMock(return_value=txn(7, tagNames=[x])))],
                             lambda: tools.transactions.save_transaction(transaction_id="7", tags="Sample"))
 

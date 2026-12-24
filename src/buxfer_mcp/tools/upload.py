@@ -99,7 +99,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
     if tags_limited:
         fields.pop("shouldImportTags", None)  # the file's tags can't be checked against the limit
-    if is_csv:
+    if is_csv or tags_limited:  # tags_limited: a CSV under another name could use a saved map with a tags column
         # A saved map makes Buxfer skip the column map and can import nothing; always see it
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})

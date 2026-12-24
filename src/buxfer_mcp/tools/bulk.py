@@ -159,7 +159,8 @@ def single_edit_fields(t, fields, wanted, add, remove_set):
     # Always send the full date: the form shows this year's dates without a year
     fields["date"] = web_date(t["date"])
     fill_wanted(fields, wanted)
-    tags = [x for x in t.get("tagNames") or [] if x.lower() not in remove_set]
+    old_tags = t["tagNames"] if t.get("tagNames") is not None else [x for x in fields["tagNames"].split(",") if x]
+    tags = [x for x in old_tags if x.lower() not in remove_set]
     have = {x.lower() for x in tags}
     fields["tagNames"] = ",".join(tags + [x for x in add.split(",") if x and x.lower() not in have])
     return fields

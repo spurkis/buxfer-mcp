@@ -45,7 +45,7 @@ class Site:
     async def post_form_body(self, action, token, fields):
         self.posts.append(dict(fields))
         if self.csv and len(self.posts) == 1:
-            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><div name="dateFormat" value="0" class="UIPopup UIDropdown"><input name="dateFormat" type="hidden" value="0"/>'
+            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><input name="shouldImportTags" value="on"/><div name="dateFormat" value="0" class="UIPopup UIDropdown"><input name="dateFormat" type="hidden" value="0"/>'
                     '<div class="dropdownOption realOption" value="YYYY/MM/DD"><div class="optionValue">YYYY/MM/DD</div></div>'
                     '<div class="dropdownOption realOption" value="MM/DD/YYYY"><div class="optionValue">MM/DD/YYYY</div></div></div>'
                     ''

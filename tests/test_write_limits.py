@@ -80,6 +80,13 @@ def test_edit_that_drops_an_outside_tag_is_refused(tag_limit):
     assert refused(out, 'Would remove: "Groceries"') and site.posted is None
 
 
+def test_edit_checks_the_forms_tags_too(tag_limit):
+    """Buxfer's API stops giving the tags, but its form still has one the edit would drop."""
+    site = FakeSite(web_txn(tagNames=None), web_txn())
+    out = save(site, transaction_id="7", tags="Home / Repairs")
+    assert refused(out, 'Would remove: "Groceries"') and site.posted is None
+
+
 def test_a_tag_that_does_not_exist_is_refused_even_if_allowed(tag_limit):
     site = FakeSite(web_txn(), web_txn())
     out = save(site, transaction_id="7", tags="Sample / New")
@@ -121,30 +128,62 @@ def test_bulk_edit_leaves_outside_tags_alone(tag_limit, ids):
     assert out.startswith("✅") and site.txns["7"]["tagNames"] == ["Other", "Sample"]
 
 
-# === split_transaction ===
+def test_one_edit_keeps_the_forms_tags_when_the_api_gives_none():
+    site = bulk.Site([bulk.txn(7)])
+    real = site.fetch_transaction
 
-def test_split_pieces_take_only_allowed_tags(tag_limit):
-    site = bulk.Site([bulk.txn(7)])  # its own tag, Other, is outside the limit and stays on it
-    out = site.call(tools.splits.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4", tags="Other")])
-    assert refused(out, 'Would add: "Other"') and site.posts == []
-    out = site.call(tools.splits.split_transaction, "7", [P(amount="6", tags="Sample"), P(amount="4")])
-    assert out.startswith("✅ Transaction split")
-
-
-def test_changing_a_split_keeps_outside_tags_on_their_piece(tag_limit):
-    rows = {"7": [("3:-", "5", "A", "Other", ""), ("3:-", "5", "B", "", "")]}
-    for tags, row in ((("", ""), 'Would remove: "Other"'), (("", "Other"), 'Would add: "Other"')):
-        site = bulk.Site([bulk.txn(7)], splits=rows)
-        out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags=tags[0]), P(amount="3", tags=tags[1])])
-        assert refused(out, row) and site.posts == []
-    out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags="Other"), P(amount="3", tags="Sample")])
-    assert out.startswith("✅ Split changed")
+    async def fetch_transaction(tid):
+        return {k: v for k, v in (await real(tid)).items() if k != "tagNames"}
+    site.fetch_transaction = fetch_transaction
+    site.call(tools.bulk.edit_transactions, "7", memo="m")
+    assert site.posts[0][1]["tagNames"] == "Other"
 
 
-def test_a_refused_smaller_split_keeps_the_old_one(tag_limit):
-    site = bulk.Site([bulk.txn(7)], splits={"7": [("3:-", "4", "A", ""), ("3:-", "3", "B", ""), ("3:-", "3", "C", "")]})
-    out = site.call(tools.splits.split_transaction, "7", [P(amount="7", tags="Other"), P(amount="3")])
-    assert refused(out) and site.posts == [] and len(site.splits["7"]) == 3
+# === split_transaction and unsplit_transaction ===
+
+def split(tags, before=(), own="Other"):
+    """Split transaction 7 into pieces with these tags; before: the tags of the pieces it has now."""
+    site = bulk.Site([bulk.txn(7)], splits={"7": [("3:-", "1", "A", t) for t in before]} if before else None)
+    real = site.get_form
+
+    async def get_form(path, params=None):
+        token, action, fields = await real(path, params)
+        return token, action, {**fields, "tags": own} if path == "/transaction/split" else fields
+    site.get_form = get_form
+    out = site.call(tools.splits.split_transaction, "7", [P(amount="5", tags=t) for t in tags])
+    return site, out
+
+
+@pytest.mark.parametrize("tags, before, own, row", [
+    (["Sample", ""], [], "Other", 'Would remove: "Other"'),         # a first split hides the transaction's own tag
+    (["Sample", "Other"], [], "Sample", 'Would add: "Other"'),
+    (["", ""], ["Other", ""], "", 'Would remove: "Other"'),
+    (["Sample", "Other"], ["Sample", ""], "", 'Would add: "Other"'),
+    (["Sample", ""], ["Sample", "", "Other"], "", 'Would remove: "Other"'),  # the piece that has it is dropped
+])
+def test_a_split_may_not_add_or_lose_an_outside_tag(tag_limit, tags, before, own, row):
+    site, out = split(tags, before, own)
+    assert refused(out, row) and site.posts == [] and len(site.splits.get("7", ())) == len(before)
+
+
+@pytest.mark.parametrize("tags, before, own", [
+    (["Other", "Other"], [], "Other"),
+    (["Sample", "other"], [], "Other"),
+    (["Sample", ""], [], ""),
+    (["", "Other"], ["Other", ""], ""),
+    (["Sample", "Other"], ["Sample", "", "Other"], ""),
+])
+def test_a_split_that_keeps_outside_tags_is_allowed(tag_limit, tags, before, own):
+    site, out = split(tags, before, own)
+    assert out.startswith("✅") and site.posts
+
+
+@pytest.mark.parametrize("own, allowed", [("Other", True), ("", False)])
+def test_unsplit_may_not_lose_an_outside_tag(tag_limit, own, allowed):
+    site, _ = split(["Other", "Sample"], ["Other", ""], own)
+    site.posts.clear()
+    out = site.call(tools.splits.unsplit_transaction, "7")
+    assert (out.startswith("✅") and site.posts) if allowed else (refused(out, 'Would remove: "Other"') and not site.posts)
 
 
 # === upload_statement ===
@@ -161,6 +200,21 @@ def test_upload_does_not_import_tags_from_the_file(tag_limit):
 def test_upload_refuses_a_tags_column_by_name(tag_limit):
     out = upload.Site(csv=True).call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,Tags,amount")
     assert refused(out)
+
+
+def test_a_csv_map_does_not_import_tags(tag_limit):
+    site = upload.Site(csv=True)
+    site.call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,description,amount",
+              date_format="YYYY/MM/DD")
+    assert len(site.posts) == 2 and "shouldImportTags" not in site.posts[1]
+
+
+@pytest.mark.parametrize("name, kind", [("s.qif", "auto"), ("s.ofx", "auto"), ("s.csv", "qif")])
+def test_a_csv_under_another_name_gets_no_saved_map(tag_limit, name, kind):
+    site = upload.Site(csv=True)
+    out = site.call(account_id="11", content=upload.CSV, file_name=name, upload_type=kind)
+    assert "shouldUsePreviousFieldMap" not in site.posts[0]
+    assert len(site.posts) == 1 and "Nothing was imported yet" in out
 
 
 def test_upload_without_a_limit_imports_tags():

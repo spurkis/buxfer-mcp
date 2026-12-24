@@ -34,6 +34,10 @@ def split_rows(fields):
                          fields.get(f"tags-{i}", ""), fields.get(f"parentTid-{i}", "")))
     return rows
 
+def piece_tags(rows):
+    """Every tag on the pieces, whichever piece it's on."""
+    return [t.strip() for r in rows for t in r[3].split(",") if t.strip()]
+
 def type_name(type_code):
     return SPLIT_TYPE_NAMES.get(type_code) or quote(type_code)
 
@@ -49,7 +53,7 @@ async def get_split_form(tid):
     piece_ids = {str(r[4]) for r in split_rows(fields)}
     if action != "/w/transaction/split" or str(tid) not in {str(fields.get("tid"))} | piece_ids:
         raise apix.BuxferError("Buxfer's split form is for a different transaction; nothing was changed")
-    for f in ("transaction-type", "transaction-amount", "description", "date-0", "transaction-0-amount",
+    for f in ("transaction-type", "transaction-amount", "description", "tags", "date-0", "transaction-0-amount",
               "transaction-0-type", "desc-0", "tags-0"):
         if f not in fields:
             raise apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
@@ -108,9 +112,8 @@ async def website_set_split(tid, pieces):
     if abs(total - want) >= 0.005:
         return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
                 "(expenses count as negative). Nothing was changed.")
-    # Row N changes piece N. A piece that is dropped is deleted, which isn't a change of tags
-    old_tags = [r[3].split(",") for r in before] + [()] * len(rows)
-    write_policy.check_transaction_tags([(old, r[3].split(",")) for old, r in zip(old_tags, rows)])
+    # The pieces stand in for the transaction, so a tag outside the limit may be on any of them, but not on none
+    write_policy.check_transaction_tags([(piece_tags(before) if before else fields["tags"].split(","), piece_tags(rows))])
 
     audit.write([top], ["pieces"], before={top: before})
     was = labelled("Was:", before)
@@ -199,6 +202,10 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     await check_policy(await split_accounts(fields))
+    # The transaction comes back with its own tags; what's only on the pieces is lost
+    own = {t.strip().lower() for t in fields["tags"].split(",")}
+    old_tags = piece_tags(before)
+    write_policy.check_transaction_tags([(old_tags, [t for t in old_tags if t.lower() in own])])
     audit.write([tid], ["pieces"], before={tid: before})
     pieces = labelled("Pieces before:", before)
     try:

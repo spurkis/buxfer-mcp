@@ -275,13 +275,14 @@ async def website_set_transaction(a):
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
         await check_policy(txn_accounts(before) | new_accounts)
-        if "tags" in wanted:
-            write_policy.check_transaction_tags([(before.get("tagNames") or [], wanted["tags"].split(","))])
         if not wanted and not new_accounts:
             return "❌ Error: Provide at least one field to change"
         token, action, fields = await apix.get_form("/transaction/edit", {"id": tid})
         if str(fields.get("parentTid")) != str(tid):
             raise apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
+        if "tags" in wanted:  # both sources, in case one stops giving the tags
+            old_tags = [*(before.get("tagNames") or []), *fields.get("tagNames", "").split(",")]
+            write_policy.check_transaction_tags([(old_tags, wanted["tags"].split(","))])
     else:
         ttype = wanted.get("type", "expense")
         if not wanted.get("description"):
