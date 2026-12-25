@@ -182,10 +182,14 @@ The search box and the advanced search both load the transaction list, and `/api
 
 ## Sync (website)
 
-- Sync All: `POST /w/sync/all/start?__mode=async`, then `POST /w/sync/all/continue`. Progress: `GET /sync/all/progress` returns `progress` with `status`, `numSyncableAccounts`, `numSyncingAccounts`, `numSyncedAccounts`, `numFailedAccounts`, `numChallengeErrors` and `numTransactions`.
-- Failed accounts: `GET /sync/all/info?syncStatus=4` lists them with the error, for example "This account requires a manual action to sync. Please sync individually." The person has to sign in to the bank in Buxfer; a tool can only list them.
-- `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`).
-- `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of about 20 accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
+Seen in 2026-12 with one Sync All, then on 2026-12-25 by reading Buxfer's page code and the two progress addresses, without starting a sync.
+
+- **Start:** `POST /w/sync/all/start?__mode=async`, then `POST /w/sync/all/continue` once, right after the start succeeds. Neither has fields of its own; the page sends what it sends with every POST (`__authToken`, `__cs`, `__referer`, `__codeVersion`, `__uid`), and which of those are required wasn't tried. There is no accounts page: the sync box is on `/dashboard`, whose script can start a sync by itself in a browser. `POST /w/sync/all/cancel` cancels one (not tried).
+- **Progress:** `GET /sync/all/progress` returns `progress` with `status` (0 inactive, 1 running, 2 completed, 3 cancelled), `numSyncableAccounts`, `numSyncingAccounts`, `numSyncedAccounts`, `numFailedAccounts`, `numChallengeErrors`, `numTransactions`, `syncEventIds` (a list of numbers), `shouldAutoStart` and `shouldDisplayProgress`. It keeps the last sync's result when none is running, with no time. It has no `authToken`. The page polls it 3 seconds after each answer until the status is 2 or 3; polling only reads, and nothing has to keep the sync going.
+- **Accounts by result:** `GET /sync/all/info?syncStatus=` returns a dialog in `html`, also after the sync is over. The page uses 1 (synced), 3 ("Need Info", the bank wants an answer) and 4 (failed). Its code names more, such as 2 wrong sign-in, 6 in progress, 7 locked and 10 expired sign-in. The table (`table.UIItemList`) has the columns Accounts and Error. One row can hold several accounts, each a link to `/account?id=`; the error is in `div.readableText`, for example "This account requires a manual action to sync. Please sync individually.", with a link to `/sync?accountId=`. Only 4 was read.
+- **One account:** `/sync?accountId=` wasn't opened, as it may start a sync. A tool must not follow it.
+- `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`). The number with `canSync` matched `numSyncableAccounts`. `lastSynced` is `YYYY-MM-DD HH:MM:SS` with no time zone, null for accounts that can't sync, and doesn't move for ones that fail.
+- `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of many accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
 
 ## Membership (website, read only)
 
