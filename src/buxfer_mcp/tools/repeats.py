@@ -196,7 +196,9 @@ async def send(action, token, fields, look):
     try:
         await apix.post_form(action, token, fields)
     except apix.UnsureError as e:
-        raise apix.BuxferError(f"{e} {look}", e.rows) from None
+        error = apix.BuxferError(f"{e} {look}", e.rows)
+        error.unsure = True
+        raise error from None
 
 def check_action(action, expected):
     if str(action).split("?")[0] != expected:
@@ -829,8 +831,8 @@ class Limits:
     def __init__(self, r):
         self.r, self.passed = r, []
 
-    async def check(self, change):
-        for fields in (change.form.fields, change.fields):
+    async def check(self, *contents):
+        for fields in contents:
             part = part_of(self.r, fields)
             del part["amount"]
             if part not in self.passed:
@@ -839,44 +841,105 @@ class Limits:
 
 SCHEDULE = ("period", "every", "start_date", "stop_date")
 
-async def plan_changes(r, date, apply_to, a, known, calendar, limits):
-    """(the changes to send, the dates that need one but can't get it, where to go on or None). A repeat may be in
-    parts, and a save reaches only the part that has its date, so there's a change for each."""
-    listed_to = apix.parse_day(r.get("stopDate"))
-    if r.get("stopDate") and not listed_to:
-        raise apix.BuxferError("The date this repeating transaction ends couldn't be read; nothing was changed")
-    given = [f"`{k}`" for k in SCHEDULE if a[k] not in ("", None)]
-    changes, stuck, count = [], [], 0
-    while date:
-        if count == MAX_PARTS:
-            return changes, stuck, date
-        listed = not listed_to or date <= listed_to
-        form = await read_form(r, date, apply_to)
-        if form.alone and given:
-            return [], [date], None
-        change = Change(r, form, a, known, listed)
-        await limits.check(change)
-        count += 1
+class Parts:
+    """A repeat's edit forms before a change, each read once, and where its parts end."""
+
+    def __init__(self, r, calendar, apply_to):
+        self.r, self.calendar, self.apply_to, self.forms = r, calendar, apply_to, {}
+        self.listed_to = apix.parse_day(r.get("stopDate"))
+        if r.get("stopDate") and not self.listed_to:
+            raise apix.BuxferError("The date this repeating transaction ends couldn't be read; nothing was changed")
+
+    def listed(self, date):
+        """Whether the list shows the part that has this date."""
+        return not self.listed_to or date <= self.listed_to
+
+    async def form(self, date):
+        if date not in self.forms:
+            self.forms[date] = await read_form(self.r, date, self.apply_to)
+        return self.forms[date]
+
+    async def after(self, form):
+        """(the last date of this form's part, or None when it has no end; the next part's first date, or None)."""
         if form.alone:
-            # Its tags change with those of the other dates
-            if change.needed("tags"):
-                stuck.append(date)
-            last = date
+            end = form.date
         else:
-            if change.needed():
-                changes.append(change)
-            last = apix.parse_day(form.fields["stopDate"])
-            if not last and (form.fields["stopDate"] or (listed and listed_to)):
+            end = apix.parse_day(form.fields["stopDate"])
+            if not end and (form.fields["stopDate"] or (self.listed(form.date) and self.listed_to)):
                 raise apix.BuxferError("The date this repeating transaction ends isn't as expected in Buxfer's edit form; "
                                        "nothing was changed")
-        if apply_to == "one_date" or not last:
+        return end, await self.calendar.after(max(end, form.date)) if end else None
+
+class Plan:
+    """changes: what to send. stuck: dates that need a change but can't get it. rest: where to go on, when there are
+    more parts than one call takes. end: the last date of the last part, when it has one."""
+
+    def __init__(self, changes=(), stuck=(), rest=None, end=None):
+        self.changes, self.stuck, self.rest, self.end = list(changes), list(stuck), rest, end
+
+    def not_changed(self):
+        """Notes on the dates that nothing was sent for, for every answer after a save."""
+        return (self.stuck and f"⚠️ {STUCK.format(day_list(self.stuck))}.",
+                self.rest and f"⚠️ Nothing was sent for the dates from {self.rest} on. {self.go_on()}")
+
+    def go_on(self):
+        return (f"This has more than {MAX_PARTS} parts, the most for one call. For the rest, call save_repeat with the same "
+                f"fields, apply_to=this_and_future and date={self.rest}.")
+
+async def check_tag_limits(parts, following, tags, limits):
+    """Check the limits for every part, as new tags reach them all, whichever dates the change is for."""
+    if not write_policy.repeats_limited():
+        return
+    date, count = following, 0
+    while date:
+        if count == MAX_PARTS:
+            raise Problem(f"Its tags can't change here: they're shared by all its parts, and it has more than {MAX_PARTS}, "
+                          "the most that are checked against the limits. Nothing was changed")
+        form = await parts.form(date)
+        await limits.check(form.fields, {**form.fields, "tagNames": tags})
+        _, date = await parts.after(form)
+        count += 1
+
+PERIOD_MONTHS = {"day": 0, "week": 0, "month": 1, "year": 12}
+
+def check_can_extend(form, end, stop_date):
+    """Refuse to move or remove an end when a later part could be past what the calendar shows: they would overlap."""
+    if not end or not stop_date or (stop_date.lower() != "never" and apix.parse_day(stop_date) <= end):
+        return
+    values = form.values()
+    if months_to(end) + 2 * max(1, PERIOD_MONTHS[values["period"]] * int(values["every"])) > MONTHS_AHEAD:
+        raise Problem(f"Its end, {end}, can't move later here: a date after it may only have been skipped, and Buxfer's "
+                      f"calendar is read {MONTHS_AHEAD} months ahead, too few to tell. The person can change it in Buxfer. "
+                      "Nothing was changed")
+
+async def plan_changes(parts, date, a, known, limits):
+    """A repeat may be in parts, and a save reaches only the part that has its date, so there's a change for each."""
+    given = [f"`{k}`" for k in SCHEDULE if a[k] not in ("", None)]
+    changes, alone, count, end = [], [], 0, None
+    while date and count < MAX_PARTS:
+        form = await parts.form(date)
+        if form.alone and given:
+            return Plan(stuck=[date])
+        change = Change(parts.r, form, a, known, parts.listed(date))
+        await limits.check(form.fields, change.fields)
+        count += 1
+        if form.alone:
+            alone.append(change)
+        elif change.needed():
+            changes.append(change)
+        if parts.apply_to == "one_date":
+            date = None
             break
-        date = await calendar.after(max(last, date))
+        end, date = await parts.after(form)
         if date and given:
             raise Problem(f"{', '.join(given)} can't change here: a date of this repeating transaction was skipped or "
                           "changed by itself, so Buxfer keeps the later dates apart, and only some would change. Instead, "
                           "delete_repeat can end it and save_repeat make a new one. Nothing was changed")
-    return changes, stuck, None
+        if given:
+            check_can_extend(form, end, a["stop_date"])
+    # The tags of a date that's alone change with those of the other dates, if any are sent
+    ignored = ["tags"] if changes else []
+    return Plan(changes, [c.date for c in alone if c.needed(*ignored)], date, end)
 
 def day_list(dates):
     return ", ".join(map(str, dates))
@@ -917,10 +980,18 @@ async def website_change_repeat(repeat_id, apply_to, date, a):
                           + ", its nearest other dates. Nothing was changed")
     known = await apix.fetch_items("accounts")
     limits = Limits(old)
-    changes, stuck, rest = await plan_changes(old, date, apply_to, a, known, calendar, limits)
+    parts = Parts(old, calendar, apply_to)
+    if a["tags"]:
+        await check_tag_limits(parts, following, a["tags"], limits)
+    plan = await plan_changes(parts, date, a, known, limits)
+    changes = plan.changes
     if not changes:
+        stuck = f"{STUCK.format(day_list(plan.stuck))}. " if plan.stuck else ""
+        if plan.rest:
+            raise Problem(f"{stuck}Nothing was sent: up to {plan.rest} there's nothing {'else ' if stuck else ''}to change. "
+                          f"{plan.go_on()}")
         if stuck:
-            raise Problem(f"{STUCK.format(day_list(stuck))}. Nothing was changed")
+            raise Problem(f"{stuck}Nothing was changed")
         raise Problem("It's already like that, so nothing was sent")
     nearby = upcoming or earlier if one_date else earlier  # a date that must stay as it is
     neighbour = (await read_form(old, nearby, "one_date")).values() if nearby else None
@@ -936,7 +1007,7 @@ async def website_change_repeat(repeat_id, apply_to, date, a):
                 change = Change(old, await read_form(old, change.date, apply_to), a, known, False)
                 if change.form.alone:
                     raise Problem("Buxfer's edit form for it changed meanwhile.")
-                await limits.check(change)
+                await limits.check(change.form.fields, change.fields)
                 if not change.needed():
                     continue
             check_action(change.form.action, SAVE_ACTION)
@@ -946,27 +1017,31 @@ async def website_change_repeat(repeat_id, apply_to, date, a):
     except Exception as e:
         if not sent:
             raise
-        return part_changed(e, date, change.date, ["Before:", format_repeat(old)], look, stuck)
+        return part_changed(e, date, change.date, ["Before:", format_repeat(old)], look, plan, bool(a["tags"]))
     try:
-        return await read_changed(before, old, date, sent, stuck, rest, calendar, last, nearby, neighbour, one_date, look,
+        return await read_changed(before, old, date, sent, plan, calendar, last, nearby, neighbour, one_date, look,
                                   {str(x.get("id")): x.get("name") for x in known}, bool(a["tags"]))
     except Exception as e:  # whatever went wrong, it's saved: never a failure
-        return writes.unchecked(e, look, ["Before:", format_repeat(old)])
+        return writes.unchecked(e, look, ["Before:", format_repeat(old)], *plan.not_changed())
 
-def part_changed(error, date, rest, shown_rows, look, stuck):
-    """The answer when some parts of a repeat are changed and a later one isn't. The same call again is safe: parts
-    that are as asked aren't sent again."""
+def part_changed(error, date, rest, rows, look, plan, tagged):
+    """The answer when a part of a repeat couldn't be saved after others were. The same call again is safe: parts that
+    are as asked aren't sent again."""
     audit.done(matches=False)
-    text, rows = explain(error)
-    how = (f"{look} To change the rest, call save_repeat again with the same fields, apply_to=this_and_future and date={rest}."
-           if not isinstance(error, write_policy.PolicyError) else
-           "The rest can't be changed here unless the person changes that limit. They can also change it in Buxfer.")
-    return answer(f"⚠️ Changed only in part. Dates from {date} on are changed, but not the ones from {rest} on: a date "
-                  f"skipped or changed by itself splits a repeating transaction into parts, and a later part wasn't "
-                  f"changed: {text}\n\n{how}", [*shown_rows, *rows],
-                  stuck and f"⚠️ {STUCK.format(day_list(stuck))}.")
+    text, own = explain(error)
+    unsure = getattr(error, "unsure", False)
+    how = ("The rest can't be changed here unless the person changes that limit. They can also change it in Buxfer."
+           if isinstance(error, write_policy.PolicyError) else
+           f"{'' if unsure else look + ' '}To change the rest, call save_repeat again with the same fields, "
+           f"apply_to=this_and_future and date={rest}.")
+    return answer(f"⚠️ Changed only in part: a date skipped or changed by itself splits a repeating transaction into parts. "
+                  f"Buxfer accepted the change for the dates from {date} up to {rest}, but it wasn't checked. "
+                  + (f"Whether the part from {rest} on was changed isn't clear" if unsure else
+                     f"The dates from {rest} on weren't changed") + f": {text}\n\n{how}", [*rows, *own],
+                  plan.stuck and f"⚠️ {STUCK.format(day_list(plan.stuck))}.",
+                  tagged and "ℹ️ Tags belong to the whole repeating transaction, so all its dates should have the new ones.")
 
-async def read_changed(before, old, asked, sent, stuck, rest, calendar, last, nearby, neighbour, one_date, look, names, tagged):
+async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, neighbour, one_date, look, names, tagged):
     repeat_id, first = str(old.get("id")), sent[0]
     date, day_, following = first.date, first.day, calendar.following
     apply_to = "one_date" if one_date else "this_and_future"
@@ -974,7 +1049,7 @@ async def read_changed(before, old, asked, sent, stuck, rest, calendar, last, ne
     now, others = by_id(after).get(repeat_id), others_changed(before, after, repeat_id)
     if not now:
         return writes.unchecked(Problem("the repeating transaction is gone from Buxfer's list."), look,
-                                ["Before:", format_repeat(old), *others], others and OTHERS_NOTE)
+                                ["Before:", format_repeat(old), *others], others and OTHERS_NOTE, *plan.not_changed())
     wrong, rows, diffs = [], [], {}
     for change in sent:
         form = await read_form(old, change.day, apply_to)
@@ -996,7 +1071,15 @@ async def read_changed(before, old, asked, sent, stuck, rest, calendar, last, ne
     if one_date or (day_ == date and not reschedule):
         right = seen.dates == (kept - {date}) | {day_}
     else:
-        right = day_ in seen.dates and {d for d in seen.dates if d < min(date, day_)} == {d for d in kept if d < date}
+        left = {d for d in seen.dates if d < day_ or d == date != day_ and (date - day_).days < 28
+                and first.wanted.get("period") in ("month", "year")}  # the old date must be gone
+        stop = apix.parse_day(first.wanted.get("stop_date"))
+        ends = set(seen.dates)
+        if stop:
+            for month in {months_to(stop), months_to(stop) + 1}:
+                if 0 <= month <= MONTHS_AHEAD:
+                    ends |= set(await apix.fetch_repeat_dates(repeat_id, month))
+        right = day_ in seen.dates and left == {d for d in kept if d < date} and not (stop and any(d > stop for d in ends))
     if not right:
         wrong.append("its dates in Buxfer's calendar aren't as expected")
 
@@ -1010,27 +1093,29 @@ async def read_changed(before, old, asked, sent, stuck, rest, calendar, last, ne
 
     # A part that this server didn't notice would still be as it was: look at a date far ahead
     end = sent[-1]
-    if not one_date and not rest and not end.fields["stopDate"]:
+    if not one_date and not plan.rest and not end.fields["stopDate"]:
         far = max(await apix.fetch_repeat_dates(repeat_id, MONTHS_AHEAD), default=None)
-        if far and far > end.day and far not in stuck:
+        if far and far > end.day and far not in plan.stuck:
             form = await read_form(old, far, apply_to)
             if not form.alone and differences(end.wanted, form.values()):
                 wrong.append(f"a later date, {far}, isn't as asked")
 
-    audit.done([repeat_id], after={repeat_id: boxes}, matches=not (diffs or wrong or others or rest))
+    audit.done([repeat_id], after={repeat_id: boxes}, matches=not (diffs or wrong or others or plan.rest))
     rows += [*(f"  ⚠️ {line}" for line in diffs.values()), *others]
     if diffs or wrong or others:
         what = "; ".join(wrong) or ("not everything was saved as asked" if diffs else "other repeating transactions changed")
         return answer(f"⚠️ Buxfer accepted the change, but {what}. Don't send it again. {look}", rows, diffs_note(diffs),
-                      others and OTHERS_NOTE)
-    if rest:
-        return part_changed(Problem(f"It has more than {MAX_PARTS} parts, the most for one call."), asked, rest, rows, look, stuck)
+                      others and OTHERS_NOTE, *plan.not_changed())
     moved = f", now on {day_}" if day_ != date else ""
     head = (f"✅ Changed {date} only{moved}. The other dates stay as they were." if one_date else
-            f"✅ Changed {date}{moved} and the dates after it." if not stuck else
-            f"⚠️ Changed the dates from {asked} on, but not {day_list(stuck)}.")
-    return answer(f"{head} {boxes_text(boxes)}", rows,
-                  stuck and f"⚠️ {STUCK.format(day_list(stuck))}.",
+            f"⚠️ Changed only in part: the dates from {asked} up to {plan.rest}"
+            + (f", but not {day_list(plan.stuck)}." if plan.stuck else ".") if plan.rest else
+            f"⚠️ Changed the dates from {asked} on, but not {day_list(plan.stuck)}." if plan.stuck else
+            f"✅ Changed {date}{moved} and the dates after it.")
+    return answer(f"{head} {boxes_text(boxes)}", rows, *plan.not_changed(),
+                  plan.end and not one_date and not plan.rest and
+                  f"ℹ️ It has an end, and later dates were looked for only {MONTHS_AHEAD} months ahead. If a date further on "
+                  "was skipped or changed by itself, the ones after it weren't changed.",
                   tagged and asked > following and "ℹ️ Tags belong to the whole repeating transaction, so its earlier "
                                                   "dates have the new ones too.")
 
@@ -1038,7 +1123,7 @@ async def read_changed(before, old, asked, sent, stuck, rest, calendar, last, ne
 async def save_repeat(repeat_id: str = "", apply_to: inputs.ApplyToChange = "", date: str = "", description: str = "", amount: inputs.OptionalNumber = None, period: inputs.Period = "", every: inputs.Every = None, start_date: str = "", stop_date: str = "", transaction_type: inputs.SaveType = "", account_id: str = "", account_name: str = "", from_account_id: str = "", to_account_id: str = "", tags: inputs.Names = [], auto_add: inputs.YesNo = None, email_alert: inputs.YesNo = None) -> str:
     """Create or change a repeating transaction in Buxfer; repeat_id (from list_repeats) decides.
     Without repeat_id a new one is made: description (its name), amount (more than 0), period, start_date and an account are required. Buxfer then ADDS THE TRANSACTION BY ITSELF on each date, unless auto_add=false, which makes a reminder only. transaction_type is expense (default), income, refund or transfer. Give account_id or account_name; for a transfer, from_account_id and/or to_account_id. period is day, week, month or year, and every (1 to 31, default 1) how many of them: every 2 weeks is period=week, every=2. start_date (YYYY-MM-DD, today or later) is the first date; stop_date is optional. tags: a list of full names of existing tags. email_alert=true makes Buxfer email the person on each date.
-    With repeat_id, only the fields you pass change, and apply_to is required, with no default: one_date changes only date (then required); this_and_future changes that date and all later ones, or every date still to come when date is left out. If the person didn't say which dates they mean, ask. date is the next date, or a later one in Buxfer's calendar up to 12 months ahead. start_date then moves that date (with this_and_future, the ones after it too), and stop_date=never removes the end. one_date can't change period, every, stop_date, auto_add, email_alert or tags. Tags belong to the whole repeating transaction: with this_and_future and a later date, they change on its earlier dates too. A date that was changed by itself can't be changed again here; the answer names any that were left as they are.
+    With repeat_id, only the fields you pass change, and apply_to is required, with no default: one_date changes only date (then required); this_and_future changes that date and all later ones, or every date still to come when date is left out. If the person didn't say which dates they mean, ask. date is the next date, or a later one in Buxfer's calendar up to 12 months ahead. To change period, give every too, or it keeps the old one. start_date then moves that date (with this_and_future, the ones after it too), and stop_date=never removes the end. one_date can't change period, every, stop_date, auto_add, email_alert or tags. Tags belong to the whole repeating transaction: with this_and_future and a later date, they change on its earlier dates too. A date that was changed by itself can't be changed again here; the answer names any that were left as they are.
     A transaction Buxfer has already added is an ordinary one: correct it with save_transaction. If the person didn't say when it starts or how often it repeats, ask. The answer shows it as Buxfer reads it back. Only works when the server's config allows writes to repeats, and this name, account and tags, old and new. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a repeating transaction")
     a = dict(description=description, amount=number_text(amount), period=period, start_date=start_date, every=every,

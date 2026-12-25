@@ -1114,6 +1114,100 @@ def test_no_more_parts_than_the_most_for_one_change(monkeypatch):
     assert site.change(amount=5, date=str(month_on(7)))[0].startswith("✅") and amounts(site, n=9) == [5] * 9
 
 
+# --- the first review's findings ---
+
+@pytest.mark.parametrize("own, setting, value", [
+    ({"accountId": 12, "account": LIVE}, "BUXFER_WRITE_ACCOUNTS", "11"),
+    ({"description": "Other", "name": "Other"}, LIMIT, "Rent")])
+def test_new_tags_need_every_part_inside_the_limits(monkeypatch, own, setting, value):
+    """Tags reach every part, so one before the date asked for counts too."""
+    monkeypatch.setenv(setting, value)
+    site = in_parts(3, 6)
+    site.own.update({("5", month_on(n)): own for n in (4, 5)})
+    text, _ = site.change(date=str(month_on(7)), tags=["Other"])
+    assert text.startswith("🔒") and setting in text and site.posts == [], text
+    assert site.change(date=str(month_on(7)), amount=5)[0].startswith("✅")  # which leaves that part alone
+
+
+def test_new_tags_need_all_parts_to_be_checked(monkeypatch):
+    monkeypatch.setattr(tools.repeats, "MAX_PARTS", 2)
+    site = in_parts(3, 6, 9)
+    assert site.change(tags=["Other"])[0].startswith("⚠️ Changed only in part")  # no limits: fine
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = in_parts(3, 6, 9)
+    text, is_error = site.change(tags=["Other"])
+    assert is_error and "tags can't change here" in text and site.posts == [], text
+
+
+def test_tags_of_the_only_date_left_are_not_called_right():
+    site = Site(repeat(stopDate=str(NEXT)))
+    text, is_error = site.change(tags=["Other"])
+    assert is_error and "can't be changed here" in text and "already" not in text and site.posts == [], text
+
+
+def test_parts_that_are_as_asked_do_not_hide_later_ones(monkeypatch):
+    monkeypatch.setattr(tools.repeats, "MAX_PARTS", 2)
+    site = in_parts(3, 6, 9)
+    site.change(amount=5)
+    text, is_error = site.change(amount=5)
+    assert is_error and "already" not in text and f"date={month_on(7)}" in text and len(site.posts) == 2, text
+
+
+@pytest.mark.parametrize("what", [
+    lambda s, f: s.repeats["7"].update(amount=1), lambda s, f: s.repeats.pop("5"),
+    lambda s, f: setattr(s, "fail", lambda s, p, n: httpx.Response(502, text="bad"))])
+def test_every_warning_names_the_dates_that_were_not_changed(monkeypatch, what):
+    monkeypatch.setattr(tools.repeats, "MAX_PARTS", 2)
+    site = Site(repeat(), repeat(7))
+    site.change("one_date", str(NEXT), amount=120)
+    site.set_parts("5", [[NEXT], [LATER, LAST], [month_on(5), month_on(6)]])
+    site.after_post = what
+    text, _ = site.change(amount=130)
+    assert text.startswith("⚠️") and f"{NEXT} can't be changed here" in text and f"from {month_on(5)} on" in text, text
+
+
+def test_a_part_that_failed_claims_no_more_than_is_known():
+    for how, said in ((httpx.Response(502, text="bad"), "isn't clear"),
+                      (httpx.Response(200, json={"status": "ERROR", "mesg": "No"}), "weren't changed")):
+        site = in_parts(3)
+        site.fail = lambda s, p, n: how if p.startswith("/w/") and n == 2 else None
+        text, _ = site.change(amount=5, tags=["Other"])
+        assert "it wasn't checked" in text and said in text and "all its dates should have the new ones" in text, text
+        assert ("weren't changed" in text) == (said == "weren't changed")
+
+
+def keep_dates(*dates):
+    return lambda site, form: site.parts["5"].insert(0, list(dates))
+
+
+@pytest.mark.parametrize("args, dates", [
+    ({"date": str(LATER), "start_date": str(LATER + datetime.timedelta(days=2))}, [LATER]),
+    ({"date": str(LATER), "start_date": str(LATER - datetime.timedelta(days=2))}, [LATER]),
+    ({"start_date": str(NEXT + datetime.timedelta(days=2))}, [NEXT]),
+    ({"date": str(LATER), "stop_date": str(month_on(5))}, [month_on(6)]),
+    ({"stop_date": str(month_on(5))}, [month_on(6)])])
+def test_a_date_that_should_be_gone_is_a_warning(args, dates):
+    assert Site(repeat()).change(**args)[0].startswith("✅")
+    site = Site(repeat())
+    site.after_post = keep_dates(*dates)
+    text, _ = site.change(**args)
+    assert text.startswith("⚠️") and "calendar" in text, text
+
+
+def test_dates_past_what_the_calendar_shows():
+    def split_far():
+        site = Site(repeat())
+        site.set_parts("5", [[d for d in site.parts["5"][0] if d < month_on(15)], [d for d in site.parts["5"][0] if d > month_on(15)]])
+        return site
+    text, _ = split_far().change(amount=5)
+    assert text.startswith("✅") and "only 12 months ahead" in text, text
+    for stop in ("never", str(month_on(20))):
+        site = split_far()
+        text, is_error = site.change(stop_date=stop)
+        assert is_error and "too few to tell" in text and site.posts == [], text
+    assert "12 months ahead" not in Site(repeat()).change(amount=5)[0]
+
+
 def unsaved(site, form):
     site.own.clear()
 
