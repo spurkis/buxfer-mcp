@@ -132,7 +132,7 @@ Checks 1 to 9 use a fake Buxfer. The rest are live, on test accounts and a test 
 9. `list_budgets` without `tag` answers as before, with the public API fallback too.
 10. **Live.** Try to create a budget on a test tag left out of the limit, then on the test account left out. Each refusal names its setting, and `/apix/budgets` is unchanged.
 11. **Live.** Create a monthly budget on one test account, without `rollover`. It reads back as asked, on Buxfer's website too. Then create the same again: it's refused.
-12. **Live.** Create one of each other period, one for income, and one for all accounts. Each reads back as asked. Delete each.
+12. **Live.** Create one of each other period, and one for income. Each reads back as asked. Delete each. Don't save one for all accounts: the live test rules allow test accounts only. Read the form instead, and note how it offers that choice.
 13. **Live.** Change the amount for a later period only. The website shows it there, and the old amount before and after it.
 14. **Live.** Change the amount from a later period on, then the account and the rollover from the current one on. The periods before keep the old amount.
 15. **Live.** Delete one later period, then from a later one on, then from the current one on. Each time only the periods asked for are gone, and at the end the tag has no budget.
