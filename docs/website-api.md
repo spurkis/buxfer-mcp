@@ -17,7 +17,7 @@ Observed 2026-12-17 to 2026-12-21 from Buxfer's own web app while signed in: rea
 - `POST /apix/session` with a JSON body `{"email": ..., "password": ...}`. A wrong password still returns HTTP 200, with `{"error": {...}}` in the body.
 - On success the server sets a session cookie. It is **HttpOnly**, so page JavaScript can't read it; only the browser sends it. The other cookies you can see (`AWSALB*`) only pin the load balancer.
 - `GET /apix/session` returns the signed-in user (`id`, `email`, `preferences`, `membership`, ...). Use it as the "am I signed in?" check.
-- Every response carries `requireCaptcha`, and the session carries `requireMfa`. So a scripted password sign-in can be blocked by a captcha or MFA at any time.
+- Every response carries `requireCaptcha`, and the session carries `requireMfa`. So a scripted password sign-in can be blocked by a captcha or MFA at any time. In the maintainer's use, a session lasts about six months, and neither a captcha nor two-factor sign-in has caused trouble.
 - Sign-in with Google, Facebook or Apple (`/login/thirdparty?source=...`) gives the same session cookie, with no Buxfer password involved.
 
 ## Endpoints seen

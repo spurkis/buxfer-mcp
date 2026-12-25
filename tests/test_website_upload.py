@@ -80,6 +80,13 @@ def test_ofx_from_content_imports_and_counts():
     assert "1 new transaction in the account (5 → 6)" in out and 'Buxfer says: "1 new transaction downloaded"' in out
 
 
+@pytest.mark.parametrize("added", [0, 1])
+def test_the_count_says_future_rows_are_not_in_it(added):
+    """Buxfer's count, without keywords, leaves out transactions dated after today."""
+    out = Site(added=added).call(account_id="11", content=OFX, file_name="s.ofx")
+    assert "dated after today" in out and "keywords" in out
+
+
 def test_ofx_from_a_file_by_account_name(tmp_path):
     f = tmp_path / "bank.qfx"
     f.write_text(OFX)
