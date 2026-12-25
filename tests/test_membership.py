@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, files, listing, login, print_pdf
+from buxfer_mcp import apix, credentials, files, listing, login, print_pdf, safe_html
 from buxfer_mcp.tools import membership
 
 from test_hardening import call
@@ -172,6 +172,20 @@ def test_a_saved_page_runs_and_loads_nothing_and_has_no_token(tmp_path):
     assert "planted" not in saved and "<form" not in saved and "<a" not in saved and "refresh" not in saved
     assert '<meta charset="utf-8">' in saved and "default-src 'none'" in saved
     assert "<p>Zo\u00eb &lt;b&gt;</p>" in saved and '<div class="a">x</div>' in saved and ".a{color:red}" in saved and "Site" in saved
+
+
+@pytest.mark.parametrize("tag", ["button", "object", "select", "title", "style", "script", "textarea", "script/"])
+def test_a_page_that_would_lose_text_is_not_saved(tag, tmp_path):
+    html = INVOICE.replace("</body>", f"<{tag}>x<p>TOTAL</p></body>")
+    text, is_error = download(lambda r: httpx.Response(200, html=html), save_to=str(tmp_path))
+    assert is_error and "Nothing was saved" in text and not list(tmp_path.iterdir())
+
+
+def test_styles_keep_their_media_and_dropped_tags_their_text():
+    saved = safe_html.safe_page('<style media="print">.no{display:none}</style><style>.a{color:red}</style>'
+                                '<script src="x"/>planted</script><svg/><p>TOTAL</p>', "T")
+    assert '<style media="print">.no{display:none}</style><style>.a{color:red}</style></head>' in saved
+    assert "planted" not in saved and "<body><p>TOTAL</p></body>" in saved
 
 
 @pytest.mark.parametrize("args", [{"save_to": "relative"}, {"save_to": "//server/share"}, {"save_to": "/tmp/a.sh"},
