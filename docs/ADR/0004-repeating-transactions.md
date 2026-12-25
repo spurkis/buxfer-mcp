@@ -8,13 +8,14 @@ Status: Accepted, 2026-12-25
 
 What makes repeats different from transactions:
 
-- **A change can be for one date or for that date and all later ones.** Buxfer calls these `event` and `schedule_future`. Picking the wrong one is the likeliest mistake, and it shows only later.
+- **A change can be for one date or for that date and all later ones.** Buxfer calls these `event` and `schedule_future`. Picking the wrong one is the likeliest mistake, and it shows only later. A third mode, `schedule_event`, takes the whole schedule, its past included.
+- **A repeat may write transactions by itself.** Buxfer's `copyTransaction` box, off by default, is "Automatically add transaction on due date". With it off, a repeat seems to be only a reminder in the calendar and forecast.
 - **A delete can't be undone.** Transactions can be restored for 45 days.
 - **A repeat goes on acting,** like a rule: a wrong one does harm on every date.
-- **Buxfer's answers say little.** The reply is a page, not a status, and a new repeat's id isn't in it. The form starts on a real account.
+- **Buxfer's answers say little.** The reply is a page, not a status, and a new repeat's id isn't in it. All three account fields of the form start on a real account. The edit form opens for any date, on the schedule or not, without an error.
 - **Names aren't unique,** and are free text.
 
-The routes are in [website-api.md](../website-api.md#repeating-transactions-website). They were tried on test accounts, but some details weren't recorded; those are marked **to confirm** here, and each has a check.
+The routes are in [website-api.md](../website-api.md#repeating-transactions-website). The forms were read again for this design, without saving. What a save does in some cases is still **to confirm**, marked here, and each has a live check.
 
 ## Decision
 
@@ -35,12 +36,15 @@ Without `repeat_id` it creates; with it, it changes only the fields given.
 | `account_id`, `account_name`, `from_account_id`, `to_account_id` | text | as in `save_transaction` |
 | `tags` | list | full names of existing tags; replaces the tags, and an empty list changes nothing |
 | `period` | `day`, `week`, `month`, `year` | required to create |
-| `every` | whole number, 1 or more | every 2 weeks is `period=week`, `every=2`. 1 when creating |
-| `start_date` | YYYY-MM-DD | required to create, today or later |
+| `every` | whole number, 1 to 31 | every 2 weeks is `period=week`, `every=2`. Left out when creating: 1 |
+| `start_date` | YYYY-MM-DD, today or later | the first date. Required to create. In a change, the date to move to: that one date, or that date and the schedule after it |
 | `stop_date` | YYYY-MM-DD or `never` | `never` removes it. Not before the first date the change is for |
+| `auto_add` | true or false | whether Buxfer adds the transaction by itself on each date. Left out when creating: false |
+| `email_alert` | true or false | whether Buxfer emails the person on each date. Left out when creating: false |
 
-- `period`, `every`, `start_date` and `stop_date` describe the schedule, so they are refused with `one_date`.
-- Buxfer's repeats have no memo, URL or status, so there are no arguments for them. Alert, due-date and other form fields the tool doesn't offer are posted as the form had them.
+- `period`, `every`, `stop_date`, `auto_add` and `email_alert` belong to the whole repeat, so they are refused with `one_date`.
+- **`auto_add` is never turned on unasked,** and every answer says whether the repeat adds transactions by itself. `/apix/reminders` doesn't show this or the alert, so both are read from the edit form, and a change posts them back as they were.
+- Buxfer's repeats have no memo, URL or status, so there are no arguments for them.
 
 ### `delete_repeat`
 
@@ -52,7 +56,9 @@ Without `repeat_id` it creates; with it, it changes only the fields given.
 
 ### Dates
 
-`date` must be the repeat's next date or a later one on its schedule, or nothing is sent. The server works the dates out from `nextExecution`, `periodUnit` and `periodSize`, and stops at `stopDate`. How Buxfer moves the 29th to 31st in a shorter month is to confirm; until it is, only the next date is accepted for a monthly or yearly repeat that starts on one of those days. The form must then come back for the same repeat, date and mode, or the write stops.
+`date` must be the repeat's next date (`nextExecution`) or a later one that Buxfer's own calendar shows, or nothing is sent. The server has to check this, as Buxfer opens the form for any date.
+
+The calendar is a web page, `/reminders`, one month at a time, whose entries link to `/reminder?id=&eventDate=`. The server reads only those links, never the rest of the page, and up to 12 months ahead (that it goes past two months is to confirm). A date without a link is refused, so a changed page stops the write. Working the dates out ourselves would mean guessing at skipped and moved dates, and at the ends of short months.
 
 ### Limits
 
@@ -78,21 +84,22 @@ Every check passes before the form is posted, and for a change both the repeat a
 ### Safeguards
 
 1. **Read first.** Fetch `/apix/reminders`, find the repeat, check the limits, then get the form. A form that lacks an expected field, or is for another repeat, date or mode, stops the write.
-2. **Always send the account.** The Add form starts on a real one. A form's account that wasn't asked for and isn't the repeat's own is never posted.
-3. **Change only what was asked.** A change starts from Buxfer's filled form.
-4. **Never send twice.** After Buxfer accepts, every failure is a ⚠️ that says to look with `list_repeats` first.
-5. **No past dates on create.** Buxfer might add the past transactions at once (to confirm). Record those with `save_transaction`.
-6. **Say when there's a twin.** If a repeat with the same name, amount, account and schedule was there already, the answer to a create says so.
-7. **Tell the agent to ask.** The tool descriptions say that when the person didn't say which dates they mean, ask.
+2. **Always set all three account fields.** Each starts on a real account. The ones the type doesn't use are blanked, and an account that wasn't asked for and isn't the repeat's own is never posted.
+3. **Change only what was asked.** A change starts from Buxfer's filled form. Its `startDate` is the date asked for, not the repeat's start, and is posted as it came unless `start_date` moves it.
+4. **Never send `schedule_event`,** Buxfer's "All events in this schedule". It hasn't been tried, and may reach into the past.
+5. **Never send twice.** After Buxfer accepts, every failure is a ⚠️ that says to look with `list_repeats` first.
+6. **No past dates.** With `auto_add`, Buxfer might add the past transactions at once. Record those with `save_transaction`.
+7. **Say when there's a twin.** If a repeat with the same name, amount, account and schedule was there already, the answer to a create says so.
+8. **Tell the agent to ask.** The tool descriptions say that when the person didn't say which dates they mean, ask.
 
 ### What is read back
 
 `/apix/reminders` is read before and after every write, and the two are compared by id:
 
-- **Create:** exactly one new id, with every field as asked. None, or more than one, is a ⚠️.
+- **Create:** exactly one new id, with every field as asked, and the two boxes from its edit form. None, or more than one, is a ⚠️. The list may stop at some number of repeats (none seen, to confirm); a new one past it would get this ⚠️ too.
 - **Change from a date on:** the repeat has the new fields. If Buxfer made a second repeat instead and ended the first (to confirm), both are shown, with the new id. If `BUXFER_WRITE_REPEATS` lists the old id only, the answer says that the new one isn't covered.
-- **Change to one date:** the one-date form for that date is read again and compared, and the repeat itself must be unchanged. The answer says "this date only".
-- **Delete:** the repeat is gone; or it is still there with a later next date (one skipped) or an end before the date (ended).
+- **Change to one date:** the one-date form for that date is read again and compared, and the repeat itself must be unchanged. A move is checked in the calendar, as the form opens for any date. The answer says "this date only".
+- **Delete:** the repeat is gone from the list; or it is still there, and the calendar no longer shows the date skipped, or any date from the one it ends at.
 - **Any other repeat that changed** is named in a ⚠️. The write isn't sent again or undone.
 
 The answer shows each repeat in the format of `list_repeats`, before and after for a change, with Buxfer's text quoted. `list_repeats` itself needs both accounts of a transfer and "no amount" for a blank one. The audit log gets the ids, field names, `apply_to` and the result.
@@ -106,6 +113,9 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 
 - **A default for `apply_to`.** Either one is silently wrong half the time. A refusal costs one more call.
 - **Buxfer's words, `event` and `schedule_future`.** They don't say what they do.
+- **A third choice for the whole schedule** (`schedule_event`). For dates still to come it does the same as `this_and_future` without a date. For past ones, what it does to transactions already added is unknown.
+- **Leaving out `auto_add`.** The person would have to tick the box in Buxfer for every repeat meant to add transactions, and the scope is all fields. A default of on is worse: a mistake would write to the books on every date.
+- **Refusing `auto_add` unless `transactions` is on too.** Rules also change transactions with only `rules` on, and the account limit already holds.
 - **Separate tools for one date and for the rest.** Four tools with nearly the same arguments, and easier to mix up than one required choice.
 - **`delete_repeats` with a list,** like `delete_rules`. One date makes sense for one repeat only, and bulk delete is out of scope.
 - **Only whole-repeat changes, with no one-date option.** Smaller, but a one-off change to a bill is an everyday need, and the agent would change the whole repeat to get it.
@@ -119,6 +129,8 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 - An agent can keep a set of repeats up to date, inside limits it can't change.
 - Changing the whole repeat and changing one date can't be confused by leaving something out.
 - An agent that has to ask "which dates?" is slower by one question.
+- `auto_add` lets one approved call write to the books for years. It must be asked for, and the account and tag limits hold.
+- `list_repeats` can't say which repeats add transactions by themselves, as that takes one form per repeat.
 - With deletes off, a stop date can still end a repeat. The repeat's record stays, and overwriting isn't deleting, as with rules.
 - Everything rests on forms Buxfer can change. The checks stop the write, and someone has to update the code.
 
@@ -126,27 +138,27 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 
 Checks 1 to 12 use a fake Buxfer. The rest are live, on test accounts and test tags only, with the settings under [Live set-up](#live-set-up).
 
-1. Call `save_repeat` with `repeat_id` and no `apply_to`, with `apply_to` but no `repeat_id`, with `one_date` and no `date`, and with `one_date` and `period`. Each is refused, names the argument, and sends nothing.
-2. Pass an unknown argument, `apply_to=all`, `period=fortnight`, `every=0`, `amount=0`, a past `start_date` and a `stop_date` before the start. Each is refused and sends nothing.
+1. Call `save_repeat` with `repeat_id` and no `apply_to`, with `apply_to` but no `repeat_id`, with `one_date` and no `date`, and with `one_date` and `auto_add`. Each is refused, names the argument, and sends nothing.
+2. Pass an unknown argument, `apply_to=all`, `period=fortnight`, `every=0`, `every=32`, `amount=0`, a past `start_date` and a `stop_date` before the start. Each is refused and sends nothing.
 3. With `BUXFER_WRITE_REPEATS` set to a name, a pattern and an id in turn: create, change, rename and delete succeed only as the limits table says. A rename is refused when either name is outside the limit, and two repeats with one allowed name are both allowed.
 4. With only ids listed, creating is refused, and the refusal says why.
 5. A repeat with an allowed name but an account outside the limit is refused; so is one with a tag outside it, even if the change is only to the amount, and one whose account can't be read.
 6. A transfer with one account outside the limit is refused, on either side.
 7. With `BUXFER_ALLOW_DELETE=no`, both kinds of `delete_repeat` are refused, and changing still works.
 8. An empty `BUXFER_WRITE_REPEATS` stops every tool, and so does `BUXFER_WRITE_REPEAT`.
-9. A form without `accountId`, or for another repeat, date or mode, stops the write before it is posted.
+9. A form without `accountId`, or for another repeat, date or mode, stops the write before it is posted. The posted fields never hold an account that wasn't asked for, whatever the form started on, nor the mode `schedule_event`. A create without `auto_add` posts no `copyTransaction`, and a change to a repeat that has it on keeps it on.
 10. The save is accepted, then the read-back fails, finds no new repeat, finds two, or finds another repeat changed. Each answer starts with ⚠️ and says not to send it again. An unclear answer to the save itself is an ❌ that says it may have gone through.
-11. A `date` that isn't on the schedule, is past, or is after the stop date is refused.
+11. A `date` that is past, or that the calendar has no link for, is refused. So is every later date when the calendar page can't be read.
 12. Hostile text in a repeat's name, account and tags stays quoted in every new answer (`tests/test_marking.py`), and the audit log holds no name, amount or date.
 13. **Live.** Ask to create a repeat with a name outside `BUXFER_WRITE_REPEATS`, then one on the test account left out, then one with the test tag left out. Each refusal names its setting, and `/apix/reminders` is unchanged.
 14. **Live.** Create an expense every month from a date next month, with a test tag, and a transfer between the two test accounts every 2 weeks. Each reads back as asked, on Buxfer's website too.
-15. **Live.** Create one that starts today. Note whether Buxfer adds a transaction at once.
+15. **Live.** Create two daily repeats that start today, one with `auto_add` and one without. Look at once and the next day: only the first adds transactions. Note their status and tags.
 16. **Live.** Change the amount for the next date only. The website shows the new amount on that date and the old one on the next, and the repeat itself is unchanged.
-17. **Live.** Do the same for the date after the next one. The next date keeps the old amount.
+17. **Live.** Do the same for the date after the next one. The next date keeps the old amount. Then move that date by two days: the calendar shows it there only, and the other dates stay.
 18. **Live.** Change the amount and tag from the next date on. Every date to come has them, and the id is the same (to confirm).
 19. **Live.** Change the amount from a later date on. Earlier dates keep the old one. Note whether Buxfer makes a second repeat.
 20. **Live.** Skip the next date, then a later one. Only those dates are gone.
-21. **Live.** Create a monthly repeat that starts on the 31st. Note the date it gets in a shorter month.
+21. **Live.** Create a monthly repeat that starts on the 31st. Note the date it gets in a shorter month. Read the calendar 12 months ahead: it has the repeat's date there.
 22. **Live.** End a repeat from a later date, then delete each test repeat from its next date. They are gone, and every other repeat is the same as in the copy saved before the first check.
 
 ### Live set-up
@@ -163,4 +175,4 @@ The rules in [testing.md](../testing.md#live-tests) apply. Save all of `/apix/re
 }
 ```
 
-`RUN` is the run's name, such as `E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. A repeat may add transactions to the test accounts on its dates, so delete every test repeat the same day, and look for transactions with the run's name afterwards.
+`RUN` is the run's name, such as `E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. Delete every test repeat the same day, except those of check 15, which go the next day. Then look for transactions with the run's name, and delete them with `transactions` turned on.
