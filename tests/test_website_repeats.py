@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, write_policy
+from buxfer_mcp import apix, credentials, tools, write_policy
 
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
@@ -92,7 +92,7 @@ class Site:
         return [d for part in self.parts.get(i, ()) for d in part if d == month_on(offset)]
 
     def fields_html(self, fields, boxes=(), ticked=()):
-        return ("".join(f'<input name="{k}" value="{escape(str(v))}">' for k, v in fields.items())
+        return ("".join(f'<input type="hidden" name="{k}" value="{escape(str(v))}">' for k, v in fields.items())
                 + "".join(f'<input type="checkbox" name="{b}" value="on"{" checked" if b in ticked else ""}>' for b in boxes))
 
     def page(self, action, fields, boxes=(), ticked=(), extra=""):
@@ -284,7 +284,7 @@ def test_create_stops_when_the_form_is_not_as_expected(form):
 
 
 def test_create_stops_without_the_check_boxes_or_our_choice():
-    for old, new in (("copyTransaction", "autoAdd"), ('<input name="periodUnit" value="2">',
+    for old, new in (("copyTransaction", "autoAdd"), ('<input type="hidden" name="periodUnit" value="2">',
                                                       '<select name="periodUnit"><option value="monthly">Month</option></select>')):
         site = Site()
         real = site.answer
@@ -609,6 +609,57 @@ def test_a_repeat_with_one_date_left_can_be_deleted():
     assert site.posts[0][1]["editMode"] == "event" and "5" not in site.repeats
 
 
+DROPDOWN = ('<div class="UIPopup UIDropdown"><div><input type="hidden" name="editMode" value="event"></div>'
+            '<div class="dropdownOption realOption" value="this_and_later"><div class="optionValue">x</div></div></div>')
+
+
+@pytest.mark.parametrize("control", [
+    None, DROPDOWN, '<select name="editMode"><option value="event" selected>x</option><option value="later">y</option></select>',
+    '<input type="hidden" name="editMode" value="event"><input type="radio" name="editMode" value="later">'])
+def test_a_choice_that_changed_never_becomes_a_skip(control):
+    """Only a form without any choice means that one date is left."""
+    site = Site(repeat())
+    site.modes = ("event", "this_and_later")
+    if control:
+        real = site.page
+        site.page = lambda action, fields, extra="", **k: real(action, fields, extra=control if extra else "", **k)
+    text, is_error = site.remove()
+    assert is_error and "choice of dates" in text and site.posts == [], text
+
+
+def test_a_form_that_wrongly_says_one_date_is_left_stops_after_it(log):
+    site = Site(repeat())
+    real = site.answer
+
+    def answer(method, path, query, form):
+        if path == "/reminder/delete":
+            return site.page("/w/reminder/delete", {"id": "5", "eventDate": str(NEXT), "editMode": "event"})
+        return real(method, path, query, form)
+    site.answer = answer
+    text, _ = site.remove()
+    assert text.startswith("⚠️") and "follows it" in text and len(site.posts) == 1 and log()[0]["result"] == "check"
+
+
+@pytest.mark.parametrize("unit, size, days, follows", [
+    ("day", 1, 1, True), ("day", 1, 2, False), ("week", 2, 14, True), ("week", 2, 28, False), ("month", 1, 31, True),
+    ("month", 1, 59, False), ("year", 1, 366, True), ("year", 1, 730, False), ("other", 1, 900, True)])
+def test_dates_without_a_gap(unit, size, days, follows):
+    r = {"periodUnit": unit, "periodSize": size}
+    assert tools.repeats.is_next_in_run(r, TODAY, TODAY + datetime.timedelta(days=days)) is follows
+
+
+def test_a_delete_that_was_never_sent_is_not_logged(log):
+    site = Site(repeat())
+    site.form = {"id": "7"}
+    assert site.remove()[1] and log() == []
+
+
+def test_the_calendar_is_read_to_the_end_only_once():
+    site = in_parts(3, 5, 7)
+    assert site.remove(date=str(LATER))[0].startswith("🗑️ Ended")
+    assert len(site.posts) == 4 and site.requests.count("/reminders") < 40
+
+
 def test_skipping_the_last_date_before_a_stop_date():
     site = Site(repeat(stopDate=str(LAST)))
     assert site.remove(apply_to="one_date", date=str(LAST))[0].startswith("🗑️ Skipped") and left(site) == [NEXT, LATER]
@@ -655,6 +706,7 @@ def test_the_limits_hold_for_a_part_the_list_does_not_show(monkeypatch, setting,
     site.part_fields = fields
     text, _ = site.remove(date=str(LATER))  # the first part may go, the next may not
     assert text.startswith("⚠️ Deleted only in part") and len(site.posts) == 1 and month_on(4) in left(site)
+    assert ("call delete_repeat again" in text) == (setting not in text)  # a limit would refuse it again
     site = in_parts(3)
     assert site.remove(date=str(LATER))[0].startswith("🗑️ Ended")
 

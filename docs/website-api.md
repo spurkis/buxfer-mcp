@@ -155,7 +155,7 @@ The search box and the advanced search both load the transaction list, and `/api
   - A repeat that starts today keeps today as its `startDate`, and its `nextExecution` is the date after.
 - **Skipping a later date splits a repeat into parts under the same id.** `/apix/reminders` shows only the current part: its `stopDate` is the day before the skipped date (or the part's only date, if it has one), while the calendar carries on after the gap. `schedule_future` acts only on the part that has its date. Once the current part is deleted, the list shows the next one. So a tool must look in the calendar, and delete each part.
 - **The delete form's choices depend on the date.** On the first date of a part they are `event` and `schedule_future` (labelled "All events in this schedule"). When it's the part's only date there are none, just a hidden `editMode` of `event`.
-- **To confirm:** that the edit form, opened for a date in another part, has that part's name, accounts and tags. The server checks the limits against it.
+- **To confirm:** that the edit form, opened for a date in another part, has that part's name, accounts and tags. The server checks the limits against it, so this must be settled before a release.
 
 ## Budgets (website)
 

@@ -176,6 +176,7 @@ class _FormParser(HTMLParser):
         self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
         self.options, self._option = {}, None  # select name -> [(value, label)]
         self.boxes, self.ticked = {}, set()  # check box name -> the value it posts when ticked; those ticked
+        self.kinds = {}  # field name -> the kinds of control that have it
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -189,6 +190,7 @@ class _FormParser(HTMLParser):
         name = a.get("name")
         if tag == "input" and name:
             kind = (a.get("type") or "text").lower()
+            self.kinds.setdefault(name, set()).add(kind)
             if kind == "checkbox":
                 self.boxes[name] = a.get("value", "on")
                 if "checked" in a:
@@ -203,6 +205,7 @@ class _FormParser(HTMLParser):
             self.fields[name] = ""
         elif tag == "select" and name:
             self._select = name
+            self.kinds.setdefault(name, set()).add("select")
             self.fields.setdefault(name, "")
         elif tag == "option" and self._select:
             if "selected" in a or not self.fields.get(self._select):
@@ -261,6 +264,17 @@ def parse_form_options(html):
         if name and found:
             options[name] = found
     return options
+
+
+def is_fixed(html, name):
+    """Whether a form gives this field without a choice: hidden inputs only, and none inside one of Buxfer's own
+    dropdowns, which keep their choice in a hidden input too."""
+    html = html if isinstance(html, str) else ""
+    p = _FormParser()
+    p.feed(html)
+    dropdowns = [m.start() for m in _DROPDOWN_RE.finditer(html)] + [len(html)]
+    inside = any(re.search(rf'name="{re.escape(name)}"', html[a:b]) for a, b in zip(dropdowns, dropdowns[1:]))
+    return p.kinds.get(name) == {"hidden"} and not inside
 
 
 def _site_headers(cookie):

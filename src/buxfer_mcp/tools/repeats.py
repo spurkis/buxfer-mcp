@@ -436,25 +436,50 @@ async def check_part_limits(r, date):
     sides = SIDES[1:] if type_of(part) == "transfer" else SIDES[:1]
     await check_limits({**part, **{f"{s}Id": fields[f"{s}Id"] for s in sides}})
 
-async def post_delete(repeat_id, date, raw, apply_to, look):
+async def post_delete(r, date, raw, apply_to, look):
     """Get Buxfer's delete form for a date, check it and post it. raw: the date for the form's address, or "" for the
-    next date, which Buxfer starts on."""
+    next date, which Buxfer starts on. Returns whether the form said that this is the last date of its part."""
+    repeat_id = str(r.get("id"))
     token, action, fields, html = await apix.get_form_page("/reminder/delete", {"id": repeat_id, **({"eventDate": raw} if raw else {})})
     check_action(action, DELETE_ACTION)
     if str(fields.get("id")) != repeat_id or apix.parse_day(fields.get("eventDate")) != date:
         raise apix.BuxferError("Buxfer's delete form is for a different repeating transaction or date; nothing was changed")
-    mode, offered = MODES[apply_to], {m for m in (*MODES.values(), "schedule_event") if f'value="{m}"' in html}
-    if offered == {"event"} and fields.get("editMode") == "event":
-        mode = "event"  # the last date of its part: Buxfer gives no choice, and this date is all there is to delete
-    if "editMode" not in fields or mode not in offered:
+    # On the last date of a part Buxfer gives no choice, only a hidden "event": that date is all there is to delete.
+    # A form that has a choice, but not ours, has changed: "event" would then skip a single date
+    only_date = fields.get("editMode") == "event" and apix.is_fixed(html, "editMode")
+    mode = "event" if only_date else MODES[apply_to]
+    if "editMode" not in fields or f'value="{mode}"' not in html:
         raise apix.BuxferError("Buxfer's delete form doesn't have the choice of dates we expect; nothing was changed")
+    audit.write([repeat_id], before={repeat_id: details(r)}, action="delete", apply_to=apply_to)
     await send(action, token, {**fields, "editMode": mode}, look)
+    return only_date
 
-async def read_left(repeat_id, date, following, last):
-    """(all repeats, this one or None, its dates in the calendar) after a delete."""
+UNIT_DAYS = {"day": 1, "week": 7, "month": 30.4, "year": 365.25}
+
+def is_next_in_run(r, date, later):
+    """Whether a later date follows this one without a gap: less than one and a half periods on. Unknown counts as yes."""
+    try:
+        return (later - date).days < 1.5 * UNIT_DAYS[r.get("periodUnit")] * int(r.get("periodSize") or 1)
+    except (KeyError, TypeError, ValueError):
+        return True
+
+async def read_left(repeat_id, date, following, last, apply_to):
+    """(all repeats, this one or None, its dates in the calendar) after a delete. When nothing from the date on should
+    be left, the first such date is enough, so reading stops there."""
     after = await apix.fetch_items("reminders")
     now = by_id(after).get(repeat_id)
-    return after, now, set(await calendar_dates(repeat_id, following, last)) if now else set()
+    if not now:
+        return after, None, set()
+    if apply_to == "one_date":
+        return after, now, set(await calendar_dates(repeat_id, following, last))
+    left = set()
+    if first_left(now, left, date):
+        return after, now, left
+    for offset in range(max(0, months_to(following)), MONTHS_AHEAD + 1):
+        left |= {d for d in await apix.fetch_repeat_dates(repeat_id, offset) if d >= following}
+        if first_left(now, left, date):
+            break
+    return after, now, left
 
 def first_left(now, left, date):
     """The first date from this one on that Buxfer still has, or None."""
@@ -473,21 +498,20 @@ async def website_delete_repeat(repeat_id, apply_to, date):
 
     look = f"Look for repeat {repeat_id} with list_repeats, and at its dates in Buxfer's calendar, first."
     target, raw = date, dates[date] if date != following else ""
-    if apply_to == "this_and_future":
-        last = MONTHS_AHEAD  # any part left after a gap must be found
     now, rest, posted = old, None, 0
     try:
         while True:
             if posted:  # the next part, which may not be like the first
                 await check_limits(now)
                 await check_part_limits(now, target)
-            audit.write([repeat_id], before={repeat_id: details(old)}, action="delete", apply_to=apply_to)
-            await post_delete(repeat_id, target, raw, apply_to, look)
+            only_date = await post_delete(old, target, raw, apply_to, look)
             posted, rest = posted + 1, None
-            after, now, left = await read_left(repeat_id, date, following, last)
+            after, now, left = await read_left(repeat_id, date, following, last, apply_to)
             found = first_left(now, left, date) if apply_to == "this_and_future" else None
             if not found or found <= target:
                 break
+            if only_date and is_next_in_run(old, target, found):
+                raise Problem(f"Buxfer's form had {target} as the last date, but {found} follows it.")
             rest = target = found
             raw = found.isoformat()
             if posted == MAX_PARTS:
@@ -527,10 +551,12 @@ def part_deleted(error, date, rest, old, look):
     needs another call, which starts at the date that's left."""
     audit.done(matches=False)
     text, rows = explain(error)
+    how = (f"{look} To delete the rest, call delete_repeat again with apply_to=this_and_future and date={rest}."
+           if not isinstance(error, write_policy.PolicyError) else
+           "The rest can't be deleted here unless the person changes that limit. They can also delete it in Buxfer.")
     return answer(f"⚠️ Deleted only in part. Dates from {date} on are gone, but not the ones from {rest} on: a date "
                   f"skipped earlier splits a repeating transaction into parts, and a later part couldn't be deleted: "
-                  f"{text}\n\n{look} To delete the rest, call delete_repeat again with apply_to=this_and_future and "
-                  f"date={rest}.", ["Before:", format_repeat(old), *rows])
+                  f"{text}\n\n{how}", ["Before:", format_repeat(old), *rows])
 
 def what_is_wrong(apply_to, date, following, old, now, dates, left):
     """Why a delete didn't read back as asked, or "". dates, left: the calendar's dates before (None when it wasn't
