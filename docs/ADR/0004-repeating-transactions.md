@@ -1,6 +1,6 @@
 # 0004: Tools that change repeating transactions
 
-Status: Accepted, 2026-12-25
+Status: Accepted, 2026-12-25. Amended the same day, after live probes: see [What the probes changed](#what-the-probes-changed).
 
 ## Context
 
@@ -34,7 +34,7 @@ Without `repeat_id` it creates; with it, it changes only the fields given.
 | `amount` | number, more than 0 | required to create |
 | `transaction_type` | `expense` (default), `income`, `refund`, `transfer` | |
 | `account_id`, `account_name`, `from_account_id`, `to_account_id` | text | as in `save_transaction` |
-| `tags` | list | full names of existing tags; replaces the tags, and an empty list changes nothing |
+| `tags` | list | full names of existing tags; replaces the tags on every date, earlier ones included, and an empty list changes nothing |
 | `period` | `day`, `week`, `month`, `year` | required to create |
 | `every` | whole number, 1 to 31 | every 2 weeks is `period=week`, `every=2`. Left out when creating: 1 |
 | `start_date` | YYYY-MM-DD, today or later | the first date. Required to create. In a change, the date to move to: that one date, or that date and the schedule after it |
@@ -42,7 +42,7 @@ Without `repeat_id` it creates; with it, it changes only the fields given.
 | `auto_add` | true or false | whether Buxfer adds the transaction by itself on each date. Left out when creating: **true**, unlike Buxfer's form. `false` makes a reminder only |
 | `email_alert` | true or false | whether Buxfer emails the person on each date. Left out when creating: false |
 
-- `period`, `every`, `stop_date`, `auto_add` and `email_alert` belong to the whole repeat, so they are refused with `one_date`.
+- `period`, `every`, `stop_date`, `auto_add`, `email_alert` and `tags` belong to the whole repeat, so they are refused with `one_date`.
 - **A new repeat adds its transactions** unless `auto_add=false`, and the tool's description says so. Every answer says whether the repeat adds transactions by itself. A change never turns it on or off unless asked. `/apix/reminders` doesn't show this or the alert, so both are read from the edit form, and a change posts them back as they were.
 - Buxfer's repeats have no memo, URL or status, so there are no arguments for them.
 
@@ -101,8 +101,8 @@ Every check passes before the form is posted, and for a change both the repeat a
 `/apix/reminders` is read before and after every write, and the two are compared by id:
 
 - **Create:** exactly one new id, with every field as asked, and the two boxes from its edit form. None, or more than one, is a ⚠️. The list may stop at some number of repeats (none seen, to confirm); a new one past it would get this ⚠️ too.
-- **Change from a date on:** the repeat has the new fields. If Buxfer made a second repeat instead and ended the first (to confirm), both are shown, with the new id. If `BUXFER_WRITE_REPEATS` lists the old id only, the answer says that the new one isn't covered.
-- **Change to one date:** the one-date form for that date is read again and compared, and the repeat itself must be unchanged. A move is checked in the calendar, as the form opens for any date. The answer says "this date only".
+- **Change from a date on:** the edit form of each part changed is read again and compared, and so is one for a date about 12 months ahead, in case a part was missed. The date before the first one changed must be as it was, tags aside. The id stays the same.
+- **Change to one date:** the form for that date is read again and compared, and the date next to it must be as it was. The calendar must show the same dates, but for the one moved. The answer says that only this date changed.
 - **Delete:** the repeat is gone from the list; or it is still there, and the calendar no longer shows the date skipped, or any date from the one it ends at.
 - **Any other repeat that changed** is named in a ⚠️. The write isn't sent again or undone.
 
@@ -112,6 +112,18 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 
 1. **Limit, create and delete:** `BUXFER_WRITE_REPEATS`, `save_repeat` for new ones, `delete_repeat`, and the `list_repeats` fixes. Delete comes with create so that live tests can clean up.
 2. **Change:** `repeat_id`, `apply_to` and `date` in `save_repeat`. Before writing it, dev has the to-confirm checks run on a throwaway test repeat, and corrects this design's guesses in `website-api.md`.
+
+### What the probes changed
+
+Live probes on test repeats, 2026-12-25, answered most of what was to confirm. The facts are in [website-api.md](../website-api.md#repeating-transactions-website).
+
+- **A repeat comes in parts,** all under one id. Skipping or changing one date, or changing the dates from a later one on, splits it. A save or a delete reaches only the part that has its date, so `this_and_future` sends one for each part, at most 12 per call. Every part is checked against the limits before the first save. If a later part fails, the answer says from which date to call again; parts that are already as asked aren't sent again.
+- **Tags are shared by all parts.** One date can't have its own, so `tags` is refused with `one_date`. From a later date on, they change on the earlier dates too, and the answer says so. So new tags need every part inside the limits, whichever dates the change is for, and are refused while a limit is set and there are more than 12 parts.
+- **A date that is a part of its own can't be changed again here.** That is one already changed by itself, the only one left, or one between two such dates. Buxfer has only its `schedule_event` form for it, which this server doesn't send (safeguard 4). `one_date` refuses it. `this_and_future` changes the rest and names the dates it left. `delete_repeat` works on it.
+- **`period`, `every`, `start_date` and `stop_date` are refused when later dates are in another part,** as only one part would change.
+- **What lies more than 12 months ahead can't be seen,** as the calendar isn't read further. A date skipped or changed by itself out there starts a part that the server doesn't know of: it isn't changed, and new tags reach it without a check against the limits. When a repeat has an end, the answer says how far it looked. Moving or removing an end is refused when it's too near the edge to tell whether dates follow.
+- **A move stays between the neighbouring dates,** at both ends for one date, and after the date before it for a date and all later ones.
+- **The calendar must be readable for every change,** the next date's too: it shows the parts.
 
 ## Rejected
 
@@ -132,6 +144,7 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 ## Consequences
 
 - An agent can keep a set of repeats up to date, inside limits it can't change.
+- Correcting the same date twice, or changing one of its dates and then the date between two such ones, has to be done in Buxfer until its `schedule_event` form has been tried.
 - Changing the whole repeat and changing one date can't be confused by leaving something out.
 - An agent that has to ask "which dates?" is slower by one question.
 - `auto_add` lets one approved call write to the books for years. The app's approval, the answer and the repeat, account and tag limits are what guard it.
@@ -143,7 +156,7 @@ The answer shows each repeat in the format of `list_repeats`, before and after f
 
 Checks 1 to 12 use a fake Buxfer. The rest are live, on test accounts and test tags only, with the settings under [Live set-up](#live-set-up).
 
-1. Call `save_repeat` with `repeat_id` and no `apply_to`, with `apply_to` but no `repeat_id`, with `one_date` and no `date`, and with `one_date` and `auto_add`. Each is refused, names the argument, and sends nothing.
+1. Call `save_repeat` with `repeat_id` and no `apply_to`, with `apply_to` but no `repeat_id`, with `one_date` and no `date`, and with `one_date` and `auto_add` or `tags`. Each is refused, names the argument, and sends nothing.
 2. Pass an unknown argument, `apply_to=all`, `period=fortnight`, `every=0`, `every=32`, `amount=0`, a past `start_date` and a `stop_date` before the start. Each is refused and sends nothing.
 3. With `BUXFER_WRITE_REPEATS` set to a name, a pattern and an id in turn: create, change, rename and delete succeed only as the limits table says. A rename is refused when either name is outside the limit, and two repeats with one allowed name are both allowed.
 4. With only ids listed, creating is refused, and the refusal says why.
@@ -159,9 +172,9 @@ Checks 1 to 12 use a fake Buxfer. The rest are live, on test accounts and test t
 14. **Live.** Create an expense every month from a date next month, with a test tag, and a transfer between the two test accounts every 2 weeks. Each reads back as asked, on Buxfer's website too.
 15. **Live.** Create two daily repeats that start today, one without giving `auto_add` and one with `auto_add=false`. Look at once and the next day: only the first adds transactions. Note their status and tags. Then change one's amount with `save_transaction`: the repeat and its later dates keep the old amount. Change the repeat's amount from the next date on, then delete the repeat: the transactions already added stay as they were.
 16. **Live.** Change the amount for the next date only. The website shows the new amount on that date and the old one on the next, and the repeat itself is unchanged.
-17. **Live.** Do the same for the date after the next one. The next date keeps the old amount. Then move that date by two days: the calendar shows it there only, and the other dates stay.
-18. **Live.** Change the amount and tag from the next date on. Every date to come has them, and the id is the same (to confirm).
-19. **Live.** Change the amount from a later date on. Earlier dates keep the old one. Note whether Buxfer makes a second repeat.
+17. **Live.** Do the same for the date after the next one. The next date keeps the old amount. Then move another date by two days: the calendar shows it there only, and the other dates stay. Change the first one again: it's refused.
+18. **Live.** Change the amount and tag from the next date on. Every date to come has them, and the id is the same. Then change the tag from a later date on: the earlier dates have it too, and the answer says so.
+19. **Live.** Change the amount from a later date on. Earlier dates keep the old one. Skip a date, change another by itself, and change the amount from the next date on: every date has it but the one changed by itself, which the answer names.
 20. **Live.** Skip the next date, then a later one. Only those dates are gone.
 21. **Live.** Create a monthly repeat that starts on the 31st. Note the date it gets in a shorter month. Read the calendar 12 months ahead: it has the repeat's date there.
 22. **Live.** End a repeat from a later date, then delete each test repeat from its next date. They are gone, and every other repeat is the same as in the copy saved before the first check.
