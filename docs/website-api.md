@@ -140,7 +140,7 @@ The search box and the advanced search both load the transaction list, and `/api
   - `periodUnit` posts as `0` day, `1` week, `2` month, `3` year, `fortnight` (stored as every 2 weeks), `custom` (with `customPeriodUnit`, 0 to 3 as above, and `periodSize`, 1 to 31) or `never`.
   - **`accountId`, `fromAccountId` and `toAccountId` each default to a live account**, so a tool must always set all three. The new id is not returned: compare `/apix/reminders` before and after.
 - The transaction Add form takes the same repeat fields (`periodUnit`, `periodSize`, `stopDate`); a future-dated add then creates only a repeat, **and its `tagNames` were dropped**. Use the repeat form instead.
-- Edit: `GET /reminder/edit?id=&eventDate=&editMode=` (`event` for one date, `schedule_future` for this and later ones) returns the filled form with `reminderId`, `eventId`, `eventDate` and `editMode`; post it to `/w/reminder/save`. Amount, account, tags, period and description all change. A third mode, `schedule_event` ("All events in this schedule"), was seen but not tried.
+- Edit: `GET /reminder/edit?id=&eventDate=&editMode=` (`event` for one date, `schedule_future` for this and later ones) returns the filled form with `reminderId`, `eventId`, `eventDate` and `editMode`; post it to `/w/reminder/save`. Amount, account, tags, period and description all change. The id stays the same. A third mode, `schedule_event` ("All events in this schedule"), was seen but not tried.
   - `startDate` on the form is the date asked for, such as `15 Jun 2025`; only with `schedule_event` is it the repeat's real start. The `event` form labels it "Due date", and has no `periodSize` or `customPeriodUnit`.
   - **A date that isn't on the schedule gets a form too**, with no error, so a tool must check the date itself. Without `eventDate` and `editMode` the answer is Buxfer's generic error; with only `eventDate`, a page to choose the mode.
 - Delete: `GET /reminder/delete?id=` (confirm), then `POST /w/reminder/delete?__mode=async` with `id`, `editMode` and `eventDate`. `event` skips one date (the start moves on); `schedule_future` from the first date deletes it. It can't be undone. The confirm form has `id`, `eventDate` (the next date when not given) and the `editMode` choice, on `event`; its third choice, `schedule_event`, wasn't tried.
@@ -150,12 +150,27 @@ The search box and the advanced search both load the transaction list, and `/api
 - **Seen live on test accounts, 2026-12-25:**
   - The replies to the save and the delete are JSON with `status` `OK`, the page being their `html`. The calendar's links are in its `html` too, with `eventDate` as `YYYY-MM-DD`; it reads 12 months ahead, and the current month also shows past dates. The delete and edit forms take that `eventDate`. Both check boxes are real ones, with the value `on`.
   - `type` is a word and `transactionType` the form's code: `expense` and 3, `income` and 4, `transfer` and 6. A refund wasn't seen.
-  - A transfer has `fromAccountId`, `toAccountId`, `fromAccount` and `toAccount`, and no `accountId` or `account`. With no destination, `toAccountId` is null and `toAccount` is an account of id 0 named "None". An empty source wasn't tried.
+  - A transfer has `fromAccountId`, `toAccountId`, `fromAccount` and `toAccount`, and no `accountId` or `account`. With no destination, `toAccountId` is null and `toAccount` is an account of id 0 named "None".
   - Every 2 weeks, posted as `custom` with `customPeriodUnit` 1 and `periodSize` 2, is stored as `periodUnit` `week`, `periodSize` 2.
   - A repeat that starts today keeps today as its `startDate`, and its `nextExecution` is the date after.
 - **Skipping a later date splits a repeat into parts under the same id.** `/apix/reminders` shows only the current part: its `stopDate` is the day before the skipped date (or the part's only date, if it has one), while the calendar carries on after the gap. `schedule_future` acts only on the part that has its date. Once the current part is deleted, the list shows the next one. So a tool must look in the calendar, and delete each part.
 - **The delete form's choices depend on the date.** On the first date of a part they are `event` and `schedule_future` (labelled "All events in this schedule"). When it's the part's only date there are none, just a hidden `editMode` of `event`.
-- **To confirm:** that the edit form, opened for a date in another part, has that part's name, accounts and tags. The server checks the limits against it, so this must be settled before a release.
+- **Changing a repeat, seen live 2026-12-25:**
+  - `event` makes the date a part of its own, directly followed by the next part, and gives it a new `eventId`. For the next date, the list then shows that date as start, stop and next date. The other dates and the calendar stay as they were. Moving `startDate` moves the date in the calendar; the form then opens for the new date and gives an error for the old one.
+  - `schedule_future` from the next date changes every date up to the end of the part, without a split. From a later date it splits the repeat there: the list shows the earlier part, with its last date as `stopDate`. A part after a skipped date isn't changed, so a tool must save each part.
+  - Moving `startDate` with `schedule_future` moves the later dates too. `stopDate` is the last date, included, and a blank one brings the later dates back.
+  - **Tags belong to the whole repeat.** A change to them for one date, or from a later date on, shows on every date.
+  - The edit form for a date in a later part has that part's own name, account and amount.
+  - **A date that is alone in its part** gets the `schedule_event` form with `periodUnit` `never`, whichever mode is asked for. Saving that form wasn't tried.
+  - **The edit form leaves the current year out:** `startDate` is `28 Dec`, not `28 Dec 2026`, while `eventDate` has the full date. In the `schedule_future` form `stopDate` leaves it out too, but is a full `YYYY-MM-DD` in the `event` form. A date alone in its part has no year in either. The server always posts both with the year.
+  - Besides the fields above, both forms have `eventId`. `event` has `stopDate` and `periodUnit` as hidden fields, the date as `YYYY-MM-DD`; `schedule_future` writes it as `15 Jun 2025`. Every 2 weeks is `periodUnit` `fortnight`, `periodSize` 2 and `customPeriodUnit` 1 in the `schedule_future` form, and `periodUnit` 1 in the `event` one. A transfer's form has its source in `accountId` too, and an expense's has some other account in `toAccountId`.
+- In the list, an empty source looks like an empty target: `fromAccountId` null, with `fromAccount` an account of id 0 named "None".
+- **More on changes, seen live 2026-12-25:**
+  - Moving the dates, setting an end and removing it work from a later date too. An end that isn't one of the repeat's dates is kept as given. Moving the last date past the end works: the list's end is then the date before it.
+  - The empty side of a one-sided transfer is blank in the form, in later parts too, never some other account. With an empty source, `accountId` is blank too.
+  - `copyTransaction` belongs to a part, not to the whole repeat: turned on or off from a later date, it stays as it was before that. Both forms show it ticked when it's on, and changing one date keeps it.
+  - `periodUnit`, `periodSize` and `customPeriodUnit` in the `schedule_future` form: `custom`, 3, 2 for every 3 months; `custom`, 10, 0 for every 10 days; 1, 1, 1 for every week.
+- **To confirm:** changing the type, `isAlertEnabled` (thought to work like `copyTransaction`), and saving `schedule_event`.
 
 ## Budgets (website)
 
@@ -167,10 +182,14 @@ The search box and the advanced search both load the transaction list, and `/api
 
 ## Sync (website)
 
-- Sync All: `POST /w/sync/all/start?__mode=async`, then `POST /w/sync/all/continue`. Progress: `GET /sync/all/progress` returns `progress` with `status`, `numSyncableAccounts`, `numSyncingAccounts`, `numSyncedAccounts`, `numFailedAccounts`, `numChallengeErrors` and `numTransactions`.
-- Failed accounts: `GET /sync/all/info?syncStatus=4` lists them with the error, for example "This account requires a manual action to sync. Please sync individually." The person has to sign in to the bank in Buxfer; a tool can only list them.
-- `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`).
-- `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of about 20 accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
+Seen in 2026-12 with one Sync All, then on 2026-12-25 by reading Buxfer's page code and the two progress addresses, without starting a sync.
+
+- **Start:** `POST /w/sync/all/start?__mode=async`, then `POST /w/sync/all/continue` once, right after the start succeeds. Neither has fields of its own; the page sends what it sends with every POST (`__authToken`, `__cs`, `__referer`, `__codeVersion`, `__uid`), and which of those are required wasn't tried. There is no accounts page: the sync box is on `/dashboard`, whose script can start a sync by itself in a browser. `POST /w/sync/all/cancel` cancels one (not tried).
+- **Progress:** `GET /sync/all/progress` returns `progress` with `status` (0 inactive, 1 running, 2 completed, 3 cancelled), `numSyncableAccounts`, `numSyncingAccounts`, `numSyncedAccounts`, `numFailedAccounts`, `numChallengeErrors`, `numTransactions`, `syncEventIds` (a list of numbers), `shouldAutoStart` and `shouldDisplayProgress`. It keeps the last sync's result when none is running, with no time. It has no `authToken`. The page polls it 3 seconds after each answer until the status is 2 or 3; polling only reads, and nothing has to keep the sync going.
+- **Accounts by result:** `GET /sync/all/info?syncStatus=` returns a dialog in `html`, also after the sync is over. The page uses 1 (synced), 3 ("Need Info", the bank wants an answer) and 4 (failed). Its code names more, such as 2 wrong sign-in, 6 in progress, 7 locked and 10 expired sign-in. The table (`table.UIItemList`) has the columns Accounts and Error. One row can hold several accounts, each a link to `/account?id=`; the error is in `div.readableText`, for example "This account requires a manual action to sync. Please sync individually.", with a link to `/sync?accountId=`. Only 4 was read.
+- **One account:** `/sync?accountId=` wasn't opened, as it may start a sync. A tool must not follow it.
+- `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`). The number with `canSync` matched `numSyncableAccounts`. `lastSynced` is `YYYY-MM-DD HH:MM:SS` with no time zone, null for accounts that can't sync, and doesn't move for ones that fail.
+- `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of many accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
 
 ## Membership (website, read only)
 
