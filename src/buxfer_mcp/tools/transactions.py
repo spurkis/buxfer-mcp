@@ -229,9 +229,6 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
-# One save at a time: two at once with the same description could each find the other's transaction
-SAVING = asyncio.Lock()
-
 async def website_set_transaction(a):
     """Create or change a transaction on the website. a: the tool's arguments."""
     tid = a["transaction_id"]
@@ -423,7 +420,7 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
     try:
         if credentials.get_session():
             try:
-                async with SAVING:
+                async with writes.SAVING:
                     return with_source(await website_set_transaction(a), "website")
             except apix.SessionError as e:
                 if not credentials.get_token():

@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 import buxfer_mcp
-from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools
+from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools, writes
 
 from test_after_sending import Buxfer
 from test_website_deletes import Site as DeleteSite, txn
@@ -473,11 +473,11 @@ class TestSave:
             return await asyncio.wait_for(asyncio.gather(
                 tools.transactions.save_transaction(**save), tools.transactions.save_transaction(**save),
                 tools.transactions.list_transactions()), 5)
-        with patch.object(tools.transactions, "SAVING", asyncio.Lock()), \
+        with patch.object(writes, "SAVING", asyncio.Lock()), \
              patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
              patch.object(credentials, "get_session", return_value="s=1"):
             first, _, listed = run(go())
-            assert not tools.transactions.SAVING.locked() and not pacing.gate._lock.locked()
+            assert not writes.SAVING.locked() and not pacing.gate._lock.locked()
         assert "may or may not have gone through" in first and not listed.startswith("❌")
         assert site.posts == 2  # one each
 
@@ -551,7 +551,8 @@ def busy_transport(sent, status=429, wait="300"):
     ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
     ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
     ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),
-    ("delete_rules", {"rule_ids": "7"}), ("sign_in", {}),
+    ("delete_rules", {"rule_ids": "7"}), ("sign_in", {}), ("delete_repeat", {"repeat_id": "7", "apply_to": "this_and_future"}),
+    ("save_repeat", {"description": "x", "amount": 1, "period": "month", "start_date": "2999-01-01", "account_id": "11"}),
     ("upload_statement", {"account_id": "11", "content": "x", "file_name": "a.ofx"}),
 ])
 @pytest.mark.usefixtures("allow_writes")

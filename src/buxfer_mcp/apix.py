@@ -3,7 +3,9 @@
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
+import datetime
 import re
+import urllib.parse
 from html import unescape
 from html.parser import HTMLParser
 
@@ -173,6 +175,7 @@ class _FormParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
         self.options, self._option = {}, None  # select name -> [(value, label)]
+        self.boxes = {}  # check box name -> the value it posts when ticked
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -186,6 +189,8 @@ class _FormParser(HTMLParser):
         name = a.get("name")
         if tag == "input" and name:
             kind = (a.get("type") or "text").lower()
+            if kind == "checkbox":
+                self.boxes[name] = a.get("value", "on")
             if kind in ("checkbox", "radio"):
                 if "checked" in a:
                     self.fields[name] = a.get("value", "on")
@@ -223,6 +228,13 @@ def parse_form(html):
     p = _FormParser()
     p.feed(html if isinstance(html, str) else "")
     return p.action, p.fields
+
+
+def parse_boxes(html):
+    """{name: value when ticked} of the check boxes in the first form. A form's fields hold only the ticked ones."""
+    p = _FormParser()
+    p.feed(html if isinstance(html, str) else "")
+    return p.boxes
 
 
 _DROPDOWN_RE = re.compile(r'<div (?:name="([^"]+)" )?[^>]*class="[^"]*UIDropdown')
@@ -342,6 +354,57 @@ async def post_for_form(path, token, data):
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
     return body.get("authToken") or token, action, fields
+
+
+# === Repeating transactions: the calendar page. See docs/website-api.md, "Repeating transactions". ===
+
+def parse_day(text):
+    """A date as Buxfer's lists, links and forms write it ('2025-06-15', '15 Jun 2025'), or None."""
+    text = str(text or "").strip()
+    if re.fullmatch(r"\d{4}-\d\d-\d\d[T ][\d:.]+Z?", text):
+        text = text[:10]
+    for fmt in ("%Y-%m-%d", "%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+class _LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        self.links += [v for k, v in attrs if k == "href" and v]
+
+
+async def fetch_repeat_dates(repeat_id, offset):
+    """{date: the link's own eventDate} of one repeat in Buxfer's calendar, offset months from this one. Only the
+    links to /reminder?id=&eventDate= are read. An unreadable date in one stops it: taken for no date, it would look
+    skipped or deleted."""
+    body = await _site_request("GET", "/reminders", {"periodType": "month_current", "periodOffset": offset})
+    if body.get("status") != "OK":
+        raise BuxferError("Buxfer's calendar of repeating transactions returned an error", says=body.get("mesg"))
+    p = _LinkParser()
+    p.feed(body.get("html") if isinstance(body.get("html"), str) else "")
+    dates = {}
+    for link in p.links:
+        try:
+            url = urllib.parse.urlsplit(link)
+        except ValueError:
+            continue
+        query = urllib.parse.parse_qs(url.query)
+        if url.path != "/reminder" or query.get("id") != [str(repeat_id)]:
+            continue
+        raw = (query.get("eventDate") or [""])[0]
+        date = parse_day(raw)
+        if not date:
+            raise BuxferError("A date in Buxfer's calendar of repeating transactions couldn't be read; the website may "
+                              "have changed", [f"Date: {quote(raw)}"])
+        dates[date] = raw
+    return dates
 
 
 # === Statement upload (two steps; see docs/website-api.md, "Uploading a statement") ===

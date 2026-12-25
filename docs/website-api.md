@@ -147,6 +147,12 @@ The search box and the advanced search both load the transaction list, and `/api
 - Dates: `/reminders` is a calendar page (`periodType=month_current`, `periodOffset=0` for this month, 1 for the next; seen up to 2), whose entries link to `/reminder?id=&eventDate=`, one repeat on one date. In a month too short for a monthly repeat's day, it shows on the last day, then goes back to its own day.
 - Forecast rows in `/apix/transactions` have `type` `reminder` (or `budget`), the event's id in `sourceId`, its date in `normalizedDate`, and the repeat's id only inside `navUrl`.
 - Replies are a whole page, not a status: re-read `/apix/reminders` to check.
+- **What the server assumes, not yet seen live** (each stops the write, or gives a warning, if wrong):
+  - `/reminders` answers like the other pages with `__mode=async`, with the entries' links in its `html`.
+  - The delete form takes `eventDate` in its address, as the calendar's link writes it, and holds a `value="event"` and a `value="schedule_future"` for `editMode`. The edit form takes `eventDate` as `YYYY-MM-DD`.
+  - Both check boxes are real ones (`type="checkbox"`) on the add and edit forms.
+  - A transfer in `/apix/reminders` has `fromAccount` and `toAccount`, or `fromAccountId` and `toAccountId`, as transactions do.
+  - "Every 2 weeks" and the like can be posted as `periodUnit=custom` with `customPeriodUnit` and `periodSize`.
 
 ## Budgets (website)
 

@@ -4,7 +4,7 @@ BUXFER_WRITES says which kinds of write are on: `on`, `yes`, `true` or `all` for
 list of KINDS (e.g. `transactions, tags`). Unset, empty, `off`, `no` or `false`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
 `*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, `all` or `*` allows every
-account. BUXFER_WRITE_TAGS does the same for tags (below). Set them in the `env` block of the Claude
+account. BUXFER_WRITE_TAGS does the same for tags, and BUXFER_WRITE_REPEATS for repeating transactions (below). Set them in the `env` block of the Claude
 config; changes apply after restarting Claude. BUXFER_ALLOW_RECONCILE and BUXFER_ALLOW_DELETE turn those
 two off inside the kinds that are on (below). A limit that is there but empty, an unclear value or a
 misspelled BUXFER_WRITE... or BUXFER_ALLOW... name stops every tool: see settings_problem.
@@ -18,7 +18,7 @@ ALL = {"all", "*"}
 YES, NO = {"yes", "true", "on"}, {"no", "false", "off"}
 ON = YES | ALL
 KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
-LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS")
+LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS", "BUXFER_WRITE_REPEATS")
 ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_ALLOW_DELETE")
 SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
 PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
@@ -42,8 +42,8 @@ def settings_problem():
     return (f"The Buxfer server's write settings have a mistake, so it does nothing until it's fixed: "
             f"{'; '.join(problems)}. The person has to correct the `env` block of the server's entry in the app's "
             f"config and restart the app ({HOW_TO})."
-            + (" Correct a misspelled name rather than delete it: leaving out an account or tag limit allows "
-               "every account or tag, and leaving out a BUXFER_ALLOW setting allows what it's about." if unknown else ""))
+            + (" Correct a misspelled name rather than delete it: leaving out an account, tag or repeat "
+               "limit allows every one of them, and leaving out a BUXFER_ALLOW setting allows what it's about." if unknown else ""))
 
 
 def _switch(name):
@@ -85,13 +85,17 @@ class PolicyError(Exception):
         self.rows = list(rows)
 
 
-def allowed():
-    """The BUXFER_WRITE_ACCOUNTS entries; None means every account."""
-    raw = os.environ.get("BUXFER_WRITE_ACCOUNTS", "")
-    entries = [a.strip() for a in raw.split(",") if a.strip()]
+def _entries(setting):
+    """A limit's entries; None means everything."""
+    entries = [e.strip() for e in os.environ.get(setting, "").split(",") if e.strip()]
     if not entries or ALL & {e.lower() for e in entries}:
         return None
     return entries
+
+
+def allowed():
+    """The BUXFER_WRITE_ACCOUNTS entries; None means every account."""
+    return _entries("BUXFER_WRITE_ACCOUNTS")
 
 
 def needs_names():
@@ -142,11 +146,7 @@ def check(accounts, kind="transactions"):
 
 def allowed_tags():
     """The BUXFER_WRITE_TAGS entries; None means every tag."""
-    raw = os.environ.get("BUXFER_WRITE_TAGS", "")
-    entries = [t.strip() for t in raw.split(",") if t.strip()]
-    if not entries or ALL & {e.lower() for e in entries}:
-        return None
-    return entries
+    return _entries("BUXFER_WRITE_TAGS")
 
 
 def tag_allowed(name, entries=None):
@@ -193,6 +193,28 @@ def check_transaction_tags(changes):
         raise PolicyError("Adding or removing these tags on a transaction isn't allowed: not in BUXFER_WRITE_TAGS "
                           f"({HOW_TO}). Nothing was changed. A tag outside the limit can stay on a transaction: "
                           "when replacing its tags, give that one again too.", sorted(rows))
+
+
+# --- repeating transactions: BUXFER_WRITE_REPEATS ---
+# Names, `*` patterns or ids, matched like accounts. An entry of digits only is an id, never a name. Names aren't
+# unique, so a name allows every repeat that has it.
+
+def check_repeat(repeat_id, names):
+    """Raise PolicyError unless writes to repeats are on and this one is allowed: by its id, or by every name in
+    names. repeat_id: "" for a new one."""
+    check_on("repeats")
+    entries = _entries("BUXFER_WRITE_REPEATS")
+    if entries is None or (repeat_id and str(repeat_id) in entries):
+        return
+    names = list(names) or [""]
+    if all(is_allowed("", n, entries) for n in names):
+        return
+    why = ""
+    if not repeat_id and all(e.isdigit() for e in entries):
+        why = " It lists only ids, and a new one has no id yet: a new one needs its name or a pattern there."
+    raise PolicyError(f"Writes to this repeating transaction aren't allowed: not in BUXFER_WRITE_REPEATS ({HOW_TO})."
+                      f"{why} Nothing was changed.",
+                      [f"Repeat{' ' + ident(repeat_id) if repeat_id else ''}: {quote(n)}" for n in names])
 
 
 def all_accounts_allowed():
