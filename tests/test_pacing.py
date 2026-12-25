@@ -2,6 +2,7 @@
 twice. Buxfer and the clock are both fake, so nothing here waits."""
 import ast
 import asyncio
+import tempfile
 import datetime
 import pathlib
 from email.utils import format_datetime
@@ -354,7 +355,7 @@ def test_every_request_in_the_code_goes_through_the_gate():
                 if n.func.attr in ("get", "post", "put", "patch", "delete", "request", "send", "stream"):
                     found += 1
                     assert id(n) in gated, f"{path.name}:{n.lineno} skips the gate"
-    assert found == 6
+    assert found == 7
 
 
 # --- the tools, over a fake Buxfer that answers HTTP requests ---
@@ -547,7 +548,8 @@ def busy_transport(sent, status=429, wait="300"):
 
 @pytest.mark.parametrize("name, args", [
     ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
-    ("list_transactions", {}), ("count_transactions", {}),
+    ("list_transactions", {}), ("count_transactions", {}), ("list_membership_payments", {}),
+    ("download_membership_invoice", {"invoice_id": "7", "save_to": tempfile.gettempdir()}),
     ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
     ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
     ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),

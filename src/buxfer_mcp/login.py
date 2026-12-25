@@ -50,7 +50,7 @@ def first_line(e):
     return f"{type(e).__name__}: {lines[0][:200]}" if lines else type(e).__name__
 
 
-def launch(p):
+def launch(p, headless=False, args=()):
     """Open a browser Playwright can drive, always with a fresh, temporary profile:
     Playwright's own Chromium if installed, else the default browser if it is
     Chromium-based (Brave, Chrome, Edge, ...), else Chrome, else Edge.
@@ -67,7 +67,7 @@ def launch(p):
     errors = [] if default_exe else ["default browser: not Chromium-based or not found"]
     for name, options in attempts:
         try:
-            return p.chromium.launch(headless=False, **options), name, errors
+            return p.chromium.launch(headless=headless, args=list(args), **options), name, errors
         except Exception as e:
             errors.append(f"{name}: {first_line(e)}")
     raise RuntimeError(" | ".join(errors))

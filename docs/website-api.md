@@ -194,7 +194,10 @@ Seen in 2026-12 with one Sync All, then on 2026-12-25 by reading Buxfer's page c
 ## Membership (website, read only)
 
 - `GET /settings?type=membership` (also with `__mode=async`, which wraps the same HTML in `{html, ...}`) is server-rendered: no JSON request feeds it. It shows the plan (e.g. PRO), the renewal date, the payment method's type (e.g. Credit Card), and a Payments table: date, type, amount with currency, plan, period, method, and an Invoice link.
-- `GET /membership/invoice?id=<id>` returns a small printable HTML page (about 4.5 KB), not a PDF.
+  - Each labelled field is a `div.labelledInputContainer` with its label in `div.inputLabel` (`PLAN`, `RENEWS ON`, `PAYMENT METHOD`); links such as Change and Cancel sit beside the value.
+  - The table is in `div.UIMembershipPaymentList`. Dates look like `5 Jan 2026`, and a period like `5 Jan 2026 - 5 Jan 2027`. The currency is a short word in front of the number.
+  - A refund has the type `Refund`, no minus sign, and no plan, period or invoice.
+- `GET /membership/invoice?id=<id>` returns a small printable HTML page (about 4.5 KB), not a PDF, with or without `__mode=async`. `div.invoiceInfoContainer` holds the number, dates and amount due; the page also has the person's name, email address and place.
 - The page's other links change the account and are out of scope: `/membership/payment` (change plan), `/membership/cancel/confirm`, `/membership/payment/update`, gifts and `/invoice/settings`.
 
 ## Gotcha: Buxfer does not match transfers

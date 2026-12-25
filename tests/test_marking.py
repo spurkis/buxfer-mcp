@@ -6,6 +6,7 @@ import asyncio
 import html
 import json
 import re
+import tempfile
 import urllib.parse
 from unittest.mock import AsyncMock, patch
 
@@ -67,7 +68,8 @@ def test_answers_are_text_only():
             for t in listed:
                 args = {"sign_in": {"clear": True}, "split_transaction": {"transaction_id": "7", "pieces": []},
                         "unsplit_transaction": {"transaction_id": "7"}, "delete_tags": {"tags": "x"},
-                        "save_rule": {"filters": [], "actions": []}, "delete_rules": {"rule_ids": "1"}}.get(
+                        "save_rule": {"filters": [], "actions": []}, "delete_rules": {"rule_ids": "1"},
+                        "download_membership_invoice": {"invoice_id": ""}}.get(
                             t.name, {"transaction_ids": "7"} if t.name.endswith("_transactions") and t.name not in ("list_transactions", "count_transactions") else {})
                 r = await client.call_tool(t.name, args)
                 assert r.structured_content is None and len(r.content) == 1, t.name
@@ -521,7 +523,15 @@ def calendar_date(x):
     return site.remove(date=str(LATER))[0]
 
 
-SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
+def membership(x):
+    fields = {"plan": x, "renews on": x, "payment method": x}
+    payment = {**{c: x for c in apix.PAYMENT_COLUMNS}, "invoice": x}
+    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+                         patch.object(apix, "fetch_membership", AsyncMock(return_value=(fields, [payment])))],
+                        tools.membership.list_membership_payments)
+
+
+SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
@@ -600,6 +610,7 @@ def test_a_missing_account_is_not_quoted_as_a_name():
 
 CALLS = {
     "list_accounts": {}, "list_transactions": {}, "count_transactions": {}, "list_budgets": {}, "list_tags": {}, "list_rules": {}, "list_repeats": {},
+    "list_membership_payments": {}, "download_membership_invoice": {"invoice_id": "7", "save_to": tempfile.gettempdir()},
     "save_transaction": {"transaction_id": "7", "description": "New"}, "save_tag": {"name": "New"},
     "delete_tags": {"tags": "1"}, "save_rule": {"filters": [{"field": "account", "value": "11"}],
                                                 "actions": [{"action": "tag_add", "value": "Sample"}]},
