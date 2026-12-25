@@ -473,6 +473,29 @@ def save_repeat_twin(x):
     return site.save()[0]
 
 
+def change_repeat(x):
+    return RepeatSite(hostile_repeat(x)).change(amount=30)[0]
+
+
+def change_repeat_warning(x):
+    """A date apart, another repeat changed, and one field that didn't save."""
+    site = RepeatSite(hostile_repeat(x), hostile_repeat(x, 7))
+    site.change("one_date", NEW["start_date"], amount=20)
+
+    def after(site, form):
+        site.repeats["7"]["amount"] = x
+        site.own.clear()
+    site.after_post = after
+    return site.change(amount=30)[0]
+
+
+def change_repeat_in_part(x):
+    site = RepeatSite(hostile_repeat(x))
+    site.change("one_date", str(LATER), amount=20)
+    site.after_post = lambda s, f: s.repeats.pop("5")
+    return site.change(amount=30)[0]
+
+
 def delete_repeat(x):
     return RepeatSite(hostile_repeat(x)).remove()[0]
 
@@ -503,7 +526,8 @@ SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, pub
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
-             upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, delete_repeat, skip_repeat,
+             upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, change_repeat,
+             change_repeat_warning, change_repeat_in_part, delete_repeat, skip_repeat,
              delete_repeat_warning, refused_repeat, calendar_date]
 
 
