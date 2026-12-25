@@ -173,9 +173,12 @@ async def check_rule_policy(account_filters, transfer_ids, tag_names):
     if not write_policy.all_accounts_allowed() and not any(m == "equal" for _, m in account_filters):
         raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
                                        f"for an allowed account ({write_policy.HOW_TO}).")
-    # write_policy.check passes over a blank or 0 id as "no account"; in a rule it could mean any account
     ids = {i for i, _ in account_filters} | set(transfer_ids)
-    await check_policy({"unknown" if i in ("", "0", "None") else i for i in ids}, kind="rules")
+    # Anything but an id can't be checked, and 0 could mean any account (write_policy.check passes over it)
+    if not write_policy.all_accounts_allowed() and any(not i.isdecimal() or not int(i) for i in ids):
+        raise write_policy.PolicyError("An account in this rule couldn't be read, so it can't be checked against "
+                                       f"BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}). Nothing was changed.")
+    await check_policy(ids, kind="rules")
     if tag_names:
         write_policy.check_tags(tag_names, kind="rules")
 

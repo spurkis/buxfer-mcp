@@ -8,6 +8,7 @@ from buxfer_mcp import apix, credentials, public_api, tools, write_policy
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
 import test_website_tags_rules as rules
+import test_website_upload as upload
 from test_hardening import call as call_server
 from test_website_writes import FakeSite, call as save, run, web_txn
 
@@ -183,6 +184,34 @@ def test_a_rule_may_not_reconcile(setting, rule_id, status):
     assert site.posts[-1][1]["value-status_edit-action-1"] == "2"
 
 
+class UploadSite(upload.Site):
+    """An account with 3 Reconciled transactions; an upload adds some more."""
+
+    def __init__(self, more=0, **kwargs):
+        super().__init__(**kwargs)
+        self.more, self.counted = more, 0
+
+    async def fetch_total(self, params):
+        if "status" not in params:
+            return await super().fetch_total(params)
+        assert params == {"accountId": "11", "status": "reconciled"}
+        self.counted += 1
+        return 3 + (self.more if self.total > 5 else 0)
+
+
+@pytest.mark.parametrize("value, more, warned", [("no", 0, False), ("no", 1, True), ("no", 2, True), (None, 1, False)])
+def test_an_upload_that_reconciles_is_reported(setting, value, more, warned):
+    setting(RECONCILE, value)
+    site = UploadSite(more)
+    out = site.call(account_id="11", content=upload.OFX, file_name="s.ofx")
+    assert out.startswith("⚠️" if warned else "✅") and (f"{more} more Reconciled" in out) == warned
+    assert site.counted == (2 if value else 0)
+    site = UploadSite(more, csv=True)
+    out = site.call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,description,amount",
+                    date_format="YYYY/MM/DD")
+    assert ("more Reconciled" in out) == warned
+
+
 # === rules and BUXFER_WRITE_ACCOUNTS ===
 
 TRANSFERS = ["transfer_set_source", "transfer_set_destination"]
@@ -225,6 +254,14 @@ def test_an_old_rules_transfer_accounts_are_checked(monkeypatch, action, value, 
         site.rules.append(rule(action, value))
         call(site)
         assert site.posts
+
+
+def test_an_account_named_unknown_lets_no_unreadable_one_through(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11, unknown")
+    site = rules.Site()
+    site.rules.append(rule("transfer_set_source", {"name": "x"}))
+    out = site.call(tools.rules.delete_rules, "502")
+    assert out.startswith("🔒") and "couldn't be read" in out and site.posts == []
 
 
 def test_a_filter_on_account_0_does_not_limit_a_rule(monkeypatch):

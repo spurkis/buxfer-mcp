@@ -183,7 +183,7 @@ Agents vary, so one pass is a sanity check, not proof.
 
 - Investment and IOU transactions (`investmentType`, `iouType`, `paidBy`, `paidFor`, `loanedBy`, `borrowedBy`, `settlePaidBy`, `settlePaidFor`, `p-name-N`/`p-amount-N`, `s-name-N`/`s-amount-N`, `isEvenSplit`). Out of scope.
 - Unicode and HTML in transaction text fields (tag names are tested), amounts with more than 2 decimal places, and dates in other formats.
-- Whether a statement file can bring in transactions as Reconciled, such as a QIF's `CX` or `CR` line. `BUXFER_ALLOW_RECONCILE=no` doesn't look inside files.
+- Whether a statement file can bring in transactions as Reconciled, such as a QIF's `CX` or `CR` line. With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent, and changing a budget's account: both were sent, but not checked before the test record was deleted.
 - Whether a session's lifetime, a captcha or two-factor sign-in cause trouble in practice.

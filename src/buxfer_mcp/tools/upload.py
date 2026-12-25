@@ -89,6 +89,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                                        f"({write_policy.HOW_TO}). Nothing was uploaded. Use ignore for that column.")
 
     before = await apix.fetch_total({"accountId": account_id})
+    # A file might carry a status, which the server doesn't look for, so count what came out of it
+    reconciled = {"accountId": account_id, "status": "reconciled"}
+    watch = not write_policy.reconcile_allowed()
+    reconciled_before = await apix.fetch_total(reconciled) if watch else 0
     upload_id = await apix.upload_file(name, data)
     token, action, fields = await apix.get_form("/upload", {"accountId": account_id})
     if action != "/w/upload" or "uploadId" in fields and fields["uploadId"]:
@@ -160,13 +164,17 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
     try:
         after = await apix.fetch_total({"accountId": account_id})
+        more = await apix.fetch_total(reconciled) - reconciled_before if watch else 0
     except Exception as e:
         return writes.unchecked(e, "See what was imported with list_transactions first.")
     added = after - before
-    audit.done(added=added)
+    audit.done(added=added, matches=more <= 0)
+    warning = (f"⚠️ The account has {more} more Reconciled transaction{'s' if more != 1 else ''} than before the upload, although "
+               f"{write_policy.ALLOW_RECONCILE} is no. The file, or a rule in Buxfer, may have set that. Tell the person, "
+               "so they can check." if more > 0 else "")
     msg = str(body.get("mesg") or "").strip()
-    text = f"✅ Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
-    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, csv_note, "ℹ️ The server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    text = f"{'⚠️' if warning else '✅'} Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
+    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, "ℹ️ The server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:

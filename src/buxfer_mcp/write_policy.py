@@ -205,10 +205,14 @@ def check_delete(kind="transactions"):
                           "Nothing was changed.")
 
 
+def reconcile_allowed():
+    return _switch(ALLOW_RECONCILE) not in NO
+
+
 def check_reconcile(statuses=("",), kind="transactions"):
     """Raise PolicyError if a write would make something Reconciled and that isn't allowed. One that is Reconciled
     already may stay so. statuses: the status now of each transaction to be set to Reconciled."""
     check_on(kind)
-    if _switch(ALLOW_RECONCILE) in NO and any(str(s or "").lower() != "reconciled" for s in statuses):
+    if not reconcile_allowed() and any(str(s or "").lower() != "reconciled" for s in statuses):
         raise PolicyError(f"Setting a status to Reconciled is turned off: {ALLOW_RECONCILE} is no ({HOW_TO}). "
                           "Nothing was changed. The person can reconcile in Buxfer.")
