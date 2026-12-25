@@ -96,7 +96,7 @@ Every check passes, for every entry that will be touched, before the first form 
    - The tag's own list, `GET /budget/edit?tagId=`, gives Buxfer's known "no budget" error. A list, or any other answer, refuses. The error is a general one, so it proves little by itself, but a list proves that there is a budget.
    - Buxfer's wizard gives its last step for the tag, not the budget list.
 
-   **Unproven for a budget that has ended or hasn't started:** the probe saw these signs only for a current budget and for none. If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 18 must pass before the create tool is merged.
+   **Unproven for a budget that has ended or hasn't started:** the probe saw these signs only for a current budget and for none. If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 19 must pass before the create tool is merged.
 2. **Never post rollover as the form has it.** `isRolledOver` is always sent, as asked, or else as the entry list shows it. No Rollover column counts as off only when the headers are exactly the other ones we know. An unknown header, or a cell that is neither ticked nor empty, stops the write.
 3. **Check the form.** It must be for that budget, tag, entry and mode, have every field we expect, and show the amount that the list has for the entry, or the write stops.
 4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected, as for an account that was closed, isn't "No account": the write stops, or changing the amount could turn the budget into one for all accounts.
@@ -163,8 +163,8 @@ Checks 1 to 11 use a fake Buxfer. The rest are live, on test accounts and a test
 15. **Live.** On an unused test tag, create one of each other period, one for income, and one with rollover on, each deleted with `whole_budget` before the next. Each reads back as asked. Note the first day of each period.
 16. **Live.** Turn rollover on from the current period on, and note the amounts carried over in later periods. Then change the amount for a later period only. The website shows it there, the old amount before and after it, and rollover still on in all of them. The carried amounts differ only by what the change explains.
 17. **Live.** Change the amount from the current period on, then the account from a later one on. Every later entry has the new amount, and the account changes only from its date on. Then delete one later period, and from an earlier one on, across the gap. Only the periods before are left. Then create: it's refused. Then delete `whole_budget`: the tag has no budget.
-18. **Live, before the create tool is merged.** Create a weekly budget and delete it from next week on. Once its last week has passed, read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
-19. **Live, only with the maintainer's yes,** as the live test rules allow test accounts only: create a budget for all accounts on the test tag, change it to one test account and back, and delete it. Until this has passed, both write tools refuse all accounts and say why.
+18. **Live, only with the maintainer's yes,** as the live test rules allow test accounts only: create a budget for all accounts on the test tag, change it to one test account and back, and delete it. Until this has passed, both write tools refuse all accounts and say why.
+19. **Live, before the create tool is merged.** Create a weekly budget and delete it from next week on. Once its last week has passed, read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
 20. **Live.** After every write, all other budgets are the same as in the copy saved before check 12.
 
 ### Live set-up
@@ -180,4 +180,4 @@ The rules in [testing.md](../testing.md#live-tests) apply. Save all of `/apix/bu
 }
 ```
 
-`Test / Run` stands for a test tag without a budget. Add Test Account B for the refusal in check 13 and the account change in check 17. Check 19 needs `BUXFER_WRITE_ACCOUNTS` set to `all`; put it back right after.
+`Test / Run` stands for a test tag without a budget. Add Test Account B for the refusal in check 13 and the account change in check 17. Check 18 needs `BUXFER_WRITE_ACCOUNTS` set to `all`; put it back right after.
