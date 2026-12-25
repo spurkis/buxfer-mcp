@@ -1,7 +1,7 @@
 """Write policy: hard limits on Buxfer writes, set in environment variables the model can't change.
 
-BUXFER_WRITES says which kinds of write are on: `on` or `all` for every kind, or a comma-separated
-list of KINDS (e.g. `transactions, tags`). Unset, empty or `off`: none. BUXFER_WRITE_ACCOUNTS lists the
+BUXFER_WRITES says which kinds of write are on: `on`, `yes`, `true` or `all` for every kind, or a comma-separated
+list of KINDS (e.g. `transactions, tags`). Unset, empty, `off`, `no` or `false`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
 `*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, `all` or `*` allows every
 account. BUXFER_WRITE_TAGS does the same for tags (below). Set them in the `env` block of the Claude
@@ -15,11 +15,11 @@ import re
 from .formatting import ident, quote
 
 ALL = {"all", "*"}
-ON = {"on", "all", "*"}
+YES, NO = {"yes", "true", "on"}, {"no", "false", "off"}
+ON = YES | ALL
 KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
 LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS")
 ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_ALLOW_DELETE")
-YES, NO = {"yes", "true", "on"}, {"no", "false", "off"}
 SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
 PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
 HOW_TO = "see the README, 'Allow writes'"
@@ -52,20 +52,27 @@ def _switch(name):
 
 def writes_on(kind="transactions"):
     """Whether BUXFER_WRITES turns on this kind of write."""
-    raw = os.environ.get("BUXFER_WRITES", "")
-    entries = {e.strip().lower() for e in raw.split(",") if e.strip()}
-    return bool(entries & ON) or kind in entries
+    entries = _kinds()
+    return not entries & NO and (bool(entries & ON) or kind in entries)
+
+
+def _kinds():
+    """The BUXFER_WRITES entries, in lower case."""
+    return {e.strip().lower() for e in os.environ.get("BUXFER_WRITES", "").split(",") if e.strip()}
 
 
 def check_on(kind="transactions"):
     problem = settings_problem()
     if problem:
         raise PolicyError(problem)
-    raw = os.environ.get("BUXFER_WRITES", "")
-    unknown = sorted({e.strip().lower() for e in raw.split(",") if e.strip()} - ON - set(KINDS) - {"off"})
+    entries = _kinds()
+    unknown = sorted(entries - ON - NO - set(KINDS))
     if unknown:
         raise PolicyError(f"BUXFER_WRITES has {', '.join(repr(u) for u in unknown)}: use on, off or a list of "
                           f"{', '.join(KINDS)} ({HOW_TO}).")
+    if entries & NO and entries - NO:
+        raise PolicyError(f"BUXFER_WRITES says both no and something else, so no write is allowed: use on, off or a "
+                          f"list of {', '.join(KINDS)} ({HOW_TO}).")
     if not writes_on(kind):
         raise PolicyError(f"Buxfer {kind} writes are off: BUXFER_WRITES isn't on and doesn't list {kind} ({HOW_TO}).")
 

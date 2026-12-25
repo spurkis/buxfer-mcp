@@ -135,7 +135,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 | Variable | Values | Default |
 | --- | --- | --- |
-| `BUXFER_WRITES` | which kinds of write are on: `on` (or `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` or unset: none | off |
+| `BUXFER_WRITES` | which kinds of write are on: `on` (or `yes`, `true`, `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` (or `no`, `false`) or unset: none | off |
 | `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them, and any transfer source or destination it sets must be one of them too | every account |
 | `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
 | `BUXFER_ALLOW_RECONCILE` | `no` (or `false`, `off`): Claude can't set a transaction's status to Reconciled, nor save a rule that does. Uploads are only checked afterwards (below). `yes`, `true` and `on` allow it | yes |
