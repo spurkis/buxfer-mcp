@@ -9,7 +9,7 @@ Status: Accepted, 2026-12-25
 What makes repeats different from transactions:
 
 - **A change can be for one date or for that date and all later ones.** Buxfer calls these `event` and `schedule_future`. Picking the wrong one is the likeliest mistake, and it shows only later. A third mode, `schedule_event`, takes the whole schedule, its past included.
-- **A repeat may write transactions by itself.** Buxfer's `copyTransaction` box, off by default, is "Automatically add transaction on due date". With it off, a repeat seems to be only a reminder in the calendar and forecast. Adding the transaction is what people want a repeat for, and Buxfer itself now calls the feature repeats, not reminders.
+- **A repeat may write transactions by itself.** Buxfer's `copyTransaction` box, off by default, is "Automatically add transaction on due date". With it off, a repeat seems to be only a reminder in the calendar and forecast. Adding the transaction is what people want a repeat for, and Buxfer itself now calls the feature repeats, not reminders. A common use is a fixed estimate each month, so the books can be closed, corrected once a statement gives the actual amounts.
 - **A delete can't be undone.** Transactions can be restored for 45 days.
 - **A repeat goes on acting,** like a rule: a wrong one does harm on every date.
 - **Buxfer's answers say little.** The reply is a page, not a status, and a new repeat's id isn't in it. All three account fields of the form start on a real account. The edit form opens for any date, on the schedule or not, without an error.
@@ -59,6 +59,10 @@ Without `repeat_id` it creates; with it, it changes only the fields given.
 `date` must be the repeat's next date (`nextExecution`) or a later one that Buxfer's own calendar shows, or nothing is sent. The server has to check this, as Buxfer opens the form for any date.
 
 The calendar is a web page, `/reminders`, one month at a time, whose entries link to `/reminder?id=&eventDate=`. The server reads only those links, never the rest of the page, and up to 12 months ahead (that it goes past two months is to confirm). A date without a link is refused, so a changed page stops the write. Working the dates out ourselves would mean guessing at skipped and moved dates, and at the ends of short months.
+
+### Transactions already added
+
+Once Buxfer has added a transaction, it is an ordinary one: correct it with `save_transaction`, under the `transactions` limits. `save_repeat` changes only dates to come, such as a new estimate from the next date on. The tool descriptions say so. That correcting one leaves the repeat alone, and that changing or deleting the repeat leaves the ones already added alone, is to confirm.
 
 ### Limits
 
@@ -153,7 +157,7 @@ Checks 1 to 12 use a fake Buxfer. The rest are live, on test accounts and test t
 12. Hostile text in a repeat's name, account and tags stays quoted in every new answer (`tests/test_marking.py`), and the audit log holds no name, amount or date.
 13. **Live.** Ask to create a repeat with a name outside `BUXFER_WRITE_REPEATS`, then one on the test account left out, then one with the test tag left out. Each refusal names its setting, and `/apix/reminders` is unchanged.
 14. **Live.** Create an expense every month from a date next month, with a test tag, and a transfer between the two test accounts every 2 weeks. Each reads back as asked, on Buxfer's website too.
-15. **Live.** Create two daily repeats that start today, one without giving `auto_add` and one with `auto_add=false`. Look at once and the next day: only the first adds transactions. Note their status and tags.
+15. **Live.** Create two daily repeats that start today, one without giving `auto_add` and one with `auto_add=false`. Look at once and the next day: only the first adds transactions. Note their status and tags. Then change one's amount with `save_transaction`: the repeat and its later dates keep the old amount. Change the repeat's amount from the next date on, then delete the repeat: the transactions already added stay as they were.
 16. **Live.** Change the amount for the next date only. The website shows the new amount on that date and the old one on the next, and the repeat itself is unchanged.
 17. **Live.** Do the same for the date after the next one. The next date keeps the old amount. Then move that date by two days: the calendar shows it there only, and the other dates stay.
 18. **Live.** Change the amount and tag from the next date on. Every date to come has them, and the id is the same (to confirm).
@@ -176,4 +180,4 @@ The rules in [testing.md](../testing.md#live-tests) apply. Save all of `/apix/re
 }
 ```
 
-`RUN` is the run's name, such as `E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. Delete every test repeat the same day, except those of check 15, which go the next day. Then look for transactions with the run's name, and delete them with `transactions` turned on.
+`RUN` is the run's name, such as `E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. Delete every test repeat the same day, except those of check 15, which go the next day. Then look for transactions with the run's name, and delete them. Turn `transactions` on for that and for the correction in check 15.
