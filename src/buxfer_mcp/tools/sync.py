@@ -127,7 +127,7 @@ async def start():
     before = p.events
     _unresolved = (clock(), before)
     audit.write(accounts=len(accounts))
-    trouble, rows, begun, replied = "", [], False, True
+    trouble, rows, first, begun, replied = "", [], None, False, True
     try:
         first = await apix.start_sync(token)
         # None was running just before, so this is the new one
@@ -145,26 +145,32 @@ async def start():
             trouble = f"Buxfer accepted the start, but its second step (continue) didn't go through clearly: {text}"
 
     p, shows, error = await look(before)
+    certain = shows  # whether p is about the new sync
     if shows:
         _unresolved = None
     elif begun and not error and p.status in (apix.SYNC_COMPLETED, apix.SYNC_CANCELLED):
         shows = True  # begun by Buxfer's own reply, and none runs now. The block stays, in case the progress is late
     notes = []
-    if shows and not write_policy.all_accounts_allowed() and p.total > len(accounts):
-        notes.append(f"⚠️ Buxfer counts {p.total} accounts in this sync, but only {len(accounts)} were checked against "
+    total = max(p.total if shows else 0, first.total if begun else 0)
+    if not write_policy.all_accounts_allowed() and total > len(accounts):
+        notes.append(f"⚠️ Buxfer counts {total} accounts in this sync, but only {len(accounts)} were checked against "
                      "BUXFER_WRITE_ACCOUNTS: one outside the limit may be included. Tell the person.")
     running = shows and p.status == apix.SYNC_RUNNING
+    if shows and not running:
+        end = "cancelled" if p.status == apix.SYNC_CANCELLED else "completed"
+        over = (f"Buxfer shows a new sync that was {end}: {counts(p)}" if certain else
+                f"Buxfer shows none running now. The last result it shows may still be from the sync before this one: "
+                f"{end}, {counts(p)}")
     if shows and not trouble and not notes:
         audit.done()
         if not running:
-            return answer(f"✅ The sync was started, and Buxfer shows none running now: {counts(p)}", (),
-                          "It may be over already. check_sync lists the accounts that need the person.")
+            return answer(f"✅ The sync was started. {over}", (), "check_sync lists the accounts that need the person.")
         slow = "" if replied else ("Buxfer hasn't answered the second step yet. It was seen to do that while it syncs. "
                                    "check_sync shows whether the counts move.")
         return answer(f"✅ The sync has started: {counts(p)}", (), slow, LATER, STALLED)
     audit.done(matches=False)
     if shows:
-        state = f"Buxfer shows {'a sync running' if running else 'a new sync that is over'}: {counts(p)}"
+        state = f"Buxfer shows a sync running: {counts(p)}" if running else over
     elif error:
         text, more = explain(error)
         rows = [*rows, *more]

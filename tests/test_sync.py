@@ -358,7 +358,8 @@ def test_one_that_buxfer_began_and_is_over_needs_no_ids(on, now, reply, status, 
     begun(site, status, [])
     site.replies[CONTINUE] = reply
     text, is_error = site.sync()
-    assert not is_error and text.startswith("✅ The sync was started, and Buxfer shows none running now") and log()[0]["result"] == "ok"
+    assert not is_error and text.startswith("✅ The sync was started. Buxfer shows none running now")
+    assert "may still be from the sync before" in text and ("cancelled, " if status == 3 else "completed, ") in text and log()[0]["result"] == "ok"
     assert "what became of it" in site.check()[0]  # it could also be the one before, so another start waits
     assert site.sync()[1] and site.posts == [START, CONTINUE]
     now[0] += 600
@@ -372,6 +373,34 @@ def test_begun_but_not_continued_says_so(on):
     site.replies[CONTINUE] = {"status": "ERROR", "mesg": "Sample refusal"}
     text, is_error = site.sync()
     assert not is_error and text.startswith("⚠️ The sync was started, but may not go on.") and "Sample refusal" in text
+    assert "may still be from the sync before" in text and "a new sync" not in text
+
+
+@pytest.mark.parametrize("after", [None, httpx.ReadTimeout("x")])
+def test_the_count_in_the_reply_to_the_start_is_checked_too(on, monkeypatch, after):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample *")
+    site = Site()
+    begun(site, 2, [], after)
+    reply = site.replies[START]
+
+    def more():
+        body = reply()
+        body["progress"]["numSyncableAccounts"] = 3
+        return body
+    site.replies[START] = more
+    site.replies[CONTINUE] = {"status": "OK"}
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("⚠️") and "counts 3 accounts in this sync, but only 2 were checked" in text
+
+
+@pytest.mark.parametrize("status", [0, 2, 3])
+def test_a_start_reply_with_only_the_last_result_proves_nothing(on, status):
+    site = Site()
+    site.progress["status"] = status
+    site.replies[START] = lambda: {"status": "OK", "progress": site.progress}
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("⚠️ The sync may or may not have started.") and "doesn't show a new sync" in text
+    assert site.sync()[1] and site.posts == [START, CONTINUE]
 
 
 @pytest.mark.parametrize("progress", [None, "odd", {}, {"status": 1}, {"status": 9}])
@@ -404,7 +433,7 @@ def test_accepted_is_not_enough_to_say_it_started(on, status, events, ok):
     site.replies[START] = lambda: site.run_sync(status=status, syncEventIds=events) or {"status": "OK"}
     text, is_error = site.sync()
     assert not is_error and text.startswith("✅" if ok else "⚠️")
-    assert ("none running now" in text) is ok and site.posts == [START, CONTINUE]
+    assert (("new sync that was completed" if status == 2 else "new sync that was cancelled") in text) is ok and site.posts == [START, CONTINUE]
 
 
 def test_a_slow_sync_shows_at_a_later_look(on):
