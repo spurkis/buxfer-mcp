@@ -55,6 +55,9 @@ class Site:
         html = ('<div name="value-status_edit-action-0" class="UIDropdown">'
                 '<div class="dropdownOption realOption" value="1"><div class="optionValue">'
                 '<div class="uppercase">Pending</div></div></div></div>'
+                '<div name="value-type_edit-action-0" class="UIDropdown">'
+                '<div class="dropdownOption realOption" value="3"><div class="optionValue">Expense</div></div>'
+                '<div class="dropdownOption realOption" value="6"><div class="optionValue">Transfer</div></div></div>'
                 '<div class="UIPopup UIDropdown"><div><input name="action-1" type="hidden"/></div>'
                 '<div class="dropdownOption realOption" value="tag_add"><div class="optionValue">Add tags</div></div></div>'
                 '<div class="UIPopup UIDropdown"><div><input name="value-transaction_type-filter-0" type="hidden"/></div>'
@@ -77,8 +80,10 @@ class Site:
         elif action == "/w/rule/add":
             n = sum(1 for k in fields if k.startswith("filter-"))
             m = sum(1 for k in fields if k.startswith("action-"))
+            sets = [(fields[f"action-{i}"], fields[f"value-{fields[f'action-{i}']}-action-{i}"]) for i in range(m)]
             data = {"filters": [{"filter": fields[f"filter-{i}"], "matchType": "x", "value": "v"} for i in range(n)],
-                    "actions": [{"action": fields[f"action-{i}"], "value": "v"} for i in range(m)]}
+                    "actions": [{"action": a, "value": self.transfer_account(v, sets) if a.startswith("transfer_set") else "v"}
+                                for a, v in sets]}
             if fields.get("id"):
                 next(r for r in self.rules if str(r["id"]) == fields["id"])["data"] = data
             else:
@@ -87,6 +92,15 @@ class Site:
         elif action == "/w/rule/delete":
             self.rules = [r for r in self.rules if str(r["id"]) != fields["id"]]
         return ""
+
+    def transfer_account(self, name, sets):
+        """What Buxfer keeps for a transfer's account: it takes the name, never the id, and only next to a type of transfer."""
+        found = [a for a in self.accounts if a["name"] == name]
+        if not found:
+            raise apix.BuxferError("Buxfer refused the change", says="The account name isn't valid")
+        if ("type_edit", "6") not in sets:
+            raise apix.BuxferError("Buxfer refused the change", says="The type must be transfer")
+        return dict(found[-1])
 
     def call(self, coro_fn, *args, **kwargs):
         ps = [patch.object(credentials, "get_session", return_value="s=1"),
@@ -200,7 +214,8 @@ def test_create_rule_maps_names_and_reads_back():
 
 def test_rule_menus_keep_to_their_own_choices():
     _, _, _, html = run(Site().get_form_page("/rule/add"))
-    assert apix.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")], "action-1": [("tag_add", "Add tags")],
+    assert apix.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")],
+                                             "value-type_edit-action-0": [("3", "Expense"), ("6", "Transfer")], "action-1": [("tag_add", "Add tags")],
                                              "value-transaction_type-filter-0": [("3", "Expense")]}
 
 
@@ -257,6 +272,81 @@ def test_rule_input_errors():
     assert "No rule with id 9" in site.call(tools.rules.save_rule, [RF(field="account", value="11")],
                                             [RA(action="tag_add", value="Sample")], rule_id="9")
     assert site.posts == []
+
+
+TRANSFER = RA(action="type_edit", value="Transfer")
+SOURCE, DESTINATION = "transfer_set_source", "transfer_set_destination"
+FROM_11 = [RF(field="account", value="11")]
+
+
+@pytest.mark.parametrize("rule_id", ["", "500"])
+@pytest.mark.parametrize("source, destination", [("11", "12"), ("sample account", "LIVE ACCOUNT")])
+def test_rule_sends_a_transfers_accounts_by_name(rule_id, source, destination):
+    site = Site()
+    out = site.call(tools.rules.save_rule, FROM_11,
+                    [RA(action=SOURCE, value=source), TRANSFER, RA(action=DESTINATION, value=destination)], rule_id=rule_id)
+    f = site.posts[0][1]
+    assert out.startswith("✅")
+    assert f["value-account-filter-0"] == "11"  # a filter takes the id
+    assert f[f"value-{SOURCE}-action-0"] == "Sample Account" and f[f"value-{DESTINATION}-action-2"] == "Live Account"
+    assert f["value-type_edit-action-1"] == "6" and '"Live Account"' in out
+
+
+def test_a_transfer_rule_can_be_replaced_with_what_list_rules_shows(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = Site()
+    actions = [TRANSFER, RA(action=SOURCE, value="11")]
+    assert site.call(tools.rules.save_rule, FROM_11, actions).startswith("✅")
+    site.rules[-1]["data"]["filters"] = [{"filter": "account", "matchType": "equal", "value": "11"}]
+    saved = site.rules[-1]["data"]["actions"][1]
+    assert saved["value"] == {"id": 11, "name": "Sample Account"}
+    assert f'{SOURCE} "Sample Account"' in site.call(tools.rules.list_rules, "sample account")
+    out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value="Sample Account")], rule_id="901")
+    assert out.startswith("✅ Replaced") and site.rules[-1]["data"]["actions"][1] == saved
+
+
+@pytest.mark.parametrize("types", [[], ["Expense"], ["Transfer", "Expense"]])
+def test_a_transfer_account_needs_the_type_set_to_transfer(types):
+    site = Site()
+    out = site.call(tools.rules.save_rule, FROM_11,
+                    [RA(action=SOURCE, value="11"), *(RA(action="type_edit", value=t) for t in types)])
+    assert out.startswith("❌") and "type_edit with the value transfer" in out and site.posts == []
+
+
+@pytest.mark.parametrize("name", ["Sample Account", "sample  ACCOUNT ", "Sámple Account", "Ｓample Acc\u200bount"])
+@pytest.mark.parametrize("value", ["11", "Sample Account"])
+@pytest.mark.parametrize("limit", ["11", "all"])
+def test_a_transfer_account_whose_name_is_shared_is_refused(monkeypatch, name, value, limit):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+    site = Site()
+    site.accounts.append({"id": 13, "name": name})
+    out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value=value)])
+    assert out.startswith("❌") and "More than one" in out and "Account 13" in out and site.posts == []
+
+
+def test_a_transfer_account_must_exist_and_have_a_name():
+    site = Site()
+    site.accounts.append({"id": 13, "name": " "})
+    for value, says in (("99", "No account with id 99"), ("13", "has no name"), ("", "needs a value"), ("Nope", "No account named")):
+        assert says in site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value=value)])
+    assert site.posts == []
+
+
+def test_a_transfer_account_that_reads_back_as_another_is_a_warning():
+    site = Site()
+    site.transfer_account = lambda name, sets: {"id": 14, "name": name}
+    out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value="11")], apply_to_past=True)
+    assert f"asked for: {SOURCE} 11\n" in out and f"saved: {SOURCE} 14\n" in out and "Rules page" in out
+    assert out.startswith("⚠️ Saved, but the rule's transfer source") and "applied to past" in out and len(site.posts) == 1
+
+
+def test_a_swapped_source_and_destination_is_a_warning():
+    site = Site()
+    swapped = {"Sample Account": {"id": 12, "name": "Live Account"}, "Live Account": {"id": 11, "name": "Sample Account"}}
+    site.transfer_account = lambda name, sets: swapped[name]
+    out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value="11"), RA(action=DESTINATION, value="12")])
+    assert out.startswith("⚠️ Saved, but the rule's transfer source")
+    assert f"asked for: {DESTINATION} 12, {SOURCE} 11\n" in out and f"saved: {DESTINATION} 11, {SOURCE} 12\n" in out
 
 
 def test_delete_rules(monkeypatch):

@@ -226,11 +226,12 @@ def rule(action, value, account="11", match="equal"):
 def test_a_transfer_account_is_not_an_account_filter(monkeypatch, action):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
     site = rules.Site()
-    to_allowed = [RA(action=action, value="11")]
+    to_allowed = [rules.TRANSFER, RA(action=action, value="11")]
     for filters in ([RF(field="description", value="x")], [RF(field="account", match="!=", value="11")]):
         out = site.call(tools.rules.save_rule, filters, to_allowed)
         assert out.startswith("🔒") and "account = ..." in out
-    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action=action, value="Live Account")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")],
+                    [rules.TRANSFER, RA(action=action, value="Live Account")])
     assert out.startswith("🔒") and "account 12" in out and site.posts == []
     assert site.call(tools.rules.save_rule, [RF(field="account", value="11")], to_allowed).startswith("✅")
 
