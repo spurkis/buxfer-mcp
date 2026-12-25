@@ -32,15 +32,20 @@ UNITS = {"0": "day", "1": "week", "2": "month", "3": "year"}
 
 def repeat(i=5, **extra):
     """A monthly repeat as /apix/reminders has it."""
-    return {"id": i, "name": "Rent", "description": "Rent", "type": "expense", "transactionType": "expense", "amount": 100,
+    return {"id": i, "name": "Rent", "description": "Rent", "type": "expense", "transactionType": 3, "amount": 100,
             "accountId": 11, "account": dict(SAMPLE), "tags": [{"id": 1, "name": "Sample"}], "periodUnit": "month",
             "periodSize": 1, "startDate": str(NEXT), "stopDate": None, "nextExecution": str(NEXT),
             "numDaysForDueDate": 9, **extra}
 
 
 def transfer(i=6, **extra):
-    r = repeat(i, type="transfer", transactionType="transfer", fromAccount=dict(SAMPLE), toAccount=dict(LIVE), **extra)
+    r = repeat(i, **{"type": "transfer", "transactionType": 6, "fromAccountId": 11, "toAccountId": 12,
+                     "fromAccount": dict(SAMPLE), "toAccount": dict(LIVE), **extra})
     return {k: v for k, v in r.items() if k not in ("account", "accountId")}
+
+
+NO_ACCOUNT = {"id": 0, "name": "None"}  # what Buxfer has on the empty side of a one-sided transfer, beside a null id
+EMPTY_TO = {"toAccountId": None, "toAccount": NO_ACCOUNT}
 
 
 def without(r, *keys):
@@ -48,22 +53,43 @@ def without(r, *keys):
 
 
 class Site:
+    """Keeps repeats as Buxfer does: skipping a later date splits one into parts under the same id. The list shows only
+    the first part, the calendar shows them all, and a delete acts on the part that has its date."""
+
     def __init__(self, *repeats):
         self.repeats = {str(r["id"]): r for r in repeats}
-        self.skipped, self.ticked = {}, {}       # repeat id -> dates skipped; the boxes its form has ticked
+        self.parts = {i: [self.schedule(r)] for i, r in self.repeats.items()}  # every repeat here is monthly
+        self.endless = {i for i, r in self.repeats.items() if not r.get("stopDate")}
+        self.part_fields = {}                    # what the edit form has for a date's part, when not the list's
+        self.ticked = {}                         # repeat id -> the boxes its form has ticked
         self.requests, self.posts, self.form = [], [], {}
         self.fail = lambda site, path, n: None   # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.calendar_link = lambda i, d: f"/reminder?id={i}&eventDate={d}"
-        self.modes = ("event", "schedule_future", "schedule_event")
+        self.modes = None                        # the delete form's choices, when not the usual ones
+
+    @staticmethod
+    def schedule(r):
+        first, stop = apix.parse_day(r.get("nextExecution")), apix.parse_day(r.get("stopDate"))
+        dates = [month_on(n) for n in range(30)] if first else []
+        return [d for d in dates if d >= first and (not stop or d <= stop)]
+
+    def set_parts(self, i, parts):
+        """Keep these parts, and list the first one as Buxfer does."""
+        i, parts = str(i), [p for p in parts if p]
+        self.parts[i] = parts
+        if not parts:
+            self.repeats.pop(i, None)
+            return
+        dates = parts[0]
+        after_last = (dates[-1] + datetime.timedelta(days=31)).replace(day=15)
+        stop = (None if len(parts) == 1 and i in self.endless else
+                dates[0] if len(dates) == 1 else after_last - datetime.timedelta(days=1))
+        self.repeats[i] = {**self.repeats[i], "startDate": str(dates[0]), "nextExecution": str(dates[0]),
+                           "stopDate": stop and str(stop)}
 
     def dates(self, i, offset):
-        r = self.repeats[i]
-        if not r["nextExecution"]:
-            return []
-        d = month_on(offset)
-        on = not r.get("stopDate") or d <= apix.parse_day(r["stopDate"])
-        return [d] if d >= apix.parse_day(r["nextExecution"]) and on and d not in self.skipped.get(i, ()) else []
+        return [d for part in self.parts.get(i, ()) for d in part if d == month_on(offset)]
 
     def fields_html(self, fields, boxes=(), ticked=()):
         return ("".join(f'<input name="{k}" value="{escape(str(v))}">' for k, v in fields.items())
@@ -87,13 +113,25 @@ class Site:
                       "accountId": "12", "fromAccountId": "12", "toAccountId": "12", "reminderId": "", **self.form}
             return self.page("/w/reminder/save", {k: v for k, v in fields.items() if v is not None}, boxes)
         if path == "/reminder/edit":
-            return self.page("/w/reminder/save", {"reminderId": query["id"], "eventDate": query["eventDate"],
-                                                  "editMode": query["editMode"]}, boxes, self.ticked.get(query["id"], ()))
+            r = self.repeats[query["id"]]  # an account that the type doesn't use starts on a live one
+            fields = {"reminderId": query["id"], "eventDate": query["eventDate"], "editMode": query["editMode"],
+                      "description": r["description"], "transactionType": r["transactionType"],
+                      **{f"{side}Id": r.get(f"{side}Id", 12) or "" for side in ("account", "fromAccount", "toAccount")},
+                      "tagNames": ",".join(t["name"] for t in r["tags"]), **self.part_fields}
+            return self.page("/w/reminder/save", {k: v for k, v in fields.items() if v is not None}, boxes,
+                             self.ticked.get(query["id"], ()))
         if path == "/reminder/delete":
             fields = {"id": query["id"], "eventDate": query.get("eventDate") or self.repeats[query["id"]]["nextExecution"],
                       **self.form}
+            date = apix.parse_day(fields["eventDate"])
+            part = next((p for p in self.parts[query["id"]] if date in p), [date, None])
+            modes = self.modes
+            if modes is None:
+                if len(part) == 1:  # its last date: no choice
+                    return self.page("/w/reminder/delete", {**fields, "editMode": "event"})
+                modes = ("event", "schedule_future") + (() if part[0] == date else ("schedule_event",))
             radios = "".join(f'<input type="radio" name="editMode" value="{m}"{" checked" if m == "event" else ""}>'
-                             for m in self.modes)
+                             for m in modes)
             return self.page("/w/reminder/delete", fields, extra=radios)
         if path == "/reminders":
             assert query["periodType"] == "month_current"
@@ -112,32 +150,30 @@ class Site:
         i = str(max(map(int, self.repeats), default=0) + 100)
         kind = {str(v): k for k, v in apix.TYPE_CODES.items()}[f["transactionType"]]
         accounts = {str(a["id"]): a for a in (SAMPLE, LIVE)}
-        r = repeat(int(i), name=f["description"], description=f["description"], type=kind, transactionType=kind,
+        r = repeat(int(i), name=f["description"], description=f["description"], type=kind, transactionType=int(f["transactionType"]),
                    amount=float(f["amount"]), tags=[{"name": t} for t in f.get("tagNames", "").split(",") if t],
                    periodUnit=UNITS[f["customPeriodUnit"] if f["periodUnit"] == "custom" else f["periodUnit"]],
                    periodSize=int(f["periodSize"]), startDate=str(apix.parse_day(f["startDate"])),
                    stopDate=str(apix.parse_day(f["stopDate"])) if f.get("stopDate") else None,
                    nextExecution=str(apix.parse_day(f["startDate"])))
         del r["account"], r["accountId"]
-        for side in ("account", "fromAccount", "toAccount"):
-            if f.get(f"{side}Id"):
-                r[side] = accounts[f[f"{side}Id"]]
+        for side in ("fromAccount", "toAccount") if kind == "transfer" else ("account",):
+            r[side], r[f"{side}Id"] = accounts.get(f[f"{side}Id"], NO_ACCOUNT), int(f[f"{side}Id"] or 0) or None
         self.repeats[i] = r
+        self.parts[i] = [self.schedule(r)]
         self.ticked[i] = [b for b in ("isAlertEnabled", "copyTransaction") if b in f]
 
     def delete(self, f):
-        r, date = self.repeats[f["id"]], apix.parse_day(f["eventDate"])
-        first = date == apix.parse_day(r["nextExecution"])
-        if f["editMode"] == "event":
-            self.skipped.setdefault(f["id"], set()).add(date)
-            if first:
-                r = {**r, "startDate": str(LATER), "nextExecution": str(LATER)}
-        else:
-            r = None if first else {**r, "stopDate": str(date - datetime.timedelta(days=1))}
-        if r:
-            self.repeats[f["id"]] = r
-        else:
-            del self.repeats[f["id"]]
+        date, parts = apix.parse_day(f["eventDate"]), []
+        for part in self.parts[f["id"]]:
+            if date not in part:
+                parts.append(part)
+                continue
+            n = part.index(date)
+            parts += [part[:n], part[n + 1:]] if f["editMode"] == "event" else [part[:n]]
+            if f["editMode"] != "event" and part == self.parts[f["id"]][-1]:
+                self.endless.discard(f["id"])
+        self.set_parts(f["id"], parts)
 
     async def handle(self, _transport, request):
         path, query = request.url.path, dict(request.url.params)
@@ -213,7 +249,7 @@ def test_a_transfer_shows_both_accounts(args, posted):
     text, _ = site.save(transaction_type="transfer", account_id=None, **args)
     form = site.posts[0][1]
     assert (form["accountId"], form["fromAccountId"], form["toAccountId"]) == posted and form["transactionType"] == "6"
-    source = '"Sample Account"' if posted[1] else "Unknown"
+    source = '"Sample Account"' if posted[1] else "(none)"
     assert text.startswith("✅") and f'Account: {source} --> "Live Account"' in text, text
 
 
@@ -377,11 +413,14 @@ def test_account_and_tag_limits(monkeypatch, setting, value, r, args):
     ("BUXFER_WRITE_ACCOUNTS", "11", repeat(accountId="x")),
     ("BUXFER_WRITE_ACCOUNTS", "11", repeat(toAccount={"name": "Live Account"})),
     ("BUXFER_WRITE_ACCOUNTS", "11", repeat(type="transfer")),
-    ("BUXFER_WRITE_ACCOUNTS", "11", {**transfer(5, targetAccountId=12), "toAccount": None}),
+    ("BUXFER_WRITE_ACCOUNTS", "11", repeat(transactionType="swap", targetAccountId=12)),  # a type we don't know
+    ("BUXFER_WRITE_ACCOUNTS", "11", repeat(type="investment", transactionType=3)),
+    ("BUXFER_WRITE_ACCOUNTS", "11", transfer(5, targetAccountId=12, **EMPTY_TO)),
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5, toAccount=NO_ACCOUNT), "toAccountId")),
     # the other side isn't there at all, or is somewhere we don't look
-    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5), "toAccount")),
-    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5, destination=dict(LIVE)), "toAccount")),
-    ("BUXFER_WRITE_ACCOUNTS", "11", repeat(transactionType="transfer", targetAccountId=12)),
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5), "toAccount", "toAccountId")),
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5, destination=dict(LIVE)), "toAccount", "toAccountId")),
+    ("BUXFER_WRITE_ACCOUNTS", "11", repeat(transactionType=6, targetAccountId=12)),
     ("BUXFER_WRITE_ACCOUNTS", "11", without(repeat(targetAccountId=12), "type", "transactionType")),
     ("BUXFER_WRITE_TAGS", "Sample", repeat(tags=[{"id": 1}])), ("BUXFER_WRITE_TAGS", "Sample", repeat(tags="Sample")),
     ("BUXFER_WRITE_TAGS", "Sample", {k: v for k, v in repeat().items() if k != "tags"})])
@@ -395,8 +434,9 @@ def test_what_cannot_be_read_is_not_allowed(monkeypatch, setting, value, r):
 def test_the_limits_allow_what_they_name(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
-    one_sided = {**transfer(6), "toAccount": None}
-    for i, r in (("5", repeat()), ("6", one_sided), ("5", repeat(tags=[]))):
+    to_none, from_none = transfer(6, **EMPTY_TO), transfer(6, toAccountId=11, toAccount=SAMPLE, fromAccountId=None,
+                                                             fromAccount=NO_ACCOUNT)
+    for i, r in (("5", repeat()), ("6", to_none), ("6", from_none), ("5", repeat(tags=[]))):
         assert Site(r).remove(i)[0].startswith("🗑️")
     assert Site().save(tags=["Sample"])[0].startswith("✅")
 
@@ -449,7 +489,8 @@ def test_skip_one_date(date):
     text, _ = site.remove(apply_to="one_date", date=str(date))
     assert text.startswith(f"🗑️ Skipped {date}. The next date is {LATER if date == NEXT else NEXT} ("), text
     assert "couldn't be compared" not in text
-    assert site.posts[0][1]["editMode"] == "event" and site.skipped == {"5": {date}}
+    assert site.posts[0][1]["editMode"] == "event" and len(site.posts) == 1
+    assert ("still has the later dates" in text) == (date == LATER)  # the list now stops before the gap
 
 
 def test_the_calendars_own_way_of_writing_a_date_is_sent_back():
@@ -500,13 +541,128 @@ def test_a_skip_that_the_calendar_cannot_confirm_says_so(link):
 
 def test_skipping_the_last_date_says_that_none_is_left():
     site = Site(repeat(stopDate=str(NEXT)))
-    site.after_post = put_back(nextExecution=None)
-    site.dates = lambda i, offset: [] if site.posts or offset != 1 else [NEXT]
+    site.after_post = lambda s, f: s.repeats.update({"5": repeat(nextExecution=None, stopDate=str(NEXT))})
     assert "It was the last one" in site.remove(apply_to="one_date", date=str(NEXT))[0]
     site = Site(repeat())  # but one without a stop date should go on
     site.after_post = put_back(nextExecution=None)
-    site.dates = lambda i, offset: [] if site.posts or offset != 1 else [NEXT]
     assert site.remove(apply_to="one_date", date=str(NEXT))[0].startswith("⚠️")
+
+
+# --- a repeat in parts, after a later date was skipped ---
+
+def in_parts(*gaps, stop=None):
+    """A repeat with these months skipped."""
+    site = Site(repeat(stopDate=stop and str(stop)))
+    parts = [[]]
+    for d in site.parts["5"][0]:
+        if d in map(month_on, gaps):
+            parts.append([])
+        else:
+            parts[-1].append(d)
+    site.set_parts("5", parts)
+    return site
+
+
+def left(site):
+    return [d for p in site.parts.get("5", ()) for d in p]
+
+
+def test_the_fake_splits_as_buxfer_does():
+    site = Site(repeat())
+    site.remove(apply_to="one_date", date=str(LAST))
+    r = site.repeats["5"]
+    assert (r["nextExecution"], r["stopDate"]) == (str(NEXT), str(LAST - datetime.timedelta(days=1)))
+    assert LAST not in left(site) and month_on(4) in left(site) and len(site.parts["5"]) == 2
+
+
+@pytest.mark.parametrize("gaps", [(3,), (3, 5), (4,), (3, 5, 7)])
+@pytest.mark.parametrize("start", [None, LATER])
+def test_deleting_reaches_every_part(log, gaps, start):
+    site = in_parts(*gaps)
+    text, _ = site.remove(date=str(start) if start else "")
+    assert text.startswith("🗑️ Ended" if start else "🗑️ Deleted the repeating transaction"), text
+    assert left(site) == ([NEXT] if start else []) and len(site.posts) == len(gaps) + 1
+    assert log()[0]["result"] == "ok" and log()[0]["ids"] == ["5"]
+
+
+@pytest.mark.parametrize("n, posts", [(4, 1), (5, 1), (2, 2)])
+def test_ending_from_a_date_in_any_part(n, posts):
+    site = in_parts(3)
+    assert site.remove(date=str(month_on(n)))[0].startswith("🗑️ Ended")
+    assert left(site) == [d for d in (NEXT, LATER, month_on(4)) if d < month_on(n)] and len(site.posts) == posts
+
+
+@pytest.mark.parametrize("n", [1, 2, 4, 6, 7])
+def test_skipping_a_date_in_any_part(n):
+    """The first, last and only date of a part included."""
+    site = in_parts(3, 5)
+    before = left(site)
+    text, _ = site.remove(apply_to="one_date", date=str(month_on(n)))
+    assert text.startswith(f"🗑️ Skipped {month_on(n)}"), text
+    assert left(site) == [d for d in before if d != month_on(n)] and len(site.posts) == 1
+
+
+def test_a_repeat_with_one_date_left_can_be_deleted():
+    """Buxfer's form then has no choice, only a hidden editMode=event."""
+    site = Site(repeat(stopDate=str(NEXT)))
+    assert site.remove()[0].startswith("🗑️ Deleted the repeating transaction")
+    assert site.posts[0][1]["editMode"] == "event" and "5" not in site.repeats
+
+
+def test_skipping_the_last_date_before_a_stop_date():
+    site = Site(repeat(stopDate=str(LAST)))
+    assert site.remove(apply_to="one_date", date=str(LAST))[0].startswith("🗑️ Skipped") and left(site) == [NEXT, LATER]
+
+
+@pytest.mark.parametrize("how, said", [
+    (lambda s, p, n: httpx.Response(200, json={"status": "ERROR", "mesg": "No"}) if p.startswith("/w/") and n == 2 else None, "refused"),
+    (lambda s, p, n: httpx.Response(502, text="bad") if p.startswith("/w/") and n == 2 else None, "may or may not"),
+    (lambda s, p, n: httpx.Response(502, text="bad") if p == "/reminder/delete" and n == 1 else None, "HTTP 502")])
+def test_a_part_that_cannot_be_deleted_is_a_warning_that_says_how_to_go_on(log, how, said):
+    site = in_parts(3)
+    site.fail = how
+    text, is_error = site.remove()
+    assert not is_error and text.startswith("⚠️ Deleted only in part") and said in text, text
+    assert f"date={month_on(4)}" in text and "Don't send it again" not in text and log()[0]["result"] == "check"
+    site.fail = lambda s, p, n: None
+    assert site.remove(date=str(month_on(4)))[0].startswith("🗑️ Deleted") and left(site) == []
+
+
+def test_a_failed_read_after_a_later_part_does_not_ask_for_it_again():
+    site = in_parts(3)
+    site.fail = lambda s, p, n: httpx.Response(502, text="bad") if n == 2 and p == "/apix/reminders" else None
+    assert site.remove()[0].startswith("⚠️ Buxfer accepted this") and len(site.posts) == 2
+
+
+def test_no_more_parts_than_the_most_for_one_call():
+    site = in_parts(*range(2, 30, 2))
+    text, _ = site.remove()
+    assert text.startswith("⚠️ Deleted only in part") and len(site.posts) == 12 and "more than 12 parts" in text
+
+
+@pytest.mark.parametrize("setting, value, fields", [
+    ("BUXFER_WRITE_ACCOUNTS", "11", {"accountId": "12"}), ("BUXFER_WRITE_TAGS", "Sample", {"tagNames": "Sample,Other"}),
+    ("BUXFER_WRITE_ACCOUNTS", "11", {"transactionType": "6", "fromAccountId": "11", "toAccountId": "12"}),
+    (LIMIT, "Rent", {"description": "Other"}), (LIMIT, "Rent", {"tagNames": None}), (LIMIT, "Rent", {"reminderId": "7"})])
+def test_the_limits_hold_for_a_part_the_list_does_not_show(monkeypatch, setting, value, fields):
+    monkeypatch.setenv(setting, value)
+    for args in ({"date": str(month_on(5))}, {"apply_to": "one_date", "date": str(month_on(5))}):
+        site = in_parts(3)
+        site.part_fields = fields
+        text, is_error = site.remove(**args)
+        assert is_error and site.posts == [], text
+    site = in_parts(3)
+    site.part_fields = fields
+    text, _ = site.remove(date=str(LATER))  # the first part may go, the next may not
+    assert text.startswith("⚠️ Deleted only in part") and len(site.posts) == 1 and month_on(4) in left(site)
+    site = in_parts(3)
+    assert site.remove(date=str(LATER))[0].startswith("🗑️ Ended")
+
+
+def test_past_dates_in_this_months_calendar_are_ignored():
+    site = Site(repeat(nextExecution=str(LATER)))
+    site.dates = lambda i, offset: [NEXT] * (offset == 1 and not site.posts) + Site.dates(site, i, offset)
+    assert site.remove(apply_to="one_date", date=str(LAST))[0].startswith("🗑️ Skipped")
 
 
 def test_a_repeat_without_a_next_date_is_left_alone():
@@ -527,15 +683,20 @@ def test_delete_stops_when_the_form_is_not_as_expected(form, modes):
 
 
 def restore(site, form):
-    site.repeats["5"], site.skipped = repeat(), {}
+    site.repeats["5"], site.parts["5"] = repeat(), [Site.schedule(repeat())]
 
 
 def drop(site, form):
     site.repeats.pop("5", None)
 
 
-def skip_more(site, form):
-    site.skipped = {"5": {LATER, LAST}}
+def lose(*dates):
+    """More dates go than were asked for."""
+    return lambda site, form: site.set_parts("5", [[d for d in p if d not in dates] for p in site.parts["5"]])
+
+
+def lose_after(date):
+    return lambda site, form: site.set_parts("5", [[d for d in p if d <= date] for p in site.parts["5"]])
 
 
 def put_back(**extra):
@@ -550,12 +711,13 @@ def put_back(**extra):
     ({"date": str(LATER)}, put_back(nextExecution=str(TODAY)), "other dates"),
     ({"apply_to": "one_date", "date": str(NEXT)}, restore, "still shows a date"),
     ({"apply_to": "one_date", "date": str(NEXT)}, drop, "whole repeating transaction is gone"),
-    ({"apply_to": "one_date", "date": str(LATER)}, skip_more, "other dates"),
+    ({"apply_to": "one_date", "date": str(LATER)}, lose(LAST), "other dates"),
     ({"apply_to": "one_date", "date": str(LATER)}, put_back(amount=1), "other details"),
-    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=None), "other dates"),
-    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=str(LAST)), "other dates"),
-    ({"apply_to": "one_date", "date": str(NEXT)}, lambda s, f: s.skipped.update({"5": {LATER}}), "other dates"),
-    ({"date": str(month_on(4))}, put_back(stopDate=str(NEXT)), "other dates"),  # ended too early
+    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=None), "next date isn't"),
+    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=str(LAST)), "next date isn't"),
+    ({"apply_to": "one_date", "date": str(NEXT)}, lose(LATER), "other dates"),
+    ({"apply_to": "one_date", "date": str(LATER)}, lose_after(NEXT), "other dates"),
+    ({"date": str(month_on(4))}, lose_after(NEXT), "other dates"),  # ended too early
     ({}, lambda s, f: s.repeats["7"].update(amount=1), "other repeating transactions changed"),
     ({}, lambda s, f: s.repeats.pop("7"), "Another one is gone")])
 def test_delete_that_does_not_read_back_is_a_warning(log, args, what, said):
@@ -578,7 +740,6 @@ def test_delete_that_cannot_be_read_back_is_a_warning():
 def test_an_ended_repeat_may_stay_in_the_list():
     site = Site(repeat())
     site.after_post = lambda s, f: s.repeats.update({"5": repeat(nextExecution=None, stopDate=str(TODAY))})
-    site.dates = lambda i, offset: []
     assert site.remove()[0].startswith("🗑️ Deleted all dates to come")
 
 

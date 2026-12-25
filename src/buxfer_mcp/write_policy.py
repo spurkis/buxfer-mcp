@@ -217,6 +217,11 @@ def check_repeat(repeat_id, names):
                       [f"Repeat{' ' + ident(repeat_id) if repeat_id else ''}: {quote(n)}" for n in names])
 
 
+def repeats_limited():
+    """Whether any limit depends on what a repeat holds."""
+    return any(_entries(name) is not None for name in LIMITS)
+
+
 def all_accounts_allowed():
     return allowed() is None
 

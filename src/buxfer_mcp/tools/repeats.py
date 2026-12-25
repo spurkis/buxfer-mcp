@@ -3,7 +3,7 @@ import datetime
 
 from .. import apix, audit, credentials, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, day, failure, fmt_amount, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain, failure, fmt_amount, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import find_by_name, with_source
 from ..writes import check_amount, check_policy, check_tags, compare, diffs_note, web_date
@@ -11,13 +11,13 @@ from ..writes import check_amount, check_policy, check_tags, compare, diffs_note
 SIDES = ("account", "fromAccount", "toAccount")
 
 def types_of(r):
-    """The types we know in a repeat's `type` and `transactionType`, as words or the form's codes. Both should have it."""
+    """What a repeat's `type` (a word) and `transactionType` (the form's code) say, as words. They should agree."""
     names = {str(code): name for name, code in apix.TYPE_CODES.items()}
     values = [str(r.get(k) or "").lower() for k in ("type", "transactionType")]
-    return [names.get(v, v) for v in values if v in names or v in apix.TYPE_CODES]
+    return [names.get(v, v) for v in values if v]
 
 def type_of(r):
-    return next(iter(types_of(r)), r.get("type"))
+    return next((t for t in types_of(r) if t in apix.TYPE_CODES), r.get("type"))
 
 def side_ids(r, side):
     """The account ids a repeat has on one side, from the account itself and the id beside it."""
@@ -25,7 +25,17 @@ def side_ids(r, side):
     found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
     return {str(i) for i in found if i not in (None, "", 0, "0")}
 
+def side_empty(r, side):
+    """Whether Buxfer says that a side has no account: a key without a value. A one-sided transfer has null as the
+    empty side's id, beside an account of id 0 named "None"."""
+    account = r.get(side)
+    if account and not (isinstance(account, dict) and str(account.get("id")) == "0" and f"{side}Id" in r):
+        return False
+    return (side in r or f"{side}Id" in r) and not side_ids(r, side)
+
 def side_name(r, side):
+    if side_empty(r, side):
+        return "(none)"
     account = r.get(side)
     if isinstance(account, dict) and account.get("name"):
         return name_of(account)
@@ -66,7 +76,7 @@ def format_repeat(r):
 
 @tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
 async def list_repeats(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account (both for a transfer), tags, how often, and the next date. It can't say which ones add their transactions by themselves. search keeps those whose description, accounts or tags contain the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next. Needs a Buxfer website session from sign_in."""
+    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account (both for a transfer), tags, how often, and the next date. It can't say which ones add their transactions by themselves. "until" may be only the end of a part: when a later date was skipped, Buxfer lists the dates before the gap, and the rest goes on after it. search keeps those whose description, accounts or tags contain the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next. Needs a Buxfer website session from sign_in."""
     logger.info("Fetching repeating transactions")
     if start < 1:
         return listing.BAD_START
@@ -140,12 +150,13 @@ async def check_limits(r):
     ids = set().union(*(side_ids(r, s) for s in SIDES))
     if not write_policy.all_accounts_allowed():
         kinds = set(types_of(r))
-        unread = len(kinds) > 1 or not ids or any(not i.isdecimal() for i in ids) or any(r.get(s) and not side_ids(r, s) for s in SIDES)
-        if not kinds or "transfer" in kinds:
+        unread = len(kinds) > 1 or not ids or any(not i.isdecimal() for i in ids) or any(
+            r.get(s) and not side_ids(r, s) and not side_empty(r, s) for s in SIDES)
+        if not kinds or kinds - {"expense", "income", "refund"}:
             # A transfer may have one side only, but then Buxfer must say that the other is empty: one that's
             # just missing may be there under a name we don't know
             known = {*SIDES, *(f"{s}Id" for s in SIDES)}
-            unread |= any(s not in r and f"{s}Id" not in r for s in SIDES[1:])
+            unread |= any(not side_ids(r, s) and not side_empty(r, s) for s in SIDES[1:])
             unread |= not (side_ids(r, "fromAccount") or side_ids(r, "toAccount"))
             unread |= any("account" in str(k).lower() and v for k, v in r.items() if k not in known)
         if unread:
@@ -349,45 +360,106 @@ async def writing(work):
 # --- delete ---
 
 MONTHS_AHEAD = 12  # how far the calendar is read
+MAX_PARTS = 12     # most parts of one repeat that a call deletes
+
+# Skipping a later date splits a repeat into parts under the same id. /apix/reminders shows only the current part, whose
+# stopDate is then before the gap, while the calendar shows them all. A delete acts only on the part that has its date.
 
 def months_to(date):
     today = datetime.date.today()
     return (date.year - today.year) * 12 + date.month - today.month
 
-async def calendar_dates(repeat_id, following, date):
-    """{date: its link's eventDate} of a repeat, from the month of its next date (following) to the one after date, so
-    that nothing on the way or just after can go unnoticed. Empty when that is further ahead than we read."""
+async def calendar_dates(repeat_id, following, last):
+    """{date: its link's eventDate} of a repeat, from the month of its next date (following) to the month `last` months
+    from this one. Dates before the next one, which this month's page also shows, are left out."""
     found = {}
-    for offset in range(max(0, months_to(following)), min(MONTHS_AHEAD, max(0, months_to(date)) + 1) + 1):
+    for offset in range(max(0, months_to(following)), min(MONTHS_AHEAD, last) + 1):
         found.update(await apix.fetch_repeat_dates(repeat_id, offset))
-    return found
+    return {d: raw for d, raw in found.items() if d >= following}
+
+async def calendar_past(repeat_id, following, date):
+    """As calendar_dates, up to the first month that shows a date after this one: (the dates, that month)."""
+    found, offset = {}, max(0, months_to(following))
+    while offset <= MONTHS_AHEAD:
+        found.update(await apix.fetch_repeat_dates(repeat_id, offset))
+        if any(d > date for d in found):
+            break
+        offset += 1
+    return {d: raw for d, raw in found.items() if d >= following}, min(offset, MONTHS_AHEAD)
 
 async def find_date(r, date, apply_to):
     """(the date a delete is for, the repeat's next date, the calendar's dates up to it, or None when there are none to
-    compare with). Buxfer opens its form for any date, on the schedule or not, so the date is checked here."""
-    following = apix.parse_day(r.get("nextExecution"))
+    compare with, the last month read). Buxfer opens its form for any date, on the schedule or not, so the date is
+    checked here."""
+    repeat_id, following = r.get("id"), apix.parse_day(r.get("nextExecution"))
     if not following:
         raise Problem("Buxfer gives no next date for this repeating transaction, so there's none to delete from. The "
                       "person can delete it in Buxfer. Nothing was changed")
     if not date or date == following:
         if apply_to == "this_and_future":
-            return following, following, None  # nothing should be left to compare
+            return following, following, None, 0  # nothing should be left to compare
         try:
-            dates = await calendar_dates(r.get("id"), following, following)
+            dates, last = await calendar_past(repeat_id, following, following)
         except ValueError as e:  # the list has vouched for the date; the answer says what wasn't checked
             logger.warning(f"Couldn't read the calendar before a skip: {type(e).__name__}")
-            dates = {}
-        return following, following, dates if following in dates else None
+            dates, last = {}, 0
+        return following, following, dates if following in dates else None, last
     if date < following:
         raise Problem(f"{date} is before the next date, {following}. Only the next date or a later one can be given; a "
                       "transaction Buxfer has already added is an ordinary one (delete_transactions). Nothing was changed")
     if months_to(date) > MONTHS_AHEAD:
         raise Problem(f"{date} is more than {MONTHS_AHEAD} months ahead, further than this server checks. Nothing was changed")
-    dates = await calendar_dates(r.get("id"), following, date)
+    if apply_to == "one_date":
+        dates, last = await calendar_past(repeat_id, following, date)
+    else:
+        last = months_to(date)
+        dates = await calendar_dates(repeat_id, following, last)
     if date not in dates:
         raise Problem(f"Buxfer's calendar doesn't show this repeating transaction on {date} (its next date is "
                       f"{following}). Nothing was changed")
-    return date, following, dates
+    return date, following, dates, last
+
+async def check_part_limits(r, date):
+    """Check the limits for the part of a repeat that has this date. The list shows only the current part, and another
+    could have other accounts, tags or a name of its own, so for those the edit form is read."""
+    stop = apix.parse_day(r.get("stopDate"))
+    if not r.get("stopDate") or (stop and date <= stop) or not write_policy.repeats_limited():
+        return
+    _, _, fields = await apix.get_form(
+        "/reminder/edit", {"id": r.get("id"), "eventDate": date.isoformat(), "editMode": MODES["this_and_future"]})
+    needed = ("description", "transactionType", "accountId", "fromAccountId", "toAccountId", "tagNames")
+    if str(fields.get("reminderId")) != str(r.get("id")) or any(f not in fields for f in needed):
+        raise Problem(f"Buxfer's edit form for {date} wasn't as expected, so the limits can't be checked")
+    part = {"id": r.get("id"), "description": fields["description"], "transactionType": fields["transactionType"],
+            "tags": [{"name": t.strip()} for t in fields["tagNames"].split(",") if t.strip()]}
+    # The form starts the accounts that a type doesn't use on some real account
+    sides = SIDES[1:] if type_of(part) == "transfer" else SIDES[:1]
+    await check_limits({**part, **{f"{s}Id": fields[f"{s}Id"] for s in sides}})
+
+async def post_delete(repeat_id, date, raw, apply_to, look):
+    """Get Buxfer's delete form for a date, check it and post it. raw: the date for the form's address, or "" for the
+    next date, which Buxfer starts on."""
+    token, action, fields, html = await apix.get_form_page("/reminder/delete", {"id": repeat_id, **({"eventDate": raw} if raw else {})})
+    check_action(action, DELETE_ACTION)
+    if str(fields.get("id")) != repeat_id or apix.parse_day(fields.get("eventDate")) != date:
+        raise apix.BuxferError("Buxfer's delete form is for a different repeating transaction or date; nothing was changed")
+    mode, offered = MODES[apply_to], {m for m in (*MODES.values(), "schedule_event") if f'value="{m}"' in html}
+    if offered == {"event"} and fields.get("editMode") == "event":
+        mode = "event"  # the last date of its part: Buxfer gives no choice, and this date is all there is to delete
+    if "editMode" not in fields or mode not in offered:
+        raise apix.BuxferError("Buxfer's delete form doesn't have the choice of dates we expect; nothing was changed")
+    await send(action, token, {**fields, "editMode": mode}, look)
+
+async def read_left(repeat_id, date, following, last):
+    """(all repeats, this one or None, its dates in the calendar) after a delete."""
+    after = await apix.fetch_items("reminders")
+    now = by_id(after).get(repeat_id)
+    return after, now, set(await calendar_dates(repeat_id, following, last)) if now else set()
+
+def first_left(now, left, date):
+    """The first date from this one on that Buxfer still has, or None."""
+    upcoming = apix.parse_day(now.get("nextExecution")) if now else None
+    return min((d for d in (*left, upcoming) if d and d >= date), default=None)
 
 async def website_delete_repeat(repeat_id, apply_to, date):
     write_policy.check_delete("repeats")
@@ -396,25 +468,34 @@ async def website_delete_repeat(repeat_id, apply_to, date):
     if not old:
         raise Problem(f"No repeating transaction with id {repeat_id} (see list_repeats); nothing was changed")
     await check_limits(old)
-    date, following, dates = await find_date(old, date, apply_to)
+    date, following, dates, last = await find_date(old, date, apply_to)
+    await check_part_limits(old, date)
 
-    params = {"id": repeat_id, **({"eventDate": dates[date]} if date != following else {})}  # Buxfer starts on the next date
-    token, action, fields, html = await apix.get_form_page("/reminder/delete", params)
-    check_action(action, DELETE_ACTION)
-    mode = MODES[apply_to]
-    if str(fields.get("id")) != repeat_id or apix.parse_day(fields.get("eventDate")) != date:
-        raise apix.BuxferError("Buxfer's delete form is for a different repeating transaction or date; nothing was changed")
-    if "editMode" not in fields or f'value="{mode}"' not in html:
-        raise apix.BuxferError("Buxfer's delete form doesn't have the choice of dates we expect; nothing was changed")
     look = f"Look for repeat {repeat_id} with list_repeats, and at its dates in Buxfer's calendar, first."
-    audit.write([repeat_id], before={repeat_id: details(old)}, action="delete", apply_to=apply_to)
-    await send(action, token, {**fields, "editMode": mode}, look)
+    target, raw = date, dates[date] if date != following else ""
+    if apply_to == "this_and_future":
+        last = MONTHS_AHEAD  # any part left after a gap must be found
+    now, rest, posted = old, None, 0
     try:
-        after = await apix.fetch_items("reminders")
-        now = by_id(after).get(repeat_id)
-        left = set(await calendar_dates(repeat_id, following, date)) if now else set()
+        while True:
+            if posted:  # the next part, which may not be like the first
+                await check_limits(now)
+                await check_part_limits(now, target)
+            audit.write([repeat_id], before={repeat_id: details(old)}, action="delete", apply_to=apply_to)
+            await post_delete(repeat_id, target, raw, apply_to, look)
+            posted, rest = posted + 1, None
+            after, now, left = await read_left(repeat_id, date, following, last)
+            found = first_left(now, left, date) if apply_to == "this_and_future" else None
+            if not found or found <= target:
+                break
+            rest = target = found
+            raw = found.isoformat()
+            if posted == MAX_PARTS:
+                raise Problem(f"It has more than {MAX_PARTS} parts, the most for one call.")
     except Exception as e:
-        return writes.unchecked(e, look, [format_repeat(old)])
+        if not posted:
+            raise
+        return part_deleted(e, date, rest, old, look) if rest else writes.unchecked(e, look, [format_repeat(old)])
     wrong = what_is_wrong(apply_to, date, following, old, now, None if dates is None else set(dates), left)
     others = others_changed(before, after, repeat_id)
     rows = ["Before:", format_repeat(old), "Now:", format_repeat(now)] if now else [format_repeat(old)]
@@ -422,20 +503,34 @@ async def website_delete_repeat(repeat_id, apply_to, date):
         return writes.unchecked(Problem(wrong or "other repeating transactions changed."), look, [*rows, *others],
                                 others and OTHERS_NOTE)
     audit.done([repeat_id], after={repeat_id: details(now)} if now else None)
-    unchecked = ""
+    note = ""
     if apply_to == "one_date":
         upcoming = apix.parse_day(now.get("nextExecution"))
         done = f"Skipped {date}. " + (f"The next date is {upcoming}" if upcoming else "It was the last one, so no date is left")
         if dates is None:
-            unchecked = ("⚠️ Buxfer's calendar couldn't be compared before and after, so the person should check there "
-                         "that no other date is gone.")
+            note = ("⚠️ Buxfer's calendar couldn't be compared before and after, so the person should check there "
+                    "that no other date is gone.")
+        elif any(d > date for d in left) and now.get("stopDate") and iso(now["stopDate"]) < date.isoformat():
+            note = ("ℹ️ Buxfer now lists only the dates before the skipped one, so it seems to end there. Its calendar "
+                    "still has the later dates.")
     elif not now:
         done = "Deleted the repeating transaction"
     elif date == following:
         done = "Deleted all dates to come. Buxfer still lists the repeating transaction, without any"
     else:
-        done = f"Ended the repeating transaction before {date}. Its earlier dates stay"
-    return answer(f"🗑️ {done} (this can't be undone).", rows, unchecked)
+        done = (f"Ended the repeating transaction before {date}. Its earlier dates stay, and Buxfer's calendar shows "
+                f"none from then on, {MONTHS_AHEAD} months ahead")
+    return answer(f"🗑️ {done} (this can't be undone).", rows, note)
+
+def part_deleted(error, date, rest, old, look):
+    """The answer when some parts of a repeat are deleted and a later one isn't. Unlike other unclear writes, this one
+    needs another call, which starts at the date that's left."""
+    audit.done(matches=False)
+    text, rows = explain(error)
+    return answer(f"⚠️ Deleted only in part. Dates from {date} on are gone, but not the ones from {rest} on: a date "
+                  f"skipped earlier splits a repeating transaction into parts, and a later part couldn't be deleted: "
+                  f"{text}\n\n{look} To delete the rest, call delete_repeat again with apply_to=this_and_future and "
+                  f"date={rest}.", ["Before:", format_repeat(old), *rows])
 
 def what_is_wrong(apply_to, date, following, old, now, dates, left):
     """Why a delete didn't read back as asked, or "". dates, left: the calendar's dates before (None when it wasn't
@@ -446,27 +541,30 @@ def what_is_wrong(apply_to, date, following, old, now, dates, left):
             return ""
         return "the whole repeating transaction is gone from Buxfer's list, not only what was asked."
     upcoming = apix.parse_day(now.get("nextExecution"))
+    later = [d for d in dates or () if d > date]
+    # A skip may split the repeat, which moves its start and stop. That's fine only when the calendar shows that the
+    # dates after the gap are still there, or there were none.
+    moved = ["start_date", "next"]
+    if apply_to == "this_and_future" or later or (dates is not None and old.get("stopDate")):
+        moved.append("stop_date")
     if apply_to == "one_date":
-        gone, may_change = {date}, ("start_date", "next")
-        still = date in left or upcoming == date
+        still, same = date in left or upcoming == date, dates is None or left == dates - {date}
     else:
-        gone, may_change = {d for d in dates or () if d >= date}, ("start_date", "stop_date", "next")
-        still = any(d >= date for d in left) or bool(upcoming and upcoming >= date)
+        still = first_left(now, left, date) is not None
+        same = {d for d in left if d < date} == {d for d in dates or () if d < date}
     if still:
         return "Buxfer still shows a date that should be gone."
-    if (dates is not None and left != dates - gone) or (not first and upcoming != following):
+    if not same or (not first and upcoming != following):
         return "other dates of this repeating transaction changed too."
-    if apply_to == "one_date" and first:
-        rest = [d for d in dates or () if d > date]
-        if (rest and upcoming != min(rest)) or (not upcoming and not old.get("stopDate")):
-            return "the next date isn't the one that should follow."
-    if not same_but(old, now, *may_change):
+    if apply_to == "one_date" and first and ((later and upcoming != min(later)) or (not upcoming and not old.get("stopDate"))):
+        return "the next date isn't the one that should follow."
+    if not same_but(old, now, *moved):
         return "other details of this repeating transaction changed too."
     return ""
 
 @tool(name="delete_repeat", title="Delete or skip a repeating transaction", annotations=WRITE)
 async def delete_repeat(repeat_id: str, apply_to: inputs.ApplyTo, date: str = "") -> str:
-    """Delete one of Buxfer's repeating transactions, or skip one of its dates. Can't be undone. repeat_id comes from list_repeats. apply_to has no default: one_date skips only that date (date is then required) and keeps the rest; this_and_future without a date deletes it from its next date on, so the whole repeat, and with a later date ends it before that date. If the person didn't say which dates they mean, ask. date (YYYY-MM-DD) is the next date, or a later one in Buxfer's calendar up to 12 months ahead. A transaction Buxfer has already added is an ordinary one: use delete_transactions or save_transaction for it. One repeat per call. Only works when the server's config allows deletes, writes to repeats, and this one's name or id, accounts and tags. Needs the Buxfer website session (sign_in)."""
+    """Delete one of Buxfer's repeating transactions, or skip one of its dates. Can't be undone. repeat_id comes from list_repeats. apply_to has no default: one_date skips only that date (date is then required) and keeps the rest; this_and_future without a date deletes it from its next date on, so the whole repeat, and with a later date ends it before that date (dates after an earlier skip included). If the person didn't say which dates they mean, ask. date (YYYY-MM-DD) is the next date, or a later one in Buxfer's calendar up to 12 months ahead. A transaction Buxfer has already added is an ordinary one: use delete_transactions or save_transaction for it. One repeat per call. Only works when the server's config allows deletes, writes to repeats, and this one's name or id, accounts and tags. Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting a repeating transaction")
     repeat_id = repeat_id.strip()
     if not (repeat_id.isascii() and repeat_id.isdigit()):
