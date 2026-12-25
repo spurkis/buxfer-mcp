@@ -211,4 +211,5 @@ Agents vary, so one pass is a sanity check, not proof.
 - Unicode and HTML in transaction text fields (tag names are tested), amounts with more than 2 decimal places, and dates in other formats.
 - Whether a JSON or OFX statement can bring in transactions as Reconciled (QIF and IIF don't: see [website-api.md](website-api.md)). With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
-- Moving a tag to a new parent, and changing a budget's account: both were sent, but not checked before the test record was deleted.
+- Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
+- Budgets for income, for periods other than a month or once, for all accounts, or starting later than this month.

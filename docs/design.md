@@ -60,10 +60,10 @@ Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `act
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ the new id is not returned |
+| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
 | ✅ | 5.2 | Read | `list_budgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
-| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent |
-| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones <br> ❌ can’t be undone |
+| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent, and the form doesn’t show when it’s on |
+| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
 
 ### 6. Sync Accounts
 Fields: *n/a*
