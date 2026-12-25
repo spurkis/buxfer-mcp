@@ -1,11 +1,18 @@
 # Weekly version update PRs. Security alerts and security fix PRs are repository settings.
+# The cooldown skips releases under a week old, as a hijacked one is often noticed within days.
 version: 2
 updates:
   - package-ecosystem: pip
-    directory: /
+    directories:
+      - /
+      - /.github/scanners
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

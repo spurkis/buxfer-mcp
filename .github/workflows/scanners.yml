@@ -1,0 +1,58 @@
+name: Scanners
+
+# Checks that CodeQL doesn't make: see "Security scanners" in docs/testing.md. A finding fails the job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 5 * * 1" # weekly, as zizmor looks up newly reported holes in actions
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    name: zizmor (GitHub Actions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r .github/scanners/zizmor.txt
+      - run: zizmor .github
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, to look up the actions on GitHub
+
+  skills:
+    name: Cisco Skill Scanner (agent skills)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r .github/scanners/skill-scanner.txt
+      # Local rules only. Never add --use-llm, --use-aidefense or --use-virustotal: they send files to other services.
+      - run: skill-scanner scan-all .claude/skills --recursive --use-behavioral --use-trigger --fail-on-severity medium
+
+  bandit:
+    name: Bandit (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r .github/scanners/bandit.txt
+      - run: bandit -ll -r src buxfer_server.py # -ll: medium severity and up
