@@ -47,7 +47,7 @@ If a finding is wrong, silence that one line, with the reason beside it (`# nose
 
 Buxfer doesn't document its website API, so every route in [website-api.md](website-api.md) was checked live, on test data only. Any new live test follows the same rules:
 
-- **Test accounts only:** accounts whose type is `TEST` (here, Test Account A and Test Account B). Never write to a real account.
+- **Test accounts only:** accounts whose type is `TEST` (here, Test Account A and Test Account B). Never write to a real account. The one exception is a sync, which can't be tried on test accounts: [ADR 0006](ADR/0006-sync-accounts.md#acceptance-checks), check 12, is a single run, and needs the maintainer's yes for that run.
 - **Test tags only:** tags under `Test`. Never put a real tag on a test transaction, and give test repeating transactions, budgets and rules only test accounts and tags.
 - **Check before each write:** every scripted write checks the account, the tags and `periodUnit=never` before posting.
 - **Compare before and after:** before writing rules, repeats or budgets, save the whole list, and compare it after every write; the real records must not change. A test rule's account filter is a test account. Buxfer's own rules can run on imported or changed rows, so a real rule can tag a test row.

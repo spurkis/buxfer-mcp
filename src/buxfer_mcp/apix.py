@@ -8,6 +8,7 @@ import re
 import urllib.parse
 from html import unescape
 from html.parser import HTMLParser
+from typing import NamedTuple
 
 import httpx
 
@@ -422,6 +423,144 @@ async def fetch_repeat_dates(repeat_id, offset):
                               "have changed", [f"Date: {quote(raw)}"])
         dates[date] = raw
     return dates
+
+
+# === Sync. See docs/website-api.md, "Sync". ===
+
+SYNC_INACTIVE, SYNC_RUNNING, SYNC_COMPLETED, SYNC_CANCELLED = range(4)  # the progress's status
+SYNC_NEEDS_ANSWER, SYNC_FAILED = 3, 4  # syncStatus: the accounts the bank wants an answer for, and those that failed
+
+
+class SyncProgress(NamedTuple):
+    """Where the sync that runs now is, or how the last one ended."""
+    status: int
+    total: int
+    syncing: int
+    synced: int
+    failed: int
+    needs_answer: int
+    transactions: int
+    events: frozenset  # the ids of the sync's events: a new sync has new ones
+
+
+_SYNC_COUNTS = ("status", "numSyncableAccounts", "numSyncingAccounts", "numSyncedAccounts", "numFailedAccounts",
+                "numChallengeErrors", "numTransactions")
+
+
+async def fetch_sync_progress():
+    """GET /sync/all/progress. Anything we don't know stops it: a sync mustn't start on a guess."""
+    body = await _site_request("GET", "/sync/all/progress")
+    _check_page(body, "Buxfer's sync progress returned an error")
+    progress = body.get("progress")
+    if not isinstance(progress, dict):
+        raise BuxferError("Buxfer's sync progress wasn't as expected: there is no `progress`. The website may have changed")
+    odd = [k for k in _SYNC_COUNTS if type(progress.get(k)) is not int or progress[k] < 0]
+    events = progress.get("syncEventIds")
+    if not isinstance(events, list) or any(not re.fullmatch(r"\d{1,20}", str(e), re.ASCII) for e in events):
+        odd.append("syncEventIds")
+    if "status" not in odd and progress["status"] > SYNC_CANCELLED:
+        odd.append("status")
+    if odd:
+        raise BuxferError(f"Buxfer's sync progress couldn't be read: {', '.join(f'`{k}`' for k in odd)} is missing or "
+                          "isn't a value we know. The website may have changed")
+    return SyncProgress(*(progress[k] for k in _SYNC_COUNTS), frozenset(map(str, events)))
+
+
+def _check_page(body, text):
+    if body.get("status") != "OK":
+        msg = str(body.get("mesg") or "").strip()
+        if "log in" in msg.lower() or "login" in msg.lower():
+            raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
+        raise BuxferError(text, says=msg)
+
+
+class _SyncListParser(HTMLParser):
+    """The rows of the sync dialog's table.UIItemList: [({account id: name}, error)]. One row can hold several
+    accounts. Only links to /account?id= are taken: the one to /sync?accountId= may start a sync."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.dialog, self.rows = False, []
+        self._tables = self._divs = 0  # how deep we are in the list's table, and in a row's error
+        self._account = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        self.dialog = self.dialog or "UISyncAllInfo" in classes
+        if tag == "table" and (self._tables or "UIItemList" in classes):
+            self._tables += 1
+        if not self._tables:
+            return
+        if tag == "tr" and self._tables == 1:
+            self.rows.append(({}, []))
+            self._divs, self._account = 0, None
+        elif tag == "div" and self.rows and (self._divs or "readableText" in classes):
+            self._divs += 1
+        elif tag == "a" and self.rows:
+            self._account = self._account_id(a.get("href"))
+            if self._account:
+                self.rows[-1][0].setdefault(self._account, [])
+
+    @staticmethod
+    def _account_id(href):
+        try:
+            url = urllib.parse.urlsplit(href or "")
+        except ValueError:
+            return None
+        found = urllib.parse.parse_qs(url.query).get("id", [""])[0] if url.path == "/account" else ""
+        return found if re.fullmatch(r"\d{1,20}", found, re.ASCII) else None
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self._tables:
+            self._tables -= 1
+        elif tag == "div" and self._divs:
+            self._divs -= 1
+        elif tag == "a":
+            self._account = None
+
+    def handle_data(self, data):
+        if not self._tables or not self.rows:
+            return
+        accounts, error = self.rows[-1]
+        if self._account:
+            accounts[self._account].append(data)
+        elif self._divs:
+            error.append(data)
+
+
+async def fetch_sync_accounts(sync_status):
+    """The accounts with one result in the last sync, from /sync/all/info: {id: (name, Buxfer's error)}."""
+    body = await _site_request("GET", "/sync/all/info", {"syncStatus": sync_status})
+    _check_page(body, "Buxfer's list of synced accounts returned an error")
+    p = _SyncListParser()
+    p.feed(body.get("html") if isinstance(body.get("html"), str) else "")
+    found = {}
+    for accounts, error in p.rows:
+        error = " ".join("".join(error).split())
+        if error and not accounts:
+            raise BuxferError("Buxfer's list of synced accounts has a row whose account couldn't be read")
+        for i, name in accounts.items():
+            found[i] = (" ".join("".join(name).split()), error)
+    if not p.dialog:
+        raise BuxferError("Buxfer's list of synced accounts wasn't as expected; the website may have changed")
+    return found
+
+
+async def sync_token():
+    """An authToken for the two requests below, which have no form of their own. It comes from a small form that changes
+    nothing, not from the dashboard, whose page can start a sync."""
+    token, _, _ = await get_form("/tag/add")
+    return token
+
+
+async def start_sync(token):
+    """Start Buxfer's Sync All: every account that can sync. Buxfer's page then sends continue_sync once."""
+    await post_form("/w/sync/all/start", token, {})
+
+
+async def continue_sync(token):
+    await post_form("/w/sync/all/continue", token, {})
 
 
 # === Statement upload (two steps; see docs/website-api.md, "Uploading a statement") ===

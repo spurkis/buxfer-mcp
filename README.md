@@ -14,6 +14,7 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
 - **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
 - **List Accounts**: View all your Buxfer accounts with current balances and sync status.
+- **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
 - **List Budgets & Tags**: View your budgets and transaction tags.
@@ -153,6 +154,8 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 **What the limits do on repeating transactions.** Turn on `repeats` in `BUXFER_WRITES`. A repeating transaction must then pass every limit: its name or id, every account on it and every tag on it. For a change, that goes for what it has now and what it would have. Buxfer adds its transactions from then on, even if `transactions` is off. Names aren't unique, so a name in `BUXFER_WRITE_REPEATS` allows every repeating transaction that has it; `BUXFER_WRITE_ACCOUNTS` is the stronger limit. A new one has no id yet, so with only ids listed none can be created. A name with a comma needs a `*` pattern or the id.
 
+**What the limits do on a sync.** Turn on `sync` in `BUXFER_WRITES`. Buxfer syncs every linked account at once and can't leave any out, so with `BUXFER_WRITE_ACCOUNTS` set, a sync starts only if every account that can sync is in it. The other limits have no effect on a sync: Buxfer's own rules still tag what comes in. `check_sync` only reads, so it always works. The sign-in window blocks Buxfer's own requests to start a sync.
+
 **What `BUXFER_ALLOW_RECONCILE=no` leaves alone.** A transaction that is already Reconciled can still be edited, and stays Reconciled unless you change its status. Rules already in Buxfer that set Reconciled still run. A statement file might carry a status of its own. In live tests, QIF and IIF files never brought in Reconciled transactions; JSON and OFX files haven't been tested. The server doesn't look for a status in the file: it counts the account's Reconciled transactions before and after an upload, and warns if there are more. That count can't see transactions dated after today.
 
 **What `BUXFER_ALLOW_DELETE=no` covers.** Besides the delete tools, it refuses `unsplit_transaction`, and `split_transaction` with fewer pieces than before, because a split's pieces are transactions too. Changing a record isn't a delete, so a rule can still be replaced, a tag renamed, or a tag taken off a transaction.
@@ -220,6 +223,8 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Show me all my Buxfer accounts"
 -   "What is the balance of my Checking account?"
 -   "List my accounts and their last sync times"
+-   "Sync my accounts"
+-   "Is the sync done, and which accounts need me to sign in to the bank?"
 
 ### Adding Transactions
 
@@ -291,7 +296,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
 -   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
--   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write or send. [Details](docs/threat-model.md).
+-   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write or send. That goes for `sync_accounts` too: nothing limits how many syncs it starts, one after another, and repeated failed sign-ins could lock a bank login. [Details](docs/threat-model.md).
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
 -   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates.

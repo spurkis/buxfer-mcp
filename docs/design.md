@@ -70,8 +70,8 @@ Fields: *n/a*
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 6.1 | Start sync |  | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` <br> ❌ takes minutes: start it and report progress rather than wait |
-| ✅ | 6.2 | Sync status | `list_accounts`: `lastSynced` (public API) | ✅ `accounts`: `lastSynced` <br> ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` <br> ❌ `bank.status` doesn’t show which accounts failed |
+| ✅ | 6.1 | Start sync | `sync_accounts` (website) | ❌ | ✅ `/w/sync/all/start`, then `/w/sync/all/continue` <br> ❌ takes minutes: start it and report progress rather than wait |
+| ✅ | 6.2 | Sync status | `check_sync` (website); `list_accounts`: `lastSynced` | ✅ `accounts`: `lastSynced` <br> ❌ no sync status or errors | ✅ `/sync/all/progress`: counts syncing, synced and failed; `/sync/all/info?syncStatus=4`: accounts that need the person, with the error; `/apix/accounts`: `lastSynced`, `canSync` <br> ❌ `bank.status` doesn’t show which accounts failed |
 | ❌ | 6.3 | Sync login interactions | Out of scope: the person signs in to Buxfer to fix it | *Out of scope* | *Out of scope* |
 
 ### 7. Download Data
@@ -199,6 +199,11 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 - **Change every part of a repeat.** Skipping a date, or changing one by itself, splits a repeat into parts under one id, and Buxfer saves a change only to the part that has its date. So `save_repeat` with `this_and_future` walks through the parts (a part's edit form has its last date, and the calendar the one after it), checks the limits for all of them, then sends one save each, at most 12 per call. A part that is already as asked isn't sent. Fields that weren't asked for are posted as Buxfer's form had them, and an account that the form starts on must be the repeat's own. A date alone in its part gets only Buxfer's whole-schedule form, which the server never sends, so the answer names such dates and leaves them. A change to the schedule itself is refused when later dates are in another part. Afterwards the forms, the calendar, a date before and one far ahead are read and compared.
 - **Delete every part of a repeat.** Buxfer also deletes only the part that has the date. So `delete_repeat` with `this_and_future` looks for what's left after each delete, in the list and 12 months ahead in the calendar, and deletes the next part too, at most 12 in a call. Buxfer's delete form has no choice for the last date of a part, and only then is that single date deleted instead. The next part may follow without a gap, when that date was changed by itself. It says "deleted" or "ended" only when nothing is left there. Each part gets its own limit check: the list shows only the current one, so for another part the name, accounts and tags come from its edit form. If a later part can't be deleted, the answer is a ⚠️ that says from which date to call again.
 - **Compare every repeat before and after.** Buxfer's replies don't say what a write did, so the whole list is read on both sides of it. A new repeat must be the only new one, a deleted one must be gone, and for a skipped or later date the calendar must have lost only what was asked, from the next date's month to the first month with a later date (one request per month, before and after). When the calendar can't be compared for the next date, it's still skipped, and the answer says that the other dates weren't checked. Any other repeat that changed is a warning.
+- **Start a sync once, and say so only when it's certain** ([ADR 0006](ADR/0006-sync-accounts.md)). `sync_accounts` starts Buxfer's Sync All and returns; it never waits for the end.
+  - Nothing is started while one is running, when the accounts it would touch aren't known for certain, or when the progress has a value we don't know.
+  - Buxfer's progress keeps the last sync's result, so ✅ needs a clear yes to both of its requests, and a progress that shows a running sync or new event ids. Anything unclear after the start was sent is a ⚠️. Such a start is remembered, in memory, and blocks the next one for up to 10 minutes, or until it shows. Each running copy of the server has its own memory.
+  - `check_sync` says that no account needs the person only when it could read both of Buxfer's lists, both are empty, and they match its counts.
+  - The sign-in window blocks requests to `/w/sync/`, as Buxfer's dashboard can start a sync by itself.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. When to reconcile is up to the calling skill; the person can rule it out with `BUXFER_ALLOW_RECONCILE=no` (see Write permissions). Every write’s answer shows the transaction’s status, and the one before it if it changed.
 
 ## Audit log
@@ -211,7 +216,7 @@ A local, append-only record of every write sent to Buxfer, on by default (`audit
 | `ids` | the records sent to Buxfer, in order; when a delete stops part-way, the last one is where it stopped |
 | `fields` | the names of the fields sent, never their values |
 | `result` | `ok`; `check` (it didn't read back as asked, or couldn't be found); `error` (it may or may not have reached Buxfer); `not sent` (the last write was held back at the gate; in a bulk delete, the ids before the last were deleted); `interrupted` (the call was cancelled) |
-| `action`, `apply_to`, `source`, `account`, `added`, `apply_to_past` | where they apply: create, edit or delete, which dates of a repeat a change or delete was for (never the date), website or public API, an upload's account id and number of new transactions, whether a rule ran on past transactions |
+| `action`, `apply_to`, `source`, `account`, `accounts`, `added`, `apply_to_past` | where they apply: create, edit or delete, which dates of a repeat a change or delete was for (never the date), website or public API, an upload's account id and number of new transactions, how many accounts a sync covers (it has no ids), whether a rule ran on past transactions |
 
 - **No financial data by default:** no amounts, descriptions, memos, tag names or error text, and never credentials. `BUXFER_AUDIT_LOG_VALUES=on` adds `before` and `after` values. The public API fallback gives none (nor a new transaction's id), and a bulk edit has no `url` from before.
 - **Where:** each system's per-user log folder, from `platformdirs`, one file per month (`writes-2026-12.jsonl`), readable only by that user. The server never deletes one. `BUXFER_AUDIT_LOG` sets another folder (a full path; a relative one is ignored, since it would depend on where the app starts the server) or `off`. `sign_in` says where it is.
@@ -279,7 +284,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** reads use the website API.
-- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`), `count_transactions`, `list_rules` and everything for repeats ask the person to sign in.
+- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`), `count_transactions`, `list_rules` and everything for repeats and syncs ask the person to sign in.
 - **Neither:** tools ask the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `sign_in` explains how to install it; everything else works.
@@ -292,6 +297,7 @@ All set `readOnlyHint`.
 - `list_repeats(search="", start=1)`: repeating transactions (`/apix/reminders`). Website only.
 - `list_rules(search="", start=1)`: all rules (`/apix/rules`). Website only.
 - `list_tags`, `list_rules` and `list_repeats` also take `start`, and `search` for part of a name or text.
+- `check_sync`: the sync's progress or last result (`/sync/all/progress`), and the accounts that failed or need an answer for the bank (`/sync/all/info`). Website only.
 - `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). The public API has none of those fields.
 - `count_transactions`: counts by status, and by account if asked, with the same filters. Website only.
 

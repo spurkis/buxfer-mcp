@@ -20,6 +20,7 @@ from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_tx
 from test_website_deletes import Site as DeleteSite, txn
 from test_website_tags_rules import RA, RF, Site as TagSite
 from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
+from test_sync import Site as SyncSite, account as sync_account
 from test_website_upload import CSV, OFX, Site as UploadSite, status_html
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -521,6 +522,34 @@ def calendar_date(x):
     return site.remove(date=str(LATER))[0]
 
 
+def sync_site(x):
+    site = SyncSite(sync_account(11, name=x, lastSynced=x), sync_account(12, name=x))
+    site.lists = {4: [([(11, x), (12, x)], x)], 3: [([(12, x)], x)]}
+    site.progress.update(numFailedAccounts=2, numChallengeErrors=1)
+    return site
+
+
+def check_sync(x):
+    return sync_site(x).check()[0]
+
+
+def check_sync_list_error(x):
+    site = sync_site(x)
+    site.replies["/sync/all/info"] = {"status": "ERROR", "mesg": x}
+    return site.check()[0]
+
+
+def refused_sync(x):
+    with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="11"):
+        return sync_site(x).sync()[0]
+
+
+def sync_not_continued(x):
+    site = sync_site(x)
+    site.replies["/w/sync/all/continue"] = {"status": "ERROR", "mesg": x}
+    return site.sync()[0]
+
+
 SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
@@ -528,7 +557,7 @@ SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, pub
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
              upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, change_repeat,
              change_repeat_warning, change_repeat_in_part, delete_repeat, skip_repeat,
-             delete_repeat_warning, refused_repeat, calendar_date]
+             delete_repeat_warning, refused_repeat, calendar_date, check_sync, check_sync_list_error, refused_sync, sync_not_continued]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
@@ -600,6 +629,7 @@ def test_a_missing_account_is_not_quoted_as_a_name():
 
 CALLS = {
     "list_accounts": {}, "list_transactions": {}, "count_transactions": {}, "list_budgets": {}, "list_tags": {}, "list_rules": {}, "list_repeats": {},
+    "sync_accounts": {}, "check_sync": {},
     "save_transaction": {"transaction_id": "7", "description": "New"}, "save_tag": {"name": "New"},
     "delete_tags": {"tags": "1"}, "save_rule": {"filters": [{"field": "account", "value": "11"}],
                                                 "actions": [{"action": "tag_add", "value": "Sample"}]},

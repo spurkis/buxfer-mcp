@@ -547,6 +547,7 @@ def busy_transport(sent, status=429, wait="300"):
 
 @pytest.mark.parametrize("name, args", [
     ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
+    ("sync_accounts", {}), ("check_sync", {}),
     ("list_transactions", {}), ("count_transactions", {}),
     ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
     ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
