@@ -87,9 +87,9 @@ Fields: fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` <br> ⚠️ HTML only (no JSON route found) |
-| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment <br> ⚠️ HTML only (no JSON route found) |
-| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page <br> ⚠️ no PDF available |
+| ✅ | 8.1 | Read plan, renewal date and payment method type | `list_membership_payments` (website) | ❌ | ✅ `/settings?type=membership&__mode=async` <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.2 | List invoices | `list_membership_payments` (website) | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.3 | Download an invoice | `download_membership_invoice` (website) | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page <br> ⚠️ no PDF available |
 | ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
@@ -109,6 +109,11 @@ Some tools produce files: a membership invoice (8.3) and a transactions download
 1. **Saved as PDF (or the export's own format) on the computer the server runs on.** Buxfer serves invoices as HTML, so the server prints the PDF with a Chromium-type browser that sign-in already finds (Playwright's own, Chrome, Edge or Brave), with no new library. With no such browser it saves the HTML and says so, so the agent can convert it another way.
 2. **The caller chooses where.** The tool takes a folder or file path, agreed between the person and the agent (e.g. a skill's Google Drive folder, `~/Downloads`, a Windows Desktop). With no path it uses the Downloads folder. The answer gives the full path saved, so the agent can move or upload it next.
 3. **Never overwrite.** An existing file with the same name gets a numbered name instead.
+4. **Checked before Buxfer is asked** (`files.py`, shared by both tools). Network addresses, relative paths, hidden places, missing folders and other endings are refused, and links are followed and checked again. The rules and reasons are in [ADR 0007](ADR/0007-transaction-download.md#where-the-file-goes).
+5. **An invoice's contents stay out of the chat.** It holds the person's name, email address and place, so `download_membership_invoice` answers only with the file's path. `list_membership_payments` shows only the type of a payment method: any part with a digit, `*` or `@` (a card's last digits, an address) is left out.
+6. **The invoice is printed with nothing else around it** (`print_pdf.py`). It runs in its own process, in a headless browser with a fresh profile and without the Buxfer session. The page can't run scripts or load anything, so an outside image or stylesheet would be missing from the PDF.
+7. **Only an invoice is saved.** The page must have the block that holds an invoice's number and dates, so an error or sign-in page is refused.
+8. **Saving a file isn't a write to Buxfer,** so `BUXFER_WRITES` doesn't apply. It isn't marked read-only either, so apps ask first, and it gets a line in the audit log.
 
 The transactions download isn't built yet. Its design, with which paths are refused and how the private data in it is handled, is [ADR 0007](ADR/0007-transaction-download.md).
 
@@ -203,7 +208,7 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 
 ## Audit log
 
-A local, append-only record of every write sent to Buxfer, on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
+A local, append-only record of every write sent to Buxfer and every invoice saved (its id and format, never the path), on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
 
 | Key | Holds |
 | --- | --- |
