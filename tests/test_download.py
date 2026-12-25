@@ -23,8 +23,9 @@ LINK = "https://www.buxfer.com/download/file?id=1&fileName=transactions.csv&file
 JAN = {"start_date": "2025-01-01", "end_date": "2025-01-31"}
 
 
+# As Buxfer writes it: 11 headings, and 10 cells in a row, without the comma of the empty IOU
 def row(tid=501, date="2025-01-15", text="Shop", amount="-12.34", account="Alpha", memo=" "):
-    return f'{tid},{date},"{text}",ABC,"{amount}",Expense,Food,"{account}",Cleared,"{memo}",\n'
+    return f'{tid},{date},"{text}",ABC,"{amount}",Expense,Food,"{account}",Cleared,"{memo}"\n'
 
 
 def ofx(*statements, end="</OFX>\n"):
@@ -173,6 +174,18 @@ def test_saved_as_buxfer_sent_it(folder):
     assert " (2).csv" in Buxfer(data).download()[0]
     assert (folder / "mine.csv").name in Buxfer(data).download(save_to="~/Downloads/mine.csv")[0]
     assert len(list(folder.iterdir())) == 3
+
+
+def test_a_row_may_have_an_iou(folder):
+    text, is_error = Buxfer(HEAD + row() + row(502).replace("\n", ",Sam\n")).download()
+    assert not is_error and "2 rows" in text
+
+
+@pytest.mark.parametrize("head, line", [
+    (HEAD, row().replace("\n", ",Sam,x\n")), (HEAD, row().replace(',Cleared," "', ",Cleared")),
+    (HEAD.replace(",IOU", ",Other"), row())])
+def test_only_the_iou_may_be_left_out(folder, head, line):
+    refused(Buxfer(head + line), folder, "cut short or has too many")
 
 
 def test_ofx_and_qif(folder):

@@ -70,7 +70,9 @@ def check_csv(data, start, end, allowed):
     if any(column not in head for column in ("ID", "Date", "Amount", "Account")):
         raise _bad("Buxfer didn't return a CSV of transactions")
     rows = [row for row in rows[1:] if row]
-    if any(len(row) != len(head) for row in rows):
+    # Buxfer leaves out an empty IOU, the last column, with its comma
+    lengths = {len(head), len(head) - 1} if head[-1] == "IOU" else {len(head)}
+    if any(len(row) not in lengths for row in rows):
         raise _bad("Buxfer's file has a row that's cut short or has too many columns")
     at = {column: head.index(column) for column in ("ID", "Date", "Account")}
     for row in rows:

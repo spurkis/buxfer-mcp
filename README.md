@@ -268,6 +268,7 @@ Give a period; without an account, it takes every account. The file goes in your
 
 - **Transactions dated after today are left out,** as Buxfer doesn't export them.
 - **A transfer can show another account.** When you ask for some accounts only, CSV and OFX files also have the other side of their transfers.
+- **CSV has the most fields:** memo, tags and status. OFX has no tags or status, and QIF no status.
 - **QIF takes one account at a time,** as the file doesn't name accounts.
 - **A CSV is in UTF-8,** and Excel may show accents wrongly if you just open it. Import it with Data > From Text/CSV instead.
 
