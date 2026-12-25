@@ -93,6 +93,15 @@ def folder(tmp_path, monkeypatch):
     return tmp_path / "Downloads"
 
 
+@pytest.fixture(autouse=True)
+def nothing_secret_logged(caplog):
+    """Check 11, for every test here: Buxfer's link, the cookie and the form's token are never logged."""
+    caplog.set_level("DEBUG")
+    yield
+    logged = " ".join(r.getMessage() + str(r.exc_info or "") for when in ("setup", "call") for r in caplog.get_records(when))
+    assert "planted" not in logged and "fileLocation" not in logged
+
+
 def refused(site, folder, words, **args):
     text, is_error = site.download(**args)
     assert is_error and re.search(words, text), text
@@ -157,7 +166,7 @@ def test_saved_as_buxfer_sent_it(folder):
     text, is_error = Buxfer(data).download(account_name="alpha")
     saved = folder / "buxfer-transactions-2025-01-01-to-2025-01-31.csv"
     assert not is_error and saved.read_bytes() == data and os.path.realpath(saved) in text
-    assert "1 row," in text and "Buxfer counts 1" in text and '"Alpha"' in text and "formula" not in text
+    assert "1 row," in text and "the same as Buxfer's own count" in text and '"Alpha"' in text and "formula" not in text
     assert "Café" not in text and "planted" not in text and "fileLocation" not in text
     if os.name != "nt":
         assert saved.stat().st_mode & 0o777 == 0o600
@@ -206,9 +215,36 @@ def test_the_other_half_of_a_transfer_is_kept_and_counted(folder, file, kind):
     assert not is_error and "1 of the rows are in accounts that weren't asked for" in text
 
 
+@pytest.mark.parametrize("extra", [
+    [row(account="Beta"), row(account="Beta")], [row(account="Beta"), row(account="Gamma")], [row(), row(account="Beta")]])
+def test_a_transfer_has_two_halves(folder, extra):
+    refused(Buxfer(HEAD + row() + "".join(extra)), folder, "account that wasn't asked for", account_id=["11"])
+
+
+STATEMENT = ofx(("11", [("20250115", 501)]))
+BALANCE = "<STMTRS>\n<BANKACCTFROM>\n<ACCTID>12\n</BANKACCTFROM>\n<LEDGERBAL>\n<BALAMT>9.00\n</LEDGERBAL>\n</STMTRS>\n"
+
+
+@pytest.mark.parametrize("file, words", [
+    (STATEMENT.replace("</OFX>", BALANCE + "</OFX>"), "names an account"),
+    (STATEMENT.replace("</OFX>", BALANCE.replace("STMTRS", "INVSTMTRS") + "</OFX>"), "kind of statement"),
+    (STATEMENT.replace("<STMTTRN>", "<STMTTRN>\n<DTPOSTED>20200101\n<FITID>1\n<STMTTRN>"), "inside another"),
+    (STATEMENT.replace("</STMTTRN>\n", ""), "cut short")])
+def test_an_ofx_file_with_anything_else_in_it(folder, file, words):
+    refused(Buxfer(file), folder, words, format="ofx", account_id=["11"])
+
+
+def test_the_balance_that_comes_with_a_transfers_other_half_is_mentioned(folder):
+    file = ofx(("11", [("20250115", 501)]), ("12", [("20250115", 501)]))
+    text, is_error = Buxfer(file).download(format="ofx", account_id=["11"])
+    assert not is_error and "gives a balance" not in text
+    file = file[::-1].replace("</STMTRS>"[::-1], "<BALAMT>9.00\n</STMTRS>"[::-1], 1)[::-1]
+    assert "also gives a balance" in Buxfer(file).download(format="ofx", account_id=["11"])[0]
+
+
 def test_an_account_inside_a_transaction_is_not_the_statements():
     text = ofx(("11", [("20250115", 501), ("20250116", 502)])).replace("<NAME>Shop", "<BANKACCTTO>\n<ACCTID>77\n</BANKACCTTO>", 1)
-    assert exports.check_ofx(text.encode(), "2025-01-01", "2025-01-31", {"11"}) == exports.Contents(2, accounts=frozenset({"11"}))
+    assert exports.check_ofx(text.encode(), "2025-01-01", "2025-01-31", {"11"}) == exports.Contents(2, 2, accounts=frozenset({"11"}))
 
 
 def test_two_accounts_with_one_name_cannot_be_told_apart(folder):
@@ -221,7 +257,7 @@ def test_an_account_without_rows_is_named(folder):
     assert 'Without transactions in the file: "Beta"' in text
 
 
-@pytest.mark.parametrize("start, counted", [("=", 1), ("+", 1), ("-", 1), ("@", 1), ("\t", 1), ("\r", 1), ("a=", 0)])
+@pytest.mark.parametrize("start, counted", [("=", 1), ("+", 1), ("-", 1), ("@", 1), ("\t", 1), ("\r", 1), ("\n", 1), ("x;=", 1), ("a=", 0)])
 def test_cells_like_formulas_are_counted(folder, start, counted):
     """Check 7: signed amounts aren't."""
     text, is_error = Buxfer(HEAD + row(text=start + "1+1") + row(502, amount="+5") + row(503, amount="-1,234.50")).download()
@@ -231,14 +267,20 @@ def test_cells_like_formulas_are_counted(folder, start, counted):
 def test_counts_that_differ_and_a_count_that_fails(folder):
     """Check 8."""
     text, _ = Buxfer(total=5).download()
-    assert "The file has 1 row, and Buxfer counts 5" in text and "split" in text
+    assert "The file has 1 different transaction, but Buxfer counts 5" in text and "split" in text
+    transfer = HEAD + row() + row(account="Beta")
+    assert "the same as Buxfer's own count" in Buxfer(transfer).download(account_id=["11"])[0]
+    assert "1 different transaction, but Buxfer counts 2" in Buxfer(transfer, total=2).download(account_id=["11"])[0]
     text, is_error = Buxfer(answers={"/a/transactions": lambda r: httpx.Response(302)}).download()
     assert not is_error and "couldn't be read" in text and "File: " in text
 
 
 def test_nothing_to_save(folder):
-    text, is_error = Buxfer(HEAD).download()
-    assert not is_error and "no file was saved" in text and list(folder.iterdir()) == []
+    text, is_error = Buxfer(HEAD, total=0).download()
+    assert not is_error and "has no transactions" in text and "no file was saved" in text and list(folder.iterdir()) == []
+    refused(Buxfer(HEAD, total=40), folder, "Buxfer counts 40")
+    text, is_error = Buxfer(HEAD, answers={"/a/transactions": lambda r: httpx.Response(302)}).download()
+    assert not is_error and "isn't certain" in text and list(folder.iterdir()) == []
 
 
 def test_a_period_past_today_says_what_is_missing(folder):
@@ -252,7 +294,8 @@ def test_a_period_past_today_says_what_is_missing(folder):
 @pytest.mark.parametrize("link", [
     "http://www.buxfer.com/download/file?id=planted", "https://files.example/download/file?id=planted",
     "https://www.buxfer.com.example/download/file", "https://x@www.buxfer.com/download/file", "//files.example/download/file",
-    "https://www.buxfer.com:444/download/file", "/transaction/delete?id=planted", "https://[planted", "", None, 7])
+    "https://www.buxfer.com:444/download/file", "/transaction/delete?id=planted", "https://[planted", "/download/file?id=\x01planted",
+    "", None, 7])
 def test_a_link_to_anywhere_else_is_not_followed(folder, link):
     """Check 11."""
     site = Buxfer(reply={"status": "OK", "redirectUrl": link})
@@ -297,6 +340,11 @@ def test_an_export_that_may_have_been_made_is_safe_to_ask_for_again(folder):
         text = refused(site, folder, words)
         assert "No file was saved" in text and "may or may not" not in text
         assert [r.method for r in site.sent].count("POST") == 1
+
+
+def test_a_busy_answer_for_the_file(folder):
+    site = Buxfer(answers={"/download/file": lambda r: httpx.Response(503, headers={"retry-after": "300"})})
+    assert "No file was saved" in refused(site, folder, "HTTP 503")
 
 
 def test_a_file_that_never_ends(folder, monkeypatch):

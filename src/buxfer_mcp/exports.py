@@ -4,16 +4,19 @@ import csv
 import datetime
 import io
 import re
+from collections import Counter
 from typing import NamedTuple
 
 from .formatting import Problem
 
 
 class Contents(NamedTuple):
-    rows: int = 0            # transactions in the file
+    rows: int = 0
+    transactions: int = 0    # different transaction ids: a transfer's two halves share one (QIF has none: its rows)
     other_halves: int = 0    # of those, the other account's side of a transfer that was asked for
     formulas: int = 0        # CSV cells that a spreadsheet could run
-    accounts: frozenset = frozenset()  # the accounts it names: names in a CSV, ids in an OFX file
+    accounts: frozenset = frozenset()  # the accounts with rows: names in a CSV, ids in an OFX file
+    other_balance: bool = False  # an OFX file gives the balance of an account that wasn't asked for
 
 
 def _bad(why):
@@ -32,19 +35,29 @@ def _check_date(text, start, end):
 
 def _check_accounts(found, allowed):
     """How many of found, (account, transaction) pairs, are the other half of a transfer in an allowed account: both
-    halves are one Buxfer transaction, with one id. Any other row from another account stops the save. allowed None:
-    every account was asked for."""
+    halves are one Buxfer transaction, with one id. So an id may have one row elsewhere, and then only one in the
+    accounts asked for. Any other row stops the save. allowed None: every account was asked for."""
     if allowed is None:
         return 0
-    wanted = {transaction for account, transaction in found if account in allowed and transaction}
-    others = [transaction for account, transaction in found if account not in allowed]
-    if any(t not in wanted for t in others):
+    wanted = Counter(transaction for account, transaction in found if account in allowed and transaction)
+    others = Counter(transaction for account, transaction in found if account not in allowed)
+    if any(n > 1 or wanted[transaction] != 1 for transaction, n in others.items()):
         raise _bad("Buxfer's file has transactions from an account that wasn't asked for")
     return len(others)
 
 
-FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+def _different(found):
+    """How many transactions the rows are."""
+    return len({transaction for _, transaction in found})
+
+
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n")
 PLAIN_NUMBER = re.compile(r"[+-]?(\d[\d,]*(\.\d*)?|\.\d+)", re.ASCII)
+
+
+def _like_formula(cell):
+    """Whether a spreadsheet could run it. One that splits at semicolons makes a cell of what follows each."""
+    return any(part.startswith(FORMULA_STARTS) and not PLAIN_NUMBER.fullmatch(part) for part in cell.split(";"))
 
 
 def check_csv(data, start, end, allowed):
@@ -63,8 +76,8 @@ def check_csv(data, start, end, allowed):
     for row in rows:
         _check_date(row[at["Date"]].strip(), start, end)
     found = [(row[at["Account"]].strip(), row[at["ID"]].strip()) for row in rows]
-    formulas = sum(cell.startswith(FORMULA_STARTS) and not PLAIN_NUMBER.fullmatch(cell) for row in rows for cell in row)
-    return Contents(len(rows), _check_accounts(found, allowed), formulas, frozenset(a for a, _ in found))
+    formulas = sum(_like_formula(cell) for row in rows for cell in row)
+    return Contents(len(rows), _different(found), _check_accounts(found, allowed), formulas, frozenset(a for a, _ in found))
 
 
 # Buxfer writes OFX 1.x: a tag that holds a value isn't closed, one that holds other tags is
@@ -78,9 +91,14 @@ def check_ofx(data, start, end, allowed):
         raise _bad("Buxfer didn't return an OFX file")
     if not text.upper().endswith("</OFX>"):
         raise _bad("Buxfer's file is cut short")
-    account, record, found = "", None, []
+    account, record, found, named, balances = "", None, [], set(), set()
     for m in OFX_TAG.finditer(text):
         tag, value = m[1].upper(), m[2].strip()
+        if tag.endswith("STMTRS") and tag.strip("/") not in ("STMTRS", "CCSTMTRS"):
+            raise _bad("Buxfer's file has a kind of statement that can't be checked, such as one for investments. "
+                       "Try csv instead")
+        if tag == "STMTTRN" and record is not None:
+            raise _bad("Buxfer's file has a transaction inside another, so it couldn't be checked")
         if tag in ("STMTRS", "CCSTMTRS"):
             account = ""
         elif tag == "STMTTRN":
@@ -94,7 +112,17 @@ def check_ofx(data, start, end, allowed):
             record.setdefault(tag, value)
         elif tag == "ACCTID":
             account = value
-    return Contents(len(found), _check_accounts(found, allowed), accounts=frozenset(a for a, _ in found))
+            named.add(account)
+        elif tag == "BALAMT":
+            balances.add(account)
+    if record is not None:
+        raise _bad("Buxfer's file is cut short")
+    others = _check_accounts(found, allowed)
+    with_rows = frozenset(a for a, _ in found)
+    if allowed is not None and named - set(allowed) - with_rows:
+        raise _bad("Buxfer's file names an account that wasn't asked for")
+    return Contents(len(found), _different(found), others, accounts=with_rows,
+                    other_balance=allowed is not None and bool(balances - set(allowed)))
 
 
 def check_qif(data, start, end, allowed):
@@ -112,7 +140,7 @@ def check_qif(data, start, end, allowed):
         rows, record = rows + 1, []
     if any(x.strip() for x in record):
         raise _bad("Buxfer's file is cut short")
-    return Contents(rows)
+    return Contents(rows, rows)
 
 
 CHECKS = {"csv": check_csv, "ofx": check_ofx, "qif": check_qif}

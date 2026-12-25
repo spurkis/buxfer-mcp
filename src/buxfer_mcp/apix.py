@@ -708,10 +708,10 @@ async def export_transactions(account_ids, start, end, kind):
 
 async def _fetch_export(link):
     try:
-        url = urllib.parse.urljoin(SITE, link if isinstance(link, str) else "")
-        parts = urllib.parse.urlsplit(url)
+        url = httpx.URL(urllib.parse.urljoin(SITE, link if isinstance(link, str) else ""))
+        parts = urllib.parse.urlsplit(str(url))
         ours = (parts.scheme, parts.netloc, parts.path) == ("https", "www.buxfer.com", "/download/file")
-    except ValueError:
+    except (ValueError, httpx.InvalidURL):
         ours = False
     if not ours:  # the session goes nowhere else
         raise BuxferError(f"Buxfer's link to the file wasn't as expected, so the website may have changed. {NOT_SAVED}")
@@ -725,6 +725,8 @@ async def _fetch_export(link):
                                   limit=pacing.UPLOAD_LIMIT)
     except httpx.HTTPError as e:
         raise Problem(f"HTTP error ({type(e).__name__}) fetching the file from Buxfer. {NOT_SAVED}") from None
+    except pacing.BusyError as e:
+        raise BuxferError(f"{e} {NOT_SAVED}") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):  # to the sign-in page, though its type says CSV
         raise SessionError(f"Buxfer website session has expired. {NOT_SAVED} " + SIGN_IN_MESSAGE)
     if r.status_code != 200:
