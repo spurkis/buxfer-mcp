@@ -509,7 +509,7 @@ def _budget_entry(names, row):
     every = EVERY_RE.fullmatch(texts[1])
     entry = {"budget_id": edit["id"], "event_id": edit["eventId"], "amount": float(texts[0].replace(",", "")),
              "every": texts[1], "size": int(every[1] or 1) if every else 0, "unit": every[2] if every else "",
-             "start": start, "last": last, "once": until == "never", "rollover": rollover}
+             "start": start, "last": last, "until": last, "once": until == "never", "rollover": rollover}
     if last and entry["unit"]:  # Buxfer writes the last period as its first day, or as the day before a deleted one
         entry["last"] = period_at(entry, last)[0]
     return entry
@@ -589,25 +589,30 @@ def parse_choices(html):
     return p.choices
 
 
-async def fetch_budget_details(entry, tag_id):
-    """What only an entry's edit form has: {"type", "account_id" ("0" for none), "account"}. BuxferError when the form
-    isn't for this entry, or its account can't be told: nothing selected, as for a closed account, isn't none."""
-    _, action, fields, html = await get_form_page(BUDGET_EDIT, {
-        "id": entry["budget_id"], "eventId": entry["event_id"], "eventDate": entry["start"].isoformat(),
-        "editMode": "schedule_future"})
+async def fetch_budget_edit(entry, tag_id, date, mode):
+    """An entry's edit form for one of its periods: (token, action, fields, html, details), where details is what only
+    this form has: {"type", "account_id" ("0" for none), "account"}. BuxferError when the form isn't for this entry, or
+    its account can't be told: nothing selected, as for a closed account, isn't none."""
+    token, action, fields, html = await get_form_page(BUDGET_EDIT, {
+        "id": entry["budget_id"], "eventId": entry["event_id"], "eventDate": date.isoformat(), "editMode": mode})
     try:
         amount = float(str(fields.get("budgetedAmount")).replace(",", ""))
     except ValueError:
         amount = None
     if (str(action).split("?")[0] != BUDGET_SAVE or fields.get("budgetId") != entry["budget_id"]
-            or fields.get("tagId") != str(tag_id) or parse_day(fields.get("eventDate")) != entry["start"]
+            or fields.get("tagId") != str(tag_id) or parse_day(fields.get("eventDate")) != date
             or amount is None or abs(amount - entry["amount"]) > 0.005
             or fields.get("inputType") not in ("expense", "income")):
         raise BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
     chosen = [(value, label) for value, label, on in parse_choices(html).get("accountId", ()) if on]
     if len(chosen) != 1 or not chosen[0][0].isdecimal() or chosen[0][0] != fields.get("accountId"):
         raise BuxferError("The account of a budget entry can't be told from Buxfer's edit form; nothing was changed")
-    return {"type": fields["inputType"], "account_id": chosen[0][0], "account": chosen[0][1]}
+    return token, action, fields, html, {"type": fields["inputType"], "account_id": chosen[0][0], "account": chosen[0][1]}
+
+
+async def fetch_budget_details(entry, tag_id):
+    """What only an entry's edit form has: {"type", "account_id", "account"}. See fetch_budget_edit."""
+    return (await fetch_budget_edit(entry, tag_id, entry["start"], "schedule_future"))[-1]
 
 
 async def fetch_budget_start():

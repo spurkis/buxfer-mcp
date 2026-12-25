@@ -36,6 +36,11 @@ def show(d):
     return f"{d.day} {d:%b %Y}"
 
 
+def short(d):
+    """A date as Buxfer's edit form writes it: without the year when it's this one."""
+    return show(d) if d.year != TODAY.year else f"{d.day} {d:%b}"
+
+
 def dropdown(name, options, chosen):
     """One of Buxfer's own dropdowns. options: [(value, label)]."""
     rows = "".join(f'<div class="dropdownOption {"selected " if v == chosen else ""}realOption" value="{v}">\n'
@@ -118,9 +123,14 @@ class Site:
             single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
             if path == "/budget/edit":
                 options = [("0", "No account"), *((str(a["id"]), a["name"]) for a in self.accounts)]
+                day, last = apix.parse_day(query["eventDate"]), e["start"] if e["last"] == "never" else e["last"]
                 fields = {"budgetId": "90", "eventDate": query["eventDate"], "originalPeriodUnit": "2", "editMode": query["editMode"],
-                          "tagId": tag_id, "inputType": e["type"], "budgetedAmount": f"{e['amount']:,.2f}",
-                          "startDate": f"{e['start'].day} {e['start']:%b}", "stopDate": "", **self.edit_fields}
+                          "tagId": tag_id, "inputType": e["type"], "budgetedAmount": f"{e['amount']:,.2f}"}
+                if query["editMode"] == "event":
+                    fields.update(startDate=day, stopDate=day, periodUnit="2")
+                else:
+                    fields.update(startDate=short(day), stopDate=short(last) if last else "", periodSize="1", customPeriodUnit="2")
+                fields.update(self.edit_fields)
                 chosen = e["account"] if self.chosen is None else self.chosen
                 return self.ok(f'<form action="/w/budget/save" method="POST">{hidden(fields)}'
                                f'{dropdown("accountId", options, chosen)}{dropdown("periodUnit", [("2", "EVERY MONTH")], "2")}'
@@ -130,7 +140,9 @@ class Site:
                              for m in ("event", "schedule_future"))
             fields = {"eventDate": query["eventDate"], "editMode": mode, "id": query["budgetId"]}
             return self.ok(f'<form action="/w/budget/delete" method="POST">{hidden(fields)}{radios}</form>')
-        if path == "/w/budget/save":
+        if path == "/w/budget/save" and "budgetId" in form:
+            self.change(form)
+        elif path == "/w/budget/save":
             tag_id = next(str(t["id"]) for t in self.tags if t["name"] == form["tagName"])
             unit = form["periodUnit"]
             self.budgets[tag_id] = self.number([entry(
@@ -154,6 +166,29 @@ class Site:
         fields["startDate"] = month(0)  # whatever was asked for: seen live
         return self.ok(f'<form action="/w/budget/save">{hidden({**fields, "stage": "", "previousStage": "accountId"})}'
                        f'{dropdown("accountId", [(str(a["id"]), a["name"]) for a in self.accounts], None)}</form>')
+
+    def change(self, form):
+        """Buxfer splits the entry that has the date, and changes nothing in the others."""
+        entries, date = self.budgets[form["tagId"]], apix.parse_day(form["eventDate"])
+        assert form["budgetId"] == "90" and apix.parse_day(form["startDate"]) == date
+        months = [month(n) for n in range(-30, 40)]
+        at, out = months.index(date), []
+        for e in entries:
+            last = e["start"] if e["last"] == "never" else e["last"]
+            if date < e["start"] or (last and date > last):
+                out.append(e)
+                continue
+            if date > e["start"]:
+                out.append({**e, "last": months[at - 1]})
+            one = form["editMode"] == "event"
+            assert one or apix.parse_day(form["stopDate"]) == last
+            self.next_id += 1
+            out.append({**e, "start": date, "last": date if one else last, "id": str(self.next_id), "account": form["accountId"],
+                        "amount": float(form["budgetedAmount"].replace(",", "")), "rollover": form["isRolledOver"] == "on"})
+            if one and (last is None or last >= months[at + 1]):
+                self.next_id += 1
+                out.append({**e, "start": months[at + 1], "id": str(self.next_id)})
+        self.budgets[form["tagId"]] = out
 
     def delete(self, form):
         (tag_id, entries), = self.budgets.items()
@@ -200,6 +235,9 @@ class Site:
 
     def save(self, **args):
         return self.call("save_budget", **{k: v for k, v in {**NEW, **args}.items() if v is not None})
+
+    def alter(self, apply_to="this_and_future", tag="Sample", **args):
+        return self.call("save_budget", tag=tag, apply_to=apply_to, **{k: str(v) if k == "date" else v for k, v in args.items()})
 
     def remove(self, apply_to="whole_budget", date="", tag="Sample"):
         return self.call("delete_budget", tag=tag, apply_to=apply_to, date=str(date))
@@ -285,7 +323,7 @@ def test_every_period(period, code, shown):
 
 
 @pytest.mark.parametrize("args, says", [
-    ({"amount": 0}, "more than 0"), ({"amount": 0.004}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period"), ({"tag": "Nope"}, "No tag named"),
+    ({"amount": None}, "amount required"), ({"date": str(month(1))}, "only for a change"), ({"amount": 0}, "more than 0"), ({"amount": 0.004}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period required"), ({"tag": "Nope"}, "No tag named"),
     ({"start_date": str(month(-1))}, "can't be before"), ({"start_date": "soon"}, "isn't a real one"),
     ({"start_date": "2999-01-31"}, "after the 28th"), ({"account_name": "Sample Account"}, "not both"),
     ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to"), ({"account_id": None}, "names no account"),
@@ -331,6 +369,9 @@ def test_a_changed_form_stops_a_create(old, new):
     """Check 7."""
     site = Site()
     site.change_page = lambda path, body: {**body, "html": body["html"].replace(old, new)} if path == "/budget/add" else body
+    if "soon" in new:  # in the last step only: the first has it too
+        site.change_page = lambda path, body: ({**body, "html": body["html"].replace(old, new)}
+                                               if path == "/budget/add" and "/w/budget/save" in body["html"] else body)
     text, is_error = site.save()
     assert is_error and not site.posts, text
 
@@ -472,7 +513,7 @@ def test_refused_part_way_then_called_again():
     site.fail = refuse("/w/budget/delete", 2)
     text, is_error = site.remove("this_and_future", month(0))
     assert not is_error and text.startswith("⚠️ Deleted 1 of 3 entries") and "make the same call again" in text and "Sample refusal" in text
-    assert text.index("Deleted from the date on:") < text.index("40.00") < text.index("Not deleted:") < text.index("30.00") < text.index("Not sent:") < text.index("• 20.00")
+    assert text.index("Deleted from the date on (as it was):") < text.index("40.00") < text.index("Not deleted:") < text.index("30.00") < text.index("Not sent:") < text.index("• 20.00")
     site.fail = lambda *a: None
     text, _ = site.remove("this_and_future", month(0))
     assert text.startswith("🗑️") and [f["eventDate"] for _, f in site.posts[2:]] == [str(month(2)), str(month(0))]
@@ -650,6 +691,181 @@ def test_a_delete_that_takes_too_much_or_too_little():
     site.delete = lambda form: None
     text, _ = site.remove()
     assert text.startswith("⚠️ Buxfer accepted deleting") and "Left now:" in text
+
+
+# === change ===
+
+def test_change_one_period(log):
+    site = Site(entry(month(-2), rollover=True), others=[(2, 50)])
+    text, is_error = site.alter("one_period", date=month(1), amount=45)
+    assert not is_error and text.startswith(f"✅ Changed the budget for the period from {month(1)}."), text
+    assert site.runs() == [(month(-2), month(0), 30), (month(1), month(1), 45), (month(2), None, 30)]
+    (path, form), = site.posts
+    assert path == "/w/budget/save" and (form["editMode"], form["budgetedAmount"], form["isRolledOver"], form["accountId"]) == ("event", "45.00", "on", "11")
+    assert text.index("It was:") < text.index("• 30.00") < text.index("Now:") < text.index("• 45.00") and "rollover on" in text
+    line, = log()
+    assert (line["action"], line["apply_to"], line["fields"], line["result"]) == ("change", "one_period", ["amount"], "ok")
+    assert "45" not in json.dumps({k: v for k, v in line.items() if k != "time"}) and "Sample" not in json.dumps(line)
+
+
+@pytest.mark.parametrize("args, now", [
+    ({"amount": 45.5}, (45.5, True, "11")), ({"rollover": False}, (30, False, "11")), ({"account_name": "Other Account"}, (30, True, "12")),
+    ({"account_id": "12", "amount": "1,250", "rollover": False}, (1250, False, "12"))])
+def test_only_what_was_asked_changes(args, now):
+    """Check 6: the form never shows that rollover is on."""
+    site = Site(entry(month(-1), month(5), rollover=True))
+    text, _ = site.alter(date=month(2), **args)
+    before, after = site.budgets["1"]
+    assert text.startswith("✅"), text
+    assert (after["amount"], after["rollover"], after["account"]) == now and after["last"] == month(5)
+    assert (before["last"], before["amount"], before["rollover"], before["account"]) == (month(1), 30, True, "11")
+
+
+def test_change_without_a_date_starts_at_the_current_period():
+    site = Site(entry(month(-2)))
+    text, _ = site.alter(amount=40)
+    assert text.startswith(f"✅ Changed the budget from {month(0)} on.") and site.runs() == [(month(-2), month(-1), 30), (month(0), None, 40)]
+    for entries, first in (([entry(month(2))], month(2)), ([entry(month(-3), month(-1)), entry(month(1))], month(1))):  # check 2
+        site = Site(*entries)
+        text, _ = site.alter(amount=40)
+        assert text.startswith(f"✅ Changed the budget from {first} on.") and site.runs()[-1] == (first, None, 40), text
+    text, is_error = Site(entry(month(-3), month(-1))).alter(amount=40)
+    assert is_error and "has ended" in text
+
+
+def test_change_every_later_entry_last_first():
+    """Check 8, and those already as asked aren't sent."""
+    site = Site(entry(month(-2), month(1), 20), entry(month(2), month(3), 35), entry(month(4), month(4), 50), entry(month(5), None, 40))
+    text, _ = site.alter(amount=35)
+    assert text.startswith("✅"), text
+    assert [f["eventDate"] for _, f in site.posts] == [str(month(5)), str(month(4)), str(month(0))]
+    assert {r[2] for r in site.runs() if r[0] >= month(0)} == {35} and site.runs()[0] == (month(-2), month(-1), 20)
+    assert text.index("• 20.00") < text.index("• 50.00") < text.index("• 40.00") < text.index("Now:")
+    text, _ = site.alter(amount=35)
+    assert text.startswith("ℹ️") and "nothing was changed" in text and len(site.posts) == 3
+
+
+def test_buxfer_may_join_or_split_entries_with_the_same_values():
+    site = Site(entry(month(0), month(1), 20), entry(month(2), None, 40))
+    site.after_post = lambda s, f: s.budgets.update({"1": s.number([entry(month(0), None, 40)])}) if len(s.posts) == 1 else None
+    assert site.alter(date=month(0), amount=40)[0].startswith("✅")
+
+
+@pytest.mark.parametrize("args, says", [
+    ({"apply_to": "one_period", "amount": 5}, "date is required"), ({}, "something to change"), ({"period": "month", "amount": 5}, "period can't be used"),
+    ({"start_date": "2999-01-01", "budget_type": "income"}, "budget_type, start_date can't"), ({"apply_to": "whole_budget", "amount": 5}, "apply_to"),
+    ({"amount": 0}, "more than 0"), ({"amount": 5, "tag": "Nope"}, "No tag named"), ({"amount": 5, "date": month(-1)}, "is past"),
+    ({"amount": 5, "date": month(1).replace(day=9)}, f"which is {month(1)}"), ({"amount": 5, "date": month(8)}, "no period on"),
+    ({"amount": 5, "tag": "Left out"}, "none to change"), ({"account_id": "99"}, "No account with id"), ({"account_id": "all"}, "names no account"),
+    ({"account_id": "11", "account_name": "Sample Account"}, "not both")])
+def test_a_change_that_is_refused(args, says):
+    """Checks 1 and 2."""
+    site = Site(entry(month(-2), month(3)))
+    text, is_error = site.alter(**args)
+    assert is_error and says in text and not site.posts, text
+
+
+def test_a_change_with_accounts_limited(monkeypatch):
+    """Check 4: old and new, on every entry touched."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account")
+    two = (entry(month(0), month(1)), entry(month(2), account="12"))
+    for entries, args in ((two, {"amount": 5}), (two, {"account_id": "11"}), ([entry(month(0))], {"account_id": "12"}),
+                          ([entry(month(0))], {"account_id": "all"}), ([entry(month(0), account="0")], {"account_id": "11"})):
+        site = Site(*entries)
+        text, is_error = site.alter(**args)
+        assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text and not site.posts, text
+    assert Site(*two).alter("one_period", date=month(1), amount=5)[0].startswith("✅")
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Left out")
+    assert "BUXFER_WRITE_TAGS" in Site(entry(month(0))).alter(amount=5)[0]
+
+
+def test_deletes_off_leaves_changes_on(monkeypatch):
+    """Check 5."""
+    monkeypatch.setenv("BUXFER_ALLOW_DELETE", "no")
+    assert Site(entry(month(0))).alter(amount=5)[0].startswith("✅")
+    monkeypatch.setenv("BUXFER_WRITES", "transactions")
+    site = Site(entry(month(0)))
+    assert "BUXFER_WRITES" in site.alter(amount=5)[0] and not site.requests
+
+
+@pytest.mark.parametrize("fields, chosen", [
+    ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"editMode": "event"}, None), ({"editMode": "x"}, None),
+    ({"startDate": "3 Feb 2020"}, None), ({"stopDate": ""}, None), ({"stopDate": "3 Feb 2020"}, None), ({"periodSize": None}, None), ({"periodUnit": None}, None),
+    ({}, ""), ({}, "77")])
+def test_an_edit_form_that_stops_a_change(fields, chosen):
+    """Check 7."""
+    site = Site(entry(month(0), month(3)))
+    site.edit_fields, site.chosen = fields, chosen
+    if "periodUnit" in fields:
+        site.change_page = lambda path, body: {**body, "html": body["html"].replace("periodUnit", "x")} if path == "/budget/edit" else body
+    text, is_error = site.alter(amount=5)
+    assert is_error and not site.posts, text
+
+
+def test_a_form_that_no_longer_fits_stops_a_change():
+    """The account or type isn't as it was a moment ago, or the new account isn't offered."""
+    for fields, chosen, args in (({}, "12", {"amount": 5}), ({"inputType": "income"}, None, {"amount": 5}), ({}, None, {"account_id": "13"})):
+        site = Site(entry(month(0)))
+        site.accounts = [*ACCOUNTS, {"id": 13, "name": "New Account"}]
+
+        def change(path, body, site=site, fields=fields, chosen=chosen):
+            if path == "/budget/edit" and "<form" in body["html"]:  # the form after this one is another
+                site.edit_fields, site.chosen, site.accounts = fields, chosen, ACCOUNTS
+            return body
+        site.change_page = change
+        text, is_error = site.alter(**args)
+        assert is_error and not site.posts, text
+
+
+def test_a_change_that_stops_part_way():
+    """Check 8."""
+    site = Site(*THREE)
+    site.fail = refuse("/w/budget/save", 2)
+    text, is_error = site.alter(amount=99)
+    assert not is_error and text.startswith("⚠️ Changed 1 of 3 entries") and f"same call again, with date={month(0)}" in text and "put back" not in text
+    site.fail = lambda *a: None
+    assert site.alter(amount=99)[0].startswith("✅") and [f["eventDate"] for _, f in site.posts[2:]] == [str(month(2)), str(month(0))]
+    site = Site(*THREE)
+    site.fail = broken("/w/budget/save", 2)
+    text, _ = site.alter(amount=99)
+    assert text.startswith("⚠️ Changed 1 of 3") and "Unclear whether it was changed" in text and "same call again" not in text
+
+
+def test_at_most_twelve_changes():
+    """Check 8: only the entries still to be sent count."""
+    many = [entry(month(n), month(n) if n < 12 else None, 20 + n) for n in range(13)]
+    site = Site(*many)
+    text, is_error = site.alter(amount=99)
+    assert is_error and "13 entries" in text and f"date={month(1)}" in text and not site.posts
+    assert site.alter(amount=25)[0].startswith("✅") and len(site.posts) == 12
+
+
+def test_a_change_that_reads_back_otherwise():
+    """Check 9."""
+    def rollover_off(s, form):
+        s.budgets["1"][-1]["rollover"] = False
+
+    def earlier(s, form):
+        s.budgets["1"][0]["amount"] = 1
+
+    def account(s, form):
+        s.budgets["1"][-1]["account"] = "12"
+
+    def other(s, form):
+        s.others["2"] = 60
+    for after, says in ((rollover_off, "rollover"), (earlier, "All entries now"), (account, "account of the entry"), (other, "50.00 → 60.00")):
+        site = Site(entry(month(-1), rollover=True), others=[(2, 50)])
+        site.after_post = after
+        text, is_error = site.alter(amount=5)
+        assert not is_error and text.startswith("⚠️ Buxfer accepted the change") and says in text and "Don't send it again" in text, text
+    site = Site(entry(month(0)))
+    site.fail = broken("/budget/edit", 1)
+    text, is_error = site.alter(amount=5)
+    assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "• 30.00" in text
+    site = Site(entry(month(0)))
+    site.fail = broken("/w/budget/save", 1)
+    text, is_error = site.alter(amount=5)
+    assert is_error and "may or may not have gone through" in text
 
 
 # === dates ===
