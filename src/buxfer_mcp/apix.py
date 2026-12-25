@@ -356,7 +356,7 @@ STATUS_TAGS = {"b", "strong", "em", "span", "br"}  # the only tags allowed in th
 
 
 class _StatusParser(HTMLParser):
-    """The text of the first <div class="pageStatus success ...">. `bad` when the reply also shows another outcome,
+    """The text of the first <div class="UIPageStatus success ...">. `bad` when the reply also shows another outcome,
     or the div holds more than text: then it isn't the form seen live, and may take in other page content."""
 
     def __init__(self):
@@ -365,7 +365,7 @@ class _StatusParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         classes = set((dict(attrs).get("class") or "").split()) if tag == "div" else set()
-        status = "pageStatus" in classes
+        status = "UIPageStatus" in classes
         if status and classes & {"error", "warning"}:
             self.bad = True
         if self.inside:

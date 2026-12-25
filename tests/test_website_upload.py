@@ -22,7 +22,7 @@ def run(coro):
 
 
 def status_html(text):
-    return (f'<div class="pageStatus success async" data-controller="UIPageStatusController">{text}</div>'
+    return (f'<div class="UIPageStatus success async" controller="UIPageStatusController" controllerData="[]" id="x1">{text}</div>'
             '<div class="other">Rest of the page</div>')
 
 
@@ -100,11 +100,11 @@ def test_buxfers_message_is_taken_from_mesg_when_it_has_one():
     assert 'Buxfer says: "From mesg"' in out and "From the page" not in out
 
 
-S = '<div class="pageStatus success async">'
+S = '<div class="UIPageStatus success async">'
 
 
 @pytest.mark.parametrize("html, said", [
-    ('<div class="async success pageStatus">\n  Uploaded. <b>3</b> <span>new</span>.<br/><em>Done</em> &amp; dusted\n</div><p>after</p>',
+    ('<div class="async success UIPageStatus">\n  Uploaded. <b>3</b> <span>new</span>.<br/><em>Done</em> &amp; dusted\n</div><p>after</p>',
      "Uploaded. 3 new. Done & dusted"),
     (f'<div class="x">{S}<strong>Done</strong></div>after</div>', "Done"),
     (f'{S}Token v2:48247e9efabcdef0123456789 here</div>', "Token <token> here"),
@@ -114,7 +114,7 @@ def test_only_the_status_text_is_taken(html, said):
 
 
 @pytest.mark.parametrize("html", [
-    None, "", 5, ["x"], {"a": "b"}, "<div>3 new transactions</div>", '<div class="pageStatus error">No</div>',
+    None, "", 5, ["x"], {"a": "b"}, "<div>3 new transactions</div>", '<div class="UIPageStatus error">No</div>',
     f"{S}</div>", f"{S}never closed, so the rest of the page follows",
     f'{S}{"too long " * 50}</div>',
     # an unclosed status div inside another one
@@ -127,12 +127,18 @@ def test_only_the_status_text_is_taken(html, said):
     # addresses and tokens in another shape
     f"{S}See https://example.test/x</div>", f"{S}See /x?__authToken=abc123</div>",
     # another outcome as well as success
-    '<div class="pageStatus success error">Done</div>',
-    f'<div class="pageStatus error">No</div>{S}Done</div>', f'{S}Done</div><div class="pageStatus warning">But</div>',
+    '<div class="UIPageStatus success error">Done</div>',
+    f'<div class="UIPageStatus error">No</div>{S}Done</div>', f'{S}Done</div><div class="UIPageStatus warning">But</div>',
 ])
 def test_no_status_text_means_no_buxfer_says_line(html):
     out = reply_with(mesg="", html=html)
     assert out.startswith("✅") and "Buxfer says" not in out
+
+
+def test_a_file_with_nothing_new_shows_buxfers_sentence():
+    said = "Statement has been uploaded successfully. No new transactions downloaded."
+    out = reply_with(mesg="", html=status_html(said))
+    assert "0 new transactions" in out and f'Buxfer says: "{said}"' in out
 
 
 @pytest.mark.parametrize("html", [5, ["x"]])
