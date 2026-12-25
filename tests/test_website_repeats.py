@@ -1206,6 +1206,18 @@ def test_dates_past_what_the_calendar_shows():
         text, is_error = site.change(stop_date=stop)
         assert is_error and "too few to tell" in text and site.posts == [], text
     assert "12 months ahead" not in Site(repeat()).change(amount=5)[0]
+    assert "has an end" not in Site(repeat(stopDate=str(month_on(4)))).change(stop_date="never")[0]
+
+
+def test_nothing_to_send_also_says_how_far_was_looked():
+    """Such as a yearly repeat whose next date was changed by itself."""
+    site = Site(repeat())
+    site.set_parts("5", [[NEXT], [month_on(13), month_on(25)]])
+    for args, said in (({"amount": 100}, "already like that"), ({"amount": 5}, "can't be changed here")):
+        text, is_error = site.change(**args)
+        assert is_error and said in text and "only 12 months ahead" in text and site.posts == [], text
+    text, _ = site.change("one_date", str(NEXT), amount=100)
+    assert "already like that" in text and "12 months" not in text
 
 
 def unsaved(site, form):

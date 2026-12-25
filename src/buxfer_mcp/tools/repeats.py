@@ -947,6 +947,9 @@ def day_list(dates):
 STUCK = ("{} can't be changed here: Buxfer keeps a date that was changed by itself, or that is the only one left, apart, "
          "with a form this server doesn't use. The person can change it in Buxfer")
 
+FAR_NOTE = (f"It has an end, and later dates were looked for only {MONTHS_AHEAD} months ahead. If a date further on was "
+            "skipped or changed by itself, the ones after it weren't changed.")
+
 def shown(r, day_, fields, values, names, one_date):
     """format_repeat for a part, from an edit form's fields and values."""
     part = {**part_of(r, fields, names), "amount": values["amount"]}
@@ -990,9 +993,10 @@ async def website_change_repeat(repeat_id, apply_to, date, a):
         if plan.rest:
             raise Problem(f"{stuck}Nothing was sent: up to {plan.rest} there's nothing {'else ' if stuck else ''}to change. "
                           f"{plan.go_on()}")
+        far = f". {FAR_NOTE}" if plan.end and not one_date else ""
         if stuck:
-            raise Problem(f"{stuck}Nothing was changed")
-        raise Problem("It's already like that, so nothing was sent")
+            raise Problem(f"{stuck}Nothing was changed{far}")
+        raise Problem(f"It's already like that, so nothing was sent{far}")
     nearby = upcoming or earlier if one_date else earlier  # a date that must stay as it is
     neighbour = (await read_form(old, nearby, "one_date")).values() if nearby else None
     last = max(months_to(d) for d in (upcoming or date, day_, changes[-1].date))
@@ -1113,9 +1117,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
             f"⚠️ Changed the dates from {asked} on, but not {day_list(plan.stuck)}." if plan.stuck else
             f"✅ Changed {date}{moved} and the dates after it.")
     return answer(f"{head} {boxes_text(boxes)}", rows, *plan.not_changed(),
-                  plan.end and not one_date and not plan.rest and
-                  f"ℹ️ It has an end, and later dates were looked for only {MONTHS_AHEAD} months ahead. If a date further on "
-                  "was skipped or changed by itself, the ones after it weren't changed.",
+                  plan.end and end.fields["stopDate"] and not one_date and not plan.rest and f"ℹ️ {FAR_NOTE}",
                   tagged and asked > following and "ℹ️ Tags belong to the whole repeating transaction, so its earlier "
                                                   "dates have the new ones too.")
 
