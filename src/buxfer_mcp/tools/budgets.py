@@ -1,5 +1,4 @@
 """Budgets: list_budgets, save_budget and delete_budget. See docs/ADR/0005-budgets.md."""
-import calendar
 import datetime
 
 from .. import apix, audit, credentials, inputs, pacing, public_api, write_policy, writes
@@ -38,24 +37,9 @@ async def web_budgets():
 FORMS_MAX = 12  # entries whose forms a list reads, and posts per call
 SHOWN_MAX = 100  # entries in a list
 
-def add_periods(entry, n):
-    """The first day of the period n after an entry's first one."""
-    start, size = entry["start"], entry["size"] * n
-    if entry["unit"] in ("day", "week"):
-        return start + datetime.timedelta(days=size * (7 if entry["unit"] == "week" else 1))
-    year, month = divmod(start.year * 12 + start.month - 1 + size * (12 if entry["unit"] == "year" else 1), 12)
-    return datetime.date(year, month + 1, min(start.day, calendar.monthrange(year, month + 1)[1]))
-
-def period_at(entry, date):
-    """(first day of the entry's period that has this date, first day of the next one)."""
-    n = 0
-    while add_periods(entry, n + 1) <= date:
-        n += 1
-    return add_periods(entry, n), add_periods(entry, n + 1)
-
 def is_current(entry):
     """Whether an entry has the current period or a later one."""
-    return not entry["last"] or not entry["unit"] or period_at({**entry, "start": entry["last"]}, entry["last"])[1] > datetime.date.today()
+    return not entry["last"] or not entry["unit"] or apix.period_at({**entry, "start": entry["last"]}, entry["last"])[1] > datetime.date.today()
 
 def account_text(details):
     if details["account_id"] == "0":
@@ -226,13 +210,15 @@ async def website_create_budget(a):
     choices = {"startDate": start.isoformat(), "inputType": a["budget_type"], "tagName": tag.get("name"),
                "periodUnit": code, "budgetedAmount": amount}
     token, action, fields, html = await free_form(tag, listed, choices)
-    same = all(fields.get(k) == v for k, v in choices.items() if k != "budgetedAmount")
-    if (not same or fmt_amount(fields.get("budgetedAmount")) != fmt_amount(amount)
+    same = all(fields.get(k) == v for k, v in choices.items() if k not in ("startDate", "budgetedAmount"))
+    # The form has the first of this month as its start, whatever was asked for. The save takes another one
+    if (not same or apix.parse_day(fields.get("startDate")) != first
+            or fmt_amount(fields.get("budgetedAmount")) != fmt_amount(amount)
             or "isRolledOver" not in fields or "accountId" not in fields):
         raise apix.BuxferError("Buxfer's form for a new budget isn't as expected; nothing was changed")
     if account_id not in [value for value, *_ in apix.parse_choices(html).get("accountId", ())]:
         raise apix.BuxferError("Buxfer's form for a new budget doesn't offer this account; nothing was changed")
-    fields.update(accountId=account_id, isRolledOver="on" if a["rollover"] else "off")
+    fields.update(startDate=start.isoformat(), accountId=account_id, isRolledOver="on" if a["rollover"] else "off")
     audit.write([tag.get("id")], [k for k, v in a.items() if v not in ("", None)], action="create")
     await send(action, apix.BUDGET_SAVE, token, fields)
     wanted = {"amount": float(amount), "start_date": start, "rollover": bool(a["rollover"]), "budget_type": a["budget_type"],
@@ -283,7 +269,7 @@ def find_period(entries, date):
     if not entry["unit"]:
         raise Problem("How often this budget repeats can't be told, so its periods can't either. The person can change it "
                       "in Buxfer. Nothing was changed", [format_entry(entry)])
-    first, following = period_at(entry, date)
+    first, following = apix.period_at(entry, date)
     if entry["last"] and first > entry["last"]:
         raise Problem(f"The budget has no period on {date}. Nothing was changed", map(format_entry, entries))
     if following <= datetime.date.today():
@@ -304,11 +290,11 @@ def expected_after(entries, entry, date, apply_to):
     if apply_to == "whole_budget":
         return []
     n = 0
-    while add_periods(entry, n) < date:
+    while apix.add_periods(entry, n) < date:
         n += 1
-    left = [e for e in entries if e["start"] < entry["start"]] + (cut(entry, entry["start"], add_periods(entry, n - 1)) if n else [])
+    left = [e for e in entries if e["start"] < entry["start"]] + (cut(entry, entry["start"], apix.add_periods(entry, n - 1)) if n else [])
     if apply_to == "one_period":
-        left += cut(entry, add_periods(entry, n + 1), entry["last"]) + [e for e in entries if e["start"] > entry["start"]]
+        left += cut(entry, apix.add_periods(entry, n + 1), entry["last"]) + [e for e in entries if e["start"] > entry["start"]]
     return left
 
 def run_of(entry):
