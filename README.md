@@ -292,7 +292,7 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write or send. [Details](docs/threat-model.md).
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
--   **Code and dependency checks**: CodeQL scans every pull request, and Dependabot proposes dependency updates.
+-   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates.
 
 ## Running Tests
 

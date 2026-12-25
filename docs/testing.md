@@ -18,6 +18,31 @@ The fakes should copy what Buxfer really does, and cover at least:
 
 Server-side checks the tests should cover: `periodUnit` is pinned to `never`; an amount of 0 is refused before posting (Buxfer accepts it, which a bookkeeper almost never wants); dates outside 1980 to 2999 are refused; the new id is found by reading back.
 
+## Security scanners
+
+They run on every pull request, on `main` and weekly. The last three are in `.github/workflows/scanners.yml`, where a finding fails the job.
+
+| Scanner | Looks at | Fails on |
+| --- | --- | --- |
+| CodeQL | Python and the workflows, following data through the code | Results go to Security > Code scanning |
+| [Bandit](https://github.com/PyCQA/bandit) | Risky Python calls, wherever their input comes from | Medium severity and up |
+| [zizmor](https://github.com/zizmorcore/zizmor) | GitHub Actions workflows and the Dependabot config | Any finding |
+| [Cisco Skill Scanner](https://github.com/cisco-ai-defense/skill-scanner) | The agent skills in `.claude/skills/`: text, commands and scripts | Medium severity and up |
+
+**Why Bandit as well as CodeQL:** CodeQL reports most risky calls only when it sees untrusted input reach them, and it doesn't see tool arguments as untrusted. With 12 risky calls planted in a tool in a scratch copy, such as `shell=True`, `eval` and `verify=False`, CodeQL's default queries reported 1 and Bandit 11. Bandit's low-severity results are left out: here they were names like `TOKEN_ENTRY` taken for passwords, and deliberate `try`/`except`.
+
+**What a pass doesn't mean:** Cisco's scanner runs with its local rules only, so nothing is sent to another service. It caught planted `curl | bash` (as code or in a script), credential theft and "ignore all previous instructions", but missed a plainly worded instruction to paste tokens into a PR. It also misses a command written as plain text, and skips a skill whose file isn't named exactly `SKILL.md`. Its authors report that the rules alone catch about 8% of malicious skills. Reviews must still read every skill change.
+
+To run them locally, install each in its own virtual environment (`pip install -r .github/scanners/<name>/requirements.txt`), then:
+
+```bash
+zizmor --offline --strict-collection .github
+skill-scanner scan-all .claude/skills --recursive --use-behavioral --use-trigger --fail-on-severity medium
+bandit -ll -r src buxfer_server.py
+```
+
+If a finding is wrong, silence that one line, with the reason beside it (`# nosec B602`, `# zizmor: ignore[rule]`), rather than the whole rule.
+
 ## Live tests
 
 Buxfer doesn't document its website API, so every route in [website-api.md](website-api.md) was checked live, on test data only. Any new live test follows the same rules:

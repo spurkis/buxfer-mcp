@@ -64,8 +64,8 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 | Threat | What answers it | What's left |
 | --- | --- | --- |
-| 16. A dependency is malicious or has a known hole | Few direct dependencies, with exact versions; Dependabot proposes updates weekly | Their own dependencies aren't pinned, and nothing checks hashes. Alerts for known holes are a repository setting: see Gaps |
-| 17. A harmful change gets into the repo | One maintainer merges; every PR has a separate review; CodeQL scans every PR; CI can't change the code (CodeQL's job can only add scan results) | A mistake that the scan, the review and the maintainer all miss. CodeQL doesn't follow tool arguments or Buxfer's answers: see Gaps |
+| 16. A dependency is malicious or has a known hole | Few direct dependencies, with exact versions; Dependabot proposes updates weekly, a week after release at the earliest; GitHub actions are pinned to exact commits, and zizmor checks them for known holes | Their own dependencies aren't pinned, and nothing checks hashes. The same goes for the scanners CI installs, but they must be a week old, and those jobs can only read this public repo. Dependabot raises no alerts for actions pinned to commits, so a red zizmor job is the only warning: update the pin by hand, without waiting for Dependabot. Alerts for known holes are a repository setting: see Gaps |
+| 17. A harmful change gets into the repo | One maintainer merges; every PR has a separate review; CodeQL, Bandit, zizmor and Cisco Skill Scanner scan every PR; CI can't change the code (CodeQL's job can only add scan results) | A mistake that the scans, the review and the maintainer all miss. CodeQL doesn't follow tool arguments or Buxfer's answers: see Gaps. Cisco's scanner matches known patterns, so a harmful instruction in plain words gets past it |
 | 18. Private details get into this public repo | Made-up test data; the rule in `workflow.md`; a check in each review | A person or agent slips up. A leak must also be removed from git history |
 | 19. Too many requests get the account blocked | One request at a time, with pauses when Buxfer asks for them | Each running copy has its own gate |
 
@@ -84,7 +84,7 @@ For the full security review, before the first release:
 1. Pin the whole dependency tree with hashes, and check that Dependabot alerts and security updates are on in the repository settings (threat 16).
 2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15). Our own errors now carry Buxfer's text apart from ours, so it's no longer logged with them; Python's errors, which can repeat a value, still are.
 3. Check KWallet, and test on each system what another program can read (threat 11).
-4. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12).
+4. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12). Bandit flags risky calls whatever their input, but doesn't follow data either.
 5. Fuzz the text helper and the form parser with random input (threats 3 and 7).
 
 Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6 (`tests/test_marking.py`), plus gap 5.
