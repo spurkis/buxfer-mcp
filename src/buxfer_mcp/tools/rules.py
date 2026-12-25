@@ -9,7 +9,7 @@ from .. import apix, audit, credentials, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, quote, word
 from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
-from ..writes import DELETE_MAX, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
+from ..writes import DELETE_MAX, STATUS_NAMES, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
 
 def format_rule(rule):
     """Format one rule from /apix/rules: its filters (all must match) and actions."""
@@ -71,10 +71,13 @@ class RuleAction(BaseModel):
     action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination")
     value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the words to remove for description_remove; the new text, type, status or account for the others")
 
+def field_choices(options, field):
+    """A dropdown's [(value, label)]. The form may list them on its first row only."""
+    return options.get(field) or options.get(re.sub(r"-\d+$", "-0", field)) or []
+
 def match_choice(options, field, value):
     """A dropdown's value for what the caller gave (a value or a label); unchanged when the form has no choices."""
-    # the form may list a dropdown's choices on its first row only
-    choices = options.get(field) or options.get(re.sub(r"-\d+$", "-0", field)) or []
+    choices = field_choices(options, field)
     if not choices:
         return value
     low = str(value).strip().lower()
@@ -84,13 +87,18 @@ def match_choice(options, field, value):
     raise Problem(f"{value!r} isn't one of Buxfer's choices for {field}",
                   [f"Choices: {', '.join(quote(l or v) for v, l in choices)}"])
 
+def may_reconcile(options, field, value):
+    """Whether a status_edit value (as sent) sets Reconciled: anything that isn't plainly another status counts."""
+    label = next((l for v, l in field_choices(options, field) if v == value), "") or STATUS_NAMES.get(value, value)
+    return str(label).strip().lower() not in ("cleared", "pending")
+
 async def rule_fields(filters, actions, options, accounts):
-    """The rule form's filter-N/action-N fields, checked."""
+    """The rule form's filter-N/action-N fields, checked, then the rule's scope as rule_scope gives it."""
     if not filters or not actions:
         raise Problem("A rule needs at least one filter and one action")
     if len(filters) > RULE_ROWS or len(actions) > RULE_ROWS:
         raise Problem(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
-    out, account_ids, tag_names = {}, set(), []
+    out, account_filters, transfer_ids, tag_names = {}, set(), set(), []
     for n, f in enumerate(filters):
         kind = f.field.strip().lower()
         if kind not in RULE_FILTERS:
@@ -107,7 +115,7 @@ async def rule_fields(filters, actions, options, accounts):
         value = f.value.strip()
         if kind == "account":
             value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
-            account_ids.add((value, match))
+            account_filters.add((value, match))
         elif kind == "date":
             value = web_date(value)
         elif kind == "amount":
@@ -127,34 +135,47 @@ async def rule_fields(filters, actions, options, accounts):
             tag_names += value.split(",")
         elif kind in ("transfer_set_source", "transfer_set_destination"):
             value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
-            account_ids.add((value, "equal"))
+            transfer_ids.add(value)
         elif not value:
             raise Problem(f"Action {kind} needs a value")
         out[f"action-{n}"] = kind
         out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
-    return out, account_ids, tag_names
+        if kind == "status_edit" and may_reconcile(options, f"value-{kind}-action-{n}", out[f"value-{kind}-action-{n}"]):
+            write_policy.check_reconcile(kind="rules")
+    return out, account_filters, transfer_ids, tag_names
+
+def raw_ids(value):
+    """The account ids in a rule's filter or action value, which may be an id, {id, name} or a list of either."""
+    items = value if isinstance(value, list) else [value]
+    return {str(v.get("id") if isinstance(v, dict) else v) for v in items or [None]}
 
 def rule_scope(rule):
-    """(account ids a rule is limited to, tag names it adds) from /apix/rules data."""
+    """(account filters as (id, match), accounts it sets as a transfer's source or destination, tag names it adds)
+    from /apix/rules data."""
     data = rule.get("data") or {}
-    accounts = {(str(f.get("value")), f.get("matchType")) for f in data.get("filters") or [] if f.get("filter") == "account"}
-    tags = []
+    filters = {(i, f.get("matchType")) for f in data.get("filters") or [] if f.get("filter") == "account"
+               for i in raw_ids(f.get("value"))}
+    transfers, tags = set(), []
     for a in data.get("actions") or []:
-        if a.get("action") == "tag_add":
+        if a.get("action") in ("transfer_set_source", "transfer_set_destination"):
+            transfers |= raw_ids(a.get("value"))
+        elif a.get("action") == "tag_add":
             raw = a.get("value")
             items = raw if isinstance(raw, list) else [raw]
             tags += [str(v.get("name") if isinstance(v, dict) else v) for v in items if v]
-    return accounts, tags
+    return filters, transfers, tags
 
-async def check_rule_policy(account_ids, tag_names):
+async def check_rule_policy(account_filters, transfer_ids, tag_names):
     """A rule changes transactions in every account it reaches, so with a restricted
-    BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter."""
+    BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter.
+    The accounts it moves transfers from or to must be allowed as well, but don't limit what it reaches."""
     write_policy.check_on("rules")
-    limited = {i for i, m in account_ids if m == "equal"}
-    if not write_policy.all_accounts_allowed() and not limited:
+    if not write_policy.all_accounts_allowed() and not any(m == "equal" for _, m in account_filters):
         raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
                                        f"for an allowed account ({write_policy.HOW_TO}).")
-    await check_policy({i for i, _ in account_ids} or set(), kind="rules")
+    # write_policy.check passes over a blank or 0 id as "no account"; in a rule it could mean any account
+    ids = {i for i, _ in account_filters} | set(transfer_ids)
+    await check_policy({"unknown" if i in ("", "0", "None") else i for i in ids}, kind="rules")
     if tag_names:
         write_policy.check_tags(tag_names, kind="rules")
 
@@ -173,8 +194,8 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     else:
         token, action, fields, html = await apix.get_form_page("/rule/add")
     options = apix.parse_form_options(html)
-    new, account_ids, tag_names = await rule_fields(filters, actions, options, accounts)
-    await check_rule_policy(account_ids, tag_names)
+    new, *scope = await rule_fields(filters, actions, options, accounts)
+    await check_rule_policy(*scope)
     # start from the form, without its filter and action rows
     fields = {k: v for k, v in fields.items()
               if k and not re.match(r"(filter|action|matchType|value)-", k) and k != "applyRule"}
@@ -208,7 +229,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
 
 @tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
 async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
-    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination. apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
+    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination. apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a rule")
     try:
         if not credentials.get_session():
@@ -225,6 +246,7 @@ async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_i
         return failure(e)
 
 async def website_delete_rules(ids, ctx):
+    write_policy.check_delete("rules")
     rules = {str(r.get("id")): r for r in await apix.fetch_rules()}
     missing = [i for i in ids if i not in rules]
     if missing:
@@ -259,7 +281,7 @@ async def website_delete_rules(ids, ctx):
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
 async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account, and any transfer source or destination must be allowed too). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting rules")
     try:
         ids = split_refs(rule_ids)

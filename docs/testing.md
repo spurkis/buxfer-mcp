@@ -45,10 +45,11 @@ Don't rely on the agent to keep to these rules. Set limits in the server's `env`
 
 - **Kinds:** list only the kinds under test. `on` allows them all.
 - **Accounts:** give full names or ids. A pattern such as `Test *` also matches a real account whose name starts that way.
-- **An unset limit allows everything**, without a warning. The server stops when a setting that starts with `BUXFER_WRITE` is misspelled, or when the account or tag limit is empty, and every tool says so. It can't notice a name misspelled earlier on (`BUXFER_WRTE_TAGS`), which counts as unset, or a pattern that allows too much. So never trust a limit you haven't seen refuse something:
+- **An unset limit allows everything**, without a warning. The server stops when a setting that starts with `BUXFER_WRITE` or `BUXFER_ALLOW` is misspelled, when the account or tag limit is empty, or when a `BUXFER_ALLOW_…` value isn't plainly yes or no, and every tool says so. It can't notice a name misspelled earlier on (`BUXFER_WRTE_TAGS`), which counts as unset, or a pattern that allows too much. So never trust a limit you haven't seen refuse something:
   - **Accounts:** before any other write, try one to a test account you left out (case 1 below).
   - **Tags on transactions:** the sample above allows every test tag, so first narrow `BUXFER_WRITE_TAGS` to the tags the run uses, such as `Test / Run *`. Before any other tag, try to put an existing test tag outside that limit, such as `Test / Left out`, on a test transaction. The refusal must name `BUXFER_WRITE_TAGS`. "No tag named" proves nothing about the limit: the tag must exist.
   - **Tag writes,** if `tags` or `rules` is on: set `BUXFER_WRITE_TAGS` to only the tags the run uses, such as `Test / Run *`, and first try to create a tag under `Test` that doesn't exist yet, such as `Test / Refused` (an existing one is only answered "already exists" when the limit is off). The refusal must name `BUXFER_WRITE_TAGS`: with only `rules` on, it says tag writes are off, which proves nothing about the limit, so turn `tags` on too. If the tag gets created, stop, delete it and fix the setting.
+- **Deletes and reconciling:** add `"BUXFER_ALLOW_RECONCILE": "no"` unless the run is about reconciling, and `"BUXFER_ALLOW_DELETE": "no"` for a run that deletes nothing. The end-to-end cases below delete what they made, so leave deletes on for those. To see each one refuse, use a test transaction the run made: ask to set it to Reconciled, and to delete it. The refusal must name the setting.
 - **Restart the app** after a change. Put your own settings back afterwards.
 
 What these limits don't cover, so check it by hand:
@@ -56,7 +57,7 @@ What these limits don't cover, so check it by hand:
 - **Reads.** The agent can list every real account and transaction, and what it lists ends up in the chat or the saved output.
 - **Other records in an allowed account.** `transactions` allows edits, bulk edits, splits, uploads and deletes of anything in that account, the test transactions kept as fixtures included.
 - **Tags added by Buxfer's own rules.** `BUXFER_WRITE_TAGS` limits the tags the server adds or removes. A rule already in Buxfer can still tag an imported or changed row.
-- **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account.
+- **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account, and no transfer source or destination outside the limit.
 - **Account type.** The server compares names and ids. It doesn't check that an account's type is `TEST`.
 - **Scripts that use the saved session directly.** The limits are in the server's tools, so make test writes through those.
 
@@ -182,6 +183,7 @@ Agents vary, so one pass is a sanity check, not proof.
 
 - Investment and IOU transactions (`investmentType`, `iouType`, `paidBy`, `paidFor`, `loanedBy`, `borrowedBy`, `settlePaidBy`, `settlePaidFor`, `p-name-N`/`p-amount-N`, `s-name-N`/`s-amount-N`, `isEvenSplit`). Out of scope.
 - Unicode and HTML in transaction text fields (tag names are tested), amounts with more than 2 decimal places, and dates in other formats.
+- Whether a statement file can bring in transactions as Reconciled, such as a QIF's `CX` or `CR` line. `BUXFER_ALLOW_RECONCILE=no` doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent, and changing a budget's account: both were sent, but not checked before the test record was deleted.
 - Whether a session's lifetime, a captcha or two-factor sign-in cause trouble in practice.
