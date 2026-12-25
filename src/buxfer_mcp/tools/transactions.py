@@ -280,6 +280,9 @@ async def website_set_transaction(a):
         token, action, fields = await apix.get_form("/transaction/edit", {"id": tid})
         if str(fields.get("parentTid")) != str(tid):
             raise apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
+        if "tags" in wanted:  # both sources, in case one stops giving the tags
+            old_tags = [*(before.get("tagNames") or []), *fields.get("tagNames", "").split(",")]
+            write_policy.check_transaction_tags([(old_tags, wanted["tags"].split(","))])
     else:
         ttype = wanted.get("type", "expense")
         if not wanted.get("description"):
@@ -293,6 +296,7 @@ async def website_set_transaction(a):
             return "❌ Error: Give account_id or account_name (from_account_id/to_account_id are only for transfers)"
         accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
         await check_policy(accounts)
+        write_policy.check_transaction_tags([((), wanted.get("tags", "").split(","))])
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
         query["endDate"] = query["startDate"]
@@ -406,7 +410,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account."""
+    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
     logger.info("Saving a transaction")
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
@@ -436,6 +440,11 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         if account_name and not write_policy.is_allowed("", account_name):
             raise write_policy.PolicyError(
                 f"Writes to account {quote(account_name)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
+        if tags and transaction_id and write_policy.allowed_tags() is not None:
+            raise write_policy.PolicyError(  # the public API can't say which tags this would replace
+                "With BUXFER_WRITE_TAGS set, changing a transaction's tags needs Buxfer's website "
+                f"({write_policy.HOW_TO}). {apix.SIGN_IN_MESSAGE}")
+        write_policy.check_transaction_tags([((), tags.split(","))])
         changed = [{"transaction_type": "type"}.get(k, k) for k, v in a.items() if v and k != "transaction_id"]
         audit.write([transaction_id] if transaction_id else [], changed, source="public API",
                     action="edit" if transaction_id else "create")

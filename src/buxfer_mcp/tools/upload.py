@@ -83,6 +83,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     if columns and not is_csv:
         raise Problem("csv_columns only applies to CSV files")
     await check_policy({account_id})
+    tags_limited = write_policy.allowed_tags() is not None
+    if tags_limited and "tags" in columns:
+        raise write_policy.PolicyError("With BUXFER_WRITE_TAGS set, tags can't be imported from a file "
+                                       f"({write_policy.HOW_TO}). Nothing was uploaded. Use ignore for that column.")
 
     before = await apix.fetch_total({"accountId": account_id})
     upload_id = await apix.upload_file(name, data)
@@ -93,7 +97,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         raise apix.BuxferError("Buxfer's upload dialog is for another account; nothing was imported")
     fields = {k: v for k, v in fields.items() if k}
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
-    if is_csv:
+    if tags_limited:
+        fields.pop("shouldImportTags", None)  # the file's tags can't be checked against the limit
+    if is_csv or tags_limited:  # tags_limited: a CSV under another name could use a saved map with a tags column
         # A saved map makes Buxfer skip the column map and can import nothing; always see it
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
@@ -128,8 +134,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                              + (f" (choices: {quoted(labels.values())})" if labels else ""))
             if not labels:
                 suggested.append(date_format_hint(body.get("html")))
+            as_csv = "" if is_csv else "upload_type csv (Buxfer reads this file as a CSV), "
             return answer("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:",
-                          suggested, "Call again with csv_columns (in column order, e.g. 'date,description,amount,ignore') "
+                          suggested, f"Call again with {as_csv}csv_columns (in column order, e.g. 'date,description,amount,ignore') "
                           "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
         if len(columns) != n_cols:
@@ -147,6 +154,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             mapping["dateFormat"] = match[0] if match else date_format
         mapping = {k: v for k, v in mapping.items() if k}
         mapping.pop("shouldCreateReminder", None)
+        if tags_limited:
+            mapping.pop("shouldImportTags", None)
         mapping.update({"accountId": str(account_id), "uploadId": upload_id})
         body = await apix.post_form_body(action, body.get("authToken") or token, mapping)
     try:
@@ -157,7 +166,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     audit.done(added=added)
     msg = str(body.get("mesg") or "").strip()
     text = f"✅ Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
-    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, csv_note, "Rows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, csv_note, "ℹ️ The server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:

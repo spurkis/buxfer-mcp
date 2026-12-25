@@ -34,6 +34,10 @@ def split_rows(fields):
                          fields.get(f"tags-{i}", ""), fields.get(f"parentTid-{i}", "")))
     return rows
 
+def piece_tags(rows):
+    """Every tag on the pieces, whichever piece it's on."""
+    return [t.strip() for r in rows for t in r[3].split(",") if t.strip()]
+
 def type_name(type_code):
     return SPLIT_TYPE_NAMES.get(type_code) or quote(type_code)
 
@@ -49,7 +53,7 @@ async def get_split_form(tid):
     piece_ids = {str(r[4]) for r in split_rows(fields)}
     if action != "/w/transaction/split" or str(tid) not in {str(fields.get("tid"))} | piece_ids:
         raise apix.BuxferError("Buxfer's split form is for a different transaction; nothing was changed")
-    for f in ("transaction-type", "transaction-amount", "description", "date-0", "transaction-0-amount",
+    for f in ("transaction-type", "transaction-amount", "description", "tags", "date-0", "transaction-0-amount",
               "transaction-0-type", "desc-0", "tags-0"):
         if f not in fields:
             raise apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
@@ -108,6 +112,8 @@ async def website_set_split(tid, pieces):
     if abs(total - want) >= 0.005:
         return (f"❌ Error: the pieces add up to {total:,.2f}, but the transaction is {want:,.2f} "
                 "(expenses count as negative). Nothing was changed.")
+    # The pieces stand in for the transaction, so a tag outside the limit may be on any of them, but not on none
+    write_policy.check_transaction_tags([(piece_tags(before) if before else fields["tags"].split(","), piece_tags(rows))])
 
     audit.write([top], ["pieces"], before={top: before})
     was = labelled("Was:", before)
@@ -164,7 +170,7 @@ async def website_set_split(tid, pieces):
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
     logger.info(f"Splitting transaction {transaction_id}")
     try:
         tid = parse_ids(transaction_id)
@@ -196,6 +202,10 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     await check_policy(await split_accounts(fields))
+    # The transaction comes back with its own tags; what's only on the pieces is lost
+    own = {t.strip().lower() for t in fields["tags"].split(",")}
+    old_tags = piece_tags(before)
+    write_policy.check_transaction_tags([(old_tags, [t for t in old_tags if t.lower() in own])])
     audit.write([tid], ["pieces"], before={tid: before})
     pieces = labelled("Pieces before:", before)
     try:

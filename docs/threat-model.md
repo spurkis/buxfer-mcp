@@ -32,7 +32,7 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 
 | Threat | What answers it | What's left |
 | --- | --- | --- |
-| 1. A description tells the agent to change or delete records | Writes are off by default; `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS` and `BUXFER_WRITE_TAGS` are limits the model can't change; write tools set `destructiveHint`, so apps can ask each time; bulk writes ask in a dialog or are kept small. Buxfer's text is quoted, cleaned and marked as data | Marking can be beaten. If the person has chosen "always allow", only the limits stand in the way |
+| 1. A description tells the agent to change or delete records | Writes are off by default; `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS` and `BUXFER_WRITE_TAGS` are limits the model can't change, the last one also for tags put on or taken off a transaction; write tools set `destructiveHint`, so apps can ask each time; bulk writes ask in a dialog or are kept small. Buxfer's text is quoted, cleaned and marked as data | Marking can be beaten. If the person has chosen "always allow", only the limits stand in the way |
 | 2. A description tells the agent to send data out through another tool, such as web or mail | Marking, and the server's instructions. This server itself only talks to Buxfer | We can't control other tools. See accepted risk A |
 | 3. A line break or hidden character fakes a record, our own notes, or a line in the confirmation dialog | Quoting, cleaning, and a random block id, in answers and in the dialog | Look-alike letters can still mislead a person |
 | 4. Planted text ends up in a rule, which goes on changing new transactions | Rules are their own kind of write; with accounts limited, a rule must be limited to an allowed account; the answer shows the rule as saved | A rule the person approves without reading |
@@ -46,6 +46,7 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 | 7. Buxfer changes a form, and a write does something else | Expected form fields are checked first, or nothing is sent; every write is read back | A change that keeps the form but alters its meaning, caught only by the read-back |
 | 8. A list looks complete but isn't, so the agent adds a duplicate or reports wrong totals | Answers say when there are more, and where to go on; a list or count without keywords says that future transactions may be missing; arguments a tool doesn't know are refused, not ignored | Limits in Buxfer that we haven't found |
 | 9. A write goes to the wrong record | Forms are checked to be for the record asked for; bulk writes check every record first | The agent picks the wrong id, and the person approves it |
+| 20. A mistake in the config leaves a write limit off | Every tool refuses to run when a setting that starts with `BUXFER_WRITE` isn't a known one, or when an account or tag limit is empty | An unset limit allows everything, by choice, and so does a name misspelled earlier on (`BUXFER_WRTE_TAGS`). A value that names too much can't be noticed |
 | 10. No one can tell what was changed | The audit log, on by default | It's an ordinary file that the same user can edit, and it can be turned off |
 
 ### Stolen credentials and data
@@ -81,9 +82,8 @@ For the full security review, before the first release:
 
 1. Pin the whole dependency tree with hashes, and check that Dependabot alerts and security updates are on in the repository settings (threat 16).
 2. Keep Buxfer's messages and names out of stderr, as the audit log does (threat 15). Our own errors now carry Buxfer's text apart from ours, so it's no longer logged with them; Python's errors, which can repeat a value, still are.
-3. `BUXFER_WRITE_TAGS` limits tag writes, budgets and rules, but not which tags a transaction gets. Decide whether it should (threat 1).
-4. Check KWallet, and test on each system what another program can read (threat 11).
-5. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12).
-6. Fuzz the text helper and the form parser with random input (threats 3 and 7).
+3. Check KWallet, and test on each system what another program can read (threat 11).
+4. CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Teach it with custom models or queries, or check those paths by hand (threats 5 and 12).
+5. Fuzz the text helper and the form parser with random input (threats 3 and 7).
 
-Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6 (`tests/test_marking.py`), plus gap 6.
+Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6 (`tests/test_marking.py`), plus gap 5.

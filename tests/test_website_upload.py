@@ -45,7 +45,7 @@ class Site:
     async def post_form_body(self, action, token, fields):
         self.posts.append(dict(fields))
         if self.csv and len(self.posts) == 1:
-            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><div name="dateFormat" value="0" class="UIPopup UIDropdown"><input name="dateFormat" type="hidden" value="0"/>'
+            html = ('<form action="/w/upload"><input name="uploadId" value="up-1"/><input name="shouldImportTags" value="on"/><div name="dateFormat" value="0" class="UIPopup UIDropdown"><input name="dateFormat" type="hidden" value="0"/>'
                     '<div class="dropdownOption realOption" value="YYYY/MM/DD"><div class="optionValue">YYYY/MM/DD</div></div>'
                     '<div class="dropdownOption realOption" value="MM/DD/YYYY"><div class="optionValue">MM/DD/YYYY</div></div></div>'
                     ''
@@ -93,7 +93,7 @@ def test_csv_without_columns_returns_the_suggestion_and_imports_nothing():
     out = site.call(account_id="11", content=CSV, file_name="s.csv")
     assert len(site.posts) == 1 and site.total == 5
     assert "shouldUsePreviousFieldMap" not in site.posts[0]  # always ask for the map
-    assert "Nothing was imported yet" in out and "column 1: date" in out and "date format: (not set)" in out
+    assert "upload_type" not in out and "Nothing was imported yet" in out and "column 1: date" in out and "date format: (not set)" in out
 
 
 def test_csv_with_columns_posts_the_map():

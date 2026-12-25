@@ -5,7 +5,7 @@ The tools are in tools/, one module per kind of Buxfer data; this module starts 
 """
 import sys
 
-from . import credentials, tools
+from . import credentials, tools, write_policy
 from .app import logger, mcp
 from .version import __version__
 
@@ -17,6 +17,10 @@ __all__ = ["main", "mcp", "tools"]
 def main():
     """Run the server on stdio (Claude Desktop starts it this way)."""
     logger.info(f"Starting Buxfer MCP server {__version__}...")
+    
+    problem = write_policy.settings_problem()
+    if problem:
+        logger.error(problem)  # every tool call answers with it too (app.Server)
     
     credentials.migrate_token_from_env()
     if not credentials.get_token():

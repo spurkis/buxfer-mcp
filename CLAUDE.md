@@ -63,7 +63,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Date format: YYYY-MM-DD
 - Status: cleared, pending or reconciled (reconciled, `memo` and `url` need the website)
 - Tags must already exist; amount more than 0; date 1980 to 2999; memo up to 1,000 characters
-- Write policy (`write_policy.py`, env vars `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS`, `BUXFER_WRITE_TAGS`) must allow the kind of write and the account(s)
+- Write policy (`write_policy.py`, env vars `BUXFER_WRITES`, `BUXFER_WRITE_ACCOUNTS`, `BUXFER_WRITE_TAGS`) must allow the kind of write, the account(s), and any tag added or removed (`write_policy.check_transaction_tags`; a tag that stays isn't checked)
 
 **API Endpoint**: website add/edit form posted to `/w/transaction/add` (read back from `/apix/transaction`), or `POST /api/transaction_add` / `transaction_edit` (fallback)
 
@@ -154,7 +154,7 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 - The server runs directly via Python; Docker is not used.
 - `command` should point at the Python interpreter that has the dependencies installed (a `.venv` is recommended).
 - No credentials are needed in `env` when the token is in the keyring; `"env": {"BUXFER_TOKEN": "..."}` is the plain-text fallback.
-- Writes need `"BUXFER_WRITES"` in `env`: `on` for every kind, or a list of kinds (`transactions, tags, rules, repeats, budgets, sync`); `"BUXFER_WRITE_ACCOUNTS"` limits every write to account names, `*` patterns or ids, and `"BUXFER_WRITE_TAGS"` limits tag writes, budgets and rules' tags to tag names or patterns (defaults: all).
+- Writes need `"BUXFER_WRITES"` in `env`: `on` for every kind, or a list of kinds (`transactions, tags, rules, repeats, budgets, sync`); `"BUXFER_WRITE_ACCOUNTS"` limits every write to account names, `*` patterns or ids, and `"BUXFER_WRITE_TAGS"` limits tag writes, budgets, rules' tags and the tags put on or taken off transactions to tag names or patterns (defaults: all). An unknown `BUXFER_WRITE…` name or an empty limit makes every tool refuse (`write_policy.settings_problem`): add a new setting of that prefix to `SETTINGS`.
 - `"BUXFER_BULK_MAX_WITHOUT_DIALOG"` (default 5) caps a bulk write when the app has no confirmation dialog; `"BUXFER_AUDIT_LOG"` (a folder, or `off`) and `"BUXFER_AUDIT_LOG_VALUES"` set the log of writes.
 - `"BUXFER_REQUEST_DELAY"` (seconds, up to 5) lengthens the gap after every request to Buxfer, e.g. for live tests.
 - Server name "buxfer" can be customized.
