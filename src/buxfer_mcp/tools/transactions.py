@@ -390,7 +390,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
     if tid:
         after = await apix.fetch_transaction(tid)
         heading = "✅ Transaction updated (website)"
-        status_line = f"  Status: {word(before.get('status'))} → {word(after.get('status'))}"
+        status_line = writes.status_change(before, after)
     else:
         new = await find_new(queries, existing, wanted, query["startDate"])
         if len(new) != 1:
@@ -406,7 +406,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
     audit.done([after.get("id")], after=snapshot(after, url), matches=not diffs)
     rows = [format_transaction(web_txn(after), after)]
     if status_line:
-        rows.append(status_line)
+        rows.append(f"  {status_line}")
     if url:
         rows.append(f"  URL: {quote(url)}")
     rows += [f"  ⚠️ {line}" for line in diffs.values()]
@@ -414,7 +414,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: str = "", account_id: str = "", account_name: str = "", date: str = "", tags: str = "", transaction_type: str = "", status: str = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "") -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before and after, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
+    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: comma-separated full names of existing tags (e.g. 'Home / Repairs'). memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id. The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
     logger.info("Saving a transaction")
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,

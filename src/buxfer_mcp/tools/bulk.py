@@ -253,8 +253,8 @@ async def website_bulk_edit(ids, a, ctx):
         audit.done(after=snapshot(after, url), matches=not diffs)
         if diffs:
             bad += 1
-        status = f" | status {word(t.get('status'))} → {word(after.get('status'))}"
-        out.append(delete_line(after) + status + "".join(f"\n  ⚠️ {d}" for d in diffs))
+        status = writes.status_change(t, after)
+        out.append(delete_line(after) + (f" | {status}" if status else "") + "".join(f"\n  ⚠️ {d}" for d in diffs))
     head = f"✅ Changed {len(found)} transaction{'s' if len(found) != 1 else ''}"
     if bad:
         head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"

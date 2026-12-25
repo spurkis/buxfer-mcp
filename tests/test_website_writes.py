@@ -185,6 +185,14 @@ def test_edit_changes_only_given_fields_and_reads_back(policy):
     assert out.endswith("_Source: Buxfer website_")
 
 
+@pytest.mark.parametrize("after, shown", [("cleared", False), ("pending", True)])
+def test_edit_shows_a_status_change_only_when_there_is_one(policy, after, shown):
+    policy("on", "11")
+    out = call(FakeSite(web_txn(), web_txn(totalAmount=5, amount=-5, status=after)), transaction_id="7", amount="5")
+    assert ("→" in out) == shown and f"Status: {after}" in out.replace("cleared → ", "")
+    assert ("Status: cleared → pending" in out) == shown
+
+
 def test_edit_reports_fields_that_did_not_save(policy):
     policy("on", "11")
     site = FakeSite(web_txn(), web_txn(memo="truncated"))

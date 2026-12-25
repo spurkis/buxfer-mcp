@@ -58,8 +58,9 @@ async def list_rules(search: str = "", start: int = 1) -> str:
 
 RULE_ROWS = 5
 RULE_FILTERS = {"description": None, "amount": "amount", "date": "amount", "account": "account", "transaction_type": "account"}
+TRANSFER_ACTIONS = ("transfer_set_source", "transfer_set_destination")
 RULE_ACTIONS = ("tag_add", "description_edit", "description_remove", "type_edit", "status_edit",
-                "transfer_set_source", "transfer_set_destination")
+                *TRANSFER_ACTIONS)
 EQUALITY = {"=": "equal", "equal": "equal", "is": "equal", "!=": "not_equal", "not_equal": "not_equal", "is not": "not_equal"}
 
 class RuleFilter(BaseModel):
@@ -68,8 +69,8 @@ class RuleFilter(BaseModel):
     value: str = Field(description="The text, amount, date (YYYY-MM-DD), account name or id, or type")
 
 class RuleAction(BaseModel):
-    action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination")
-    value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the words to remove for description_remove; the new text, type, status or account for the others")
+    action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (these two also need a type_edit to transfer)")
+    value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the words to remove for description_remove; the new text, type, status, or account name or id for the others")
 
 def field_choices(options, field):
     """A dropdown's [(value, label)]. The form may list them on its first row only."""
@@ -92,13 +93,40 @@ def may_reconcile(options, field, value):
     label = next((l for v, l in field_choices(options, field) if v == value), "") or STATUS_NAMES.get(value, value)
     return str(label).strip().lower() not in ("cleared", "pending")
 
+def sets_transfer(options, field, value):
+    """Whether a type_edit value (as sent) sets the type to transfer."""
+    label = next((l for v, l in field_choices(options, field) if v == value), "") or value
+    return str(label).strip().lower() == "transfer"
+
+def transfer_account(accounts, value):
+    """(id, name) of a transfer's account, given either. Buxfer's rule form takes only the name, so a name that
+    two accounts share is refused, even when the id was given: Buxfer could pick the other one, which
+    BUXFER_WRITE_ACCOUNTS may not allow."""
+    def plain(name):
+        return " ".join(str(name or "").split()).casefold()
+    name = value
+    if value.isdigit():
+        name = next((str(a.get("name") or "") for a in accounts if str(a.get("id")) == value), None)
+        if name is None:
+            raise Problem(f"No account with id {value} (see list_accounts)")
+        if not plain(name):
+            raise Problem(f"Account {value} has no name, and Buxfer needs one to set a transfer's account")
+    same = {str(a.get("id")): str(a.get("name")) for a in accounts if plain(a.get("name")) == plain(name)}
+    if not same:
+        raise Problem(f"No account named {quote(name)} (see list_accounts)")
+    if len(same) > 1:
+        raise Problem("More than one account has this name, and a rule can only give Buxfer a transfer account's name, "
+                      "so it could pick the wrong one. The person can rename one of them in Buxfer",
+                      [f"Account {ident(i)}: {quote(n)}" for i, n in same.items()])
+    return next(iter(same.items()))
+
 async def rule_fields(filters, actions, options, accounts):
     """The rule form's filter-N/action-N fields, checked, then the rule's scope as rule_scope gives it."""
     if not filters or not actions:
         raise Problem("A rule needs at least one filter and one action")
     if len(filters) > RULE_ROWS or len(actions) > RULE_ROWS:
         raise Problem(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
-    out, account_filters, transfer_ids, tag_names = {}, set(), set(), []
+    out, account_filters, transfer_ids, tag_names, types = {}, set(), set(), [], []
     for n, f in enumerate(filters):
         kind = f.field.strip().lower()
         if kind not in RULE_FILTERS:
@@ -133,15 +161,20 @@ async def rule_fields(filters, actions, options, accounts):
             if not value:
                 raise Problem("tag_add needs at least one tag")
             tag_names += value.split(",")
-        elif kind in ("transfer_set_source", "transfer_set_destination"):
-            value = str(value if value.isdigit() else find_by_name(accounts, value, "account"))
-            transfer_ids.add(value)
         elif not value:
             raise Problem(f"Action {kind} needs a value")
+        elif kind in TRANSFER_ACTIONS:
+            account_id, value = transfer_account(accounts, value)
+            transfer_ids.add(account_id)
         out[f"action-{n}"] = kind
         out[f"value-{kind}-action-{n}"] = match_choice(options, f"value-{kind}-action-{n}", value) if kind in ("type_edit", "status_edit") else value
         if kind == "status_edit" and may_reconcile(options, f"value-{kind}-action-{n}", out[f"value-{kind}-action-{n}"]):
             write_policy.check_reconcile(kind="rules")
+        if kind == "type_edit":
+            types.append(sets_transfer(options, f"value-{kind}-action-{n}", out[f"value-{kind}-action-{n}"]))
+    if transfer_ids and not (types and all(types)):
+        raise Problem("Buxfer only sets a transfer's source or destination in a rule that also sets the type to transfer: "
+                      "add the action type_edit with the value transfer, and no other type")
     return out, account_filters, transfer_ids, tag_names
 
 def raw_ids(value):
@@ -157,7 +190,7 @@ def rule_scope(rule):
                for i in raw_ids(f.get("value"))}
     transfers, tags = set(), []
     for a in data.get("actions") or []:
-        if a.get("action") in ("transfer_set_source", "transfer_set_destination"):
+        if a.get("action") in TRANSFER_ACTIONS:
             transfers |= raw_ids(a.get("value"))
         elif a.get("action") == "tag_add":
             raw = a.get("value")
@@ -223,16 +256,21 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
         return writes.unchecked(Problem("it doesn't read back as expected."), look)
     data = got.get("data") or {}
     matches = (len(data.get("filters") or []), len(data.get("actions") or [])) == (len(filters), len(actions))
-    audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches)
+    # by id: the form took the names, so make sure Buxfer picked the accounts that were checked
+    right_accounts = rule_scope(got)[1] == scope[1]
+    audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches and right_accounts)
     if not matches:
         return answer("⚠️ Saved, but the rule reads back differently:", [format_rule(got)])
-    verb = "Replaced" if rule_id else "Created"
     past = " It was also applied to past transactions." if apply_to_past else ""
+    if not right_accounts:
+        return answer("⚠️ Saved, but the rule's transfer source or destination doesn't read back as the account asked for. "
+                      "Tell the person: the rule may need to be corrected or deleted." + past, [format_rule(got)])
+    verb = "Replaced" if rule_id else "Created"
     return answer(f"✅ {verb} the rule.{past}", [format_rule(got)])
 
 @tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
 async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
-    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination. apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
+    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (an account name or id; the same rule must also have type_edit with the value transfer). apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a rule")
     try:
         if not credentials.get_session():

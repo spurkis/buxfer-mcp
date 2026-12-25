@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, audit, public_api, write_policy
 from .app import logger
-from .formatting import Problem, answer, explain, quote, quote_memo
+from .formatting import Problem, answer, explain, quote, quote_memo, word
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -100,6 +100,11 @@ def compare(wanted, got):
 def diffs_note(fields):
     """Our warning about fields that didn't read back as asked; the values are in the block."""
     return f"⚠️ Not saved as asked: {', '.join(fields)}. The data above has what was asked for and what Buxfer has." if fields else ""
+
+def status_change(before, after):
+    """'Status: old → new' when a write changed a transaction's status, asked for or not; "" when it didn't."""
+    old, new = word(before.get("status")), word(after.get("status"))
+    return f"Status: {old} → {new}" if old != new else ""
 
 def readback(t, url):
     """The fields we compare, from a website transaction (and its edit form's url)."""

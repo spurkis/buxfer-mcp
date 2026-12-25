@@ -66,7 +66,7 @@ class Site:
     async def fetch_transaction(self, tid):
         if tid in self.splits or tid not in self.txns:
             raise ValueError("Buxfer /apix/transaction returned an error")
-        return self.txns[tid]
+        return dict(self.txns[tid])  # a copy, so a later change does not alter what was read before
 
     async def fetch_items(self, path, params=None):
         return TAGS if path == "tags" else [{"id": 11, "name": "Sample Account"}, {"id": 12, "name": "Other Account"}]
@@ -111,6 +111,7 @@ class Site:
                 t["tagNames"] = tags + [x for x in fields["tagsToAdd"].split(",") if x]
         elif action == "/w/transaction/add":
             self.txns[fields["parentTid"]].update(memo=fields["memo"], description=fields["description"], url=fields["url"],
+                                                  status={"0": "cleared", "1": "pending", "2": "reconciled"}[fields["status"]],
                                                   tagNames=[x for x in fields["tagNames"].split(",") if x])
         elif action == "/w/transaction/split":
             tid = fields["tid"]
@@ -195,6 +196,13 @@ def test_bulk_edit_reports_what_did_not_read_back():
     out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", tags_to_add="Sample", ctx=fake_ctx()[0])
     assert out.startswith("⚠️ Changed 2 transactions, but 2 didn't read back as asked")
     assert 'memo: asked for "note", Buxfer has ""' in out and 'tag "Sample" wasn\'t added' in out
+
+
+@pytest.mark.parametrize("fields, line", [({"memo": "note"}, ""), ({"status": "pending"}, "Status: cleared → pending")])
+def test_bulk_edit_shows_a_status_change_only_when_there_is_one(fields, line):
+    out = Site([txn(7)]).call(tools.bulk.edit_transactions, "7", **fields)
+    assert out.startswith("✅ Changed 1")
+    assert ("→" in out) == bool(line) and line in out
 
 
 def test_bulk_edit_changes_nothing_if_any_id_is_missing_or_split():
