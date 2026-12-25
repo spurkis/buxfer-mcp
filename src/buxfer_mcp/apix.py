@@ -283,7 +283,7 @@ def _site_headers(cookie):
             "accept": "application/json, text/javascript, */*"}
 
 
-async def _site_request(method, path, params=None, data=None):
+async def _site_request(method, path, params=None, data=None, only_200=False):
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
@@ -297,6 +297,8 @@ async def _site_request(method, path, params=None, data=None):
         raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+    if only_200 and r.status_code != 200:
+        raise BuxferError(f"Buxfer {path} answered with HTTP {r.status_code}")
     try:
         body = r.json()
     except ValueError:
@@ -328,9 +330,9 @@ async def get_form_page(path, params=None):
     return body["authToken"], action, fields, body.get("html") or ""
 
 
-async def _post_write(action, token, fields):
+async def _post_write(action, token, fields, only_200=False):
     try:
-        body = await _site_request("POST", action, data={**fields, "__authToken": token})
+        body = await _site_request("POST", action, data={**fields, "__authToken": token}, only_200=only_200)
     except pacing.BusyError as e:
         if not e.sent:
             raise
@@ -480,7 +482,8 @@ class _SyncListParser(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.dialog, self.rows = False, []
+        self.dialog = self.table = False
+        self.rows, self.cells = [], []  # cells: whether each row has any, which a heading doesn't
         self._tables = self._divs = 0  # how deep we are in the list's table, and in a row's error
         self._account = None
 
@@ -490,11 +493,15 @@ class _SyncListParser(HTMLParser):
         self.dialog = self.dialog or "UISyncAllInfo" in classes
         if tag == "table" and (self._tables or "UIItemList" in classes):
             self._tables += 1
+            self.table = True
         if not self._tables:
             return
         if tag == "tr" and self._tables == 1:
             self.rows.append(({}, []))
+            self.cells.append(False)
             self._divs, self._account = 0, None
+        elif tag == "td" and self.rows:
+            self.cells[-1] = True
         elif tag == "div" and self.rows and (self._divs or "readableText" in classes):
             self._divs += 1
         elif tag == "a" and self.rows:
@@ -536,13 +543,13 @@ async def fetch_sync_accounts(sync_status):
     p = _SyncListParser()
     p.feed(body.get("html") if isinstance(body.get("html"), str) else "")
     found = {}
-    for accounts, error in p.rows:
+    for (accounts, error), cells in zip(p.rows, p.cells):
         error = " ".join("".join(error).split())
-        if error and not accounts:
+        if (error or cells) and not accounts:
             raise BuxferError("Buxfer's list of synced accounts has a row whose account couldn't be read")
         for i, name in accounts.items():
             found[i] = (" ".join("".join(name).split()), error)
-    if not p.dialog:
+    if not p.dialog or not p.table:
         raise BuxferError("Buxfer's list of synced accounts wasn't as expected; the website may have changed")
     return found
 
@@ -555,8 +562,14 @@ async def sync_token():
 
 
 async def start_sync(token):
-    """Start Buxfer's Sync All: every account that can sync. Buxfer's page then sends continue_sync once."""
-    await post_form("/w/sync/all/start", token, {})
+    """Start Buxfer's Sync All: every account that can sync. Buxfer's page then sends continue_sync once.
+    Its reply was never seen, so only Buxfer's known way to refuse counts as a refusal (BuxferError): taking any other
+    for one would let a second start follow."""
+    body = await _post_write("/w/sync/all/start", token, {}, only_200=True)
+    if body["status"] == "ERROR":
+        raise BuxferError("Buxfer refused to start the sync", says=body.get("mesg"))
+    if body["status"] != "OK":
+        raise UnsureError("the reply had a status we don't know.")
 
 
 async def continue_sync(token):

@@ -10,7 +10,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import audit, credentials, pacing, server
+from buxfer_mcp import audit, credentials, pacing, server, writes
 from buxfer_mcp.tools import sync
 
 START, CONTINUE = "/w/sync/all/start", "/w/sync/all/continue"
@@ -30,6 +30,7 @@ class Site:
                          "numSyncingAccounts": 0, "numSyncedAccounts": 2, "numFailedAccounts": 0, "numChallengeErrors": 0,
                          "numTransactions": 3, "syncEventIds": [1, 2]}
         self.lists, self.replies, self.requests, self.posts = {}, {}, [], []
+        self.delay = 0
 
     def run_sync(self, **extra):
         self.progress = {**self.progress, "status": 1, "numSyncingAccounts": 2, "numSyncedAccounts": 0,
@@ -46,6 +47,7 @@ class Site:
     async def handle(self, request):
         path, query = request.url.path, dict(request.url.params)
         self.requests.append(path)
+        await asyncio.sleep(self.delay)
         if request.method == "POST":
             form = dict(urllib.parse.parse_qsl((await request.aread()).decode()))
             assert form == {"__authToken": "tok"} and query["__mode"] == "async"
@@ -199,8 +201,10 @@ def test_one_is_running_already(on, log):
     assert "cancel it, in Buxfer" in text and not site.posts and not log()
 
 
-def test_two_calls_at_the_same_moment_start_one(on):
+def test_two_calls_at_the_same_moment_start_one(on, monkeypatch):
+    monkeypatch.setattr(writes, "SAVING", asyncio.Lock())  # it binds to this test's event loop
     site = Site()
+    site.delay = 0.01  # so that the calls can overlap
     answers = [t for t, _ in site.calls("sync_accounts", "sync_accounts")]
     assert sorted(a[:1] for a in answers) == sorted(["✅", "ℹ️"[:1]]) and site.posts == [START, CONTINUE]
 
@@ -209,7 +213,11 @@ UNCLEAR = [httpx.ReadTimeout("x"), lambda: httpx.Response(503), lambda: httpx.Re
            lambda: httpx.Response(302), {"html": "no status"}]
 
 
-@pytest.mark.parametrize("reply", UNCLEAR)
+ODD = [*({"status": s, "mesg": "Sample"} for s in (None, "ok", 1, "PENDING", "RUNNING", ["OK"])),
+       lambda: httpx.Response(500, json={"status": "ERROR", "mesg": "Sample"}), lambda: httpx.Response(500, json={"status": "OK"})]
+
+
+@pytest.mark.parametrize("reply", UNCLEAR + ODD)
 @pytest.mark.parametrize("shows", [True, False])
 def test_an_unclear_start_is_not_sent_again(on, now, monkeypatch, reply, shows, log):
     monkeypatch.setattr(pacing, "BACK_OFF", (0,))
@@ -237,6 +245,17 @@ def test_an_unclear_start_is_not_sent_again(on, now, monkeypatch, reply, shows, 
     assert "asked for a few minutes ago" not in site.check()[0]
     site.replies.clear()
     assert site.sync()[0].startswith("✅")
+
+
+@pytest.mark.parametrize("status", [2, 3])
+def test_a_sync_that_shows_late_lifts_the_block(on, now, status):
+    site = Site()
+    site.replies[START] = httpx.ReadTimeout("x")
+    assert site.sync()[0].startswith("⚠️") and site.sync()[1] and site.posts == [START]
+    site.replies.clear()
+    site.run_sync(status=status, syncEventIds=[3, 4])
+    assert "asked for a few minutes ago" not in site.check()[0]
+    assert site.sync()[0].startswith("✅") and site.posts == [START, START, CONTINUE]
 
 
 def test_a_refused_start_is_an_error_and_blocks_nothing(on, log):
@@ -386,13 +405,18 @@ def test_an_answer_the_bank_wants_shows_whatever_the_count():
     assert '"Sample 12"' in text and "counts 0 accounts where the bank wants an answer, but its list has 1" in text
 
 
-@pytest.mark.parametrize("reply", [{"status": "OK", "html": "<p>x</p>"}, {"status": "OK"}, {"status": "ERROR", "mesg": "Sample"},
+@pytest.mark.parametrize("reply", [
+    {"status": "OK", "html": f'<div class="UISyncAllInfo">{inside}</div>'} for inside in (
+        "", "No accounts", '<table class="Other"><tr><td>x</td></tr></table>',
+        '<table class="UIItemList"><tr><td><b>Sample 11</b></td><td><p>Enter a code</p></td></tr></table>',
+        '<table class="UIItemList"><tr><td><a href="/accounts/11">Sample 11</a></td></tr></table>')] + [
+    {"status": "OK", "html": "<p>x</p>"}, {"status": "OK"}, {"status": "ERROR", "mesg": "Sample"},
                                    httpx.ReadTimeout("x")])
 def test_a_list_that_cannot_be_read_is_not_an_empty_one(reply):
     site = Site()
     site.replies["/sync/all/info"] = reply
     text, is_error = site.check()
-    assert not is_error and text.count("couldn't be read") == 2 and NOBODY not in text
+    assert not is_error and text.count("so some may be missing here") == 2 and NOBODY not in text
 
 
 def test_a_shorter_list_and_a_row_without_an_account():
