@@ -121,6 +121,8 @@ ApplyToChange = choice("one_date", "this_and_future")  # "": left out, for a new
 
 UploadType = choice("auto", "ofx", "qfx", "csv", "qif", "iif", "json", default="auto")
 
+FileFormat = choice("csv", "ofx", "qif", default="csv")
+
 COLUMNS = ("date", "description", "amount", "tags", "debit", "credit", "balance", "type", "memo", "ignore")
 
 

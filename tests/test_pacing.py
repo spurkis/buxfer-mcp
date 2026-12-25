@@ -350,12 +350,15 @@ def test_every_request_in_the_code_goes_through_the_gate():
         gated = {id(n.args[0].body) for n in ast.walk(tree) if isinstance(n, ast.Call) and n.args
                  and isinstance(n.args[0], ast.Lambda)
                  and ast.unparse(n.func) in ("pacing.read", "pacing.write", "send")}
+        # A streamed one is read whole inside the gate, by the helper that wraps it
+        gated |= {id(n.args[0]) for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n) in gated and n.args
+                  and ast.unparse(n.func) == "_read_capped"}
         for n in ast.walk(tree):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and ast.unparse(n.func.value) in ("client", "httpx"):
                 if n.func.attr in ("get", "post", "put", "patch", "delete", "request", "send", "stream"):
                     found += 1
                     assert id(n) in gated, f"{path.name}:{n.lineno} skips the gate"
-    assert found == 7
+    assert found == 8
 
 
 # --- the tools, over a fake Buxfer that answers HTTP requests ---
@@ -550,6 +553,7 @@ def busy_transport(sent, status=429, wait="300"):
     ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
     ("list_transactions", {}), ("count_transactions", {}), ("list_membership_payments", {}),
     ("download_membership_invoice", {"invoice_id": "7", "save_to": tempfile.gettempdir()}),
+    ("download_transactions", {"month": "2025-01", "save_to": tempfile.gettempdir()}),
     ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
     ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
     ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),

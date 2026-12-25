@@ -70,7 +70,7 @@ def test_answers_are_text_only():
                         "unsplit_transaction": {"transaction_id": "7"}, "delete_tags": {"tags": "x"},
                         "save_rule": {"filters": [], "actions": []}, "delete_rules": {"rule_ids": "1"},
                         "download_membership_invoice": {"invoice_id": ""}}.get(
-                            t.name, {"transaction_ids": "7"} if t.name.endswith("_transactions") and t.name not in ("list_transactions", "count_transactions") else {})
+                            t.name, {"transaction_ids": "7"} if t.name.endswith("_transactions") and t.name not in ("list_transactions", "count_transactions", "download_transactions") else {})
                 r = await client.call_tool(t.name, args)
                 assert r.structured_content is None and len(r.content) == 1, t.name
     public = {"response": {"accounts": [{"id": 1, "name": "A"}], "tags": [{"id": 1, "name": "A"}],
@@ -611,6 +611,7 @@ def test_a_missing_account_is_not_quoted_as_a_name():
 CALLS = {
     "list_accounts": {}, "list_transactions": {}, "count_transactions": {}, "list_budgets": {}, "list_tags": {}, "list_rules": {}, "list_repeats": {},
     "list_membership_payments": {}, "download_membership_invoice": {"invoice_id": "7", "save_to": tempfile.gettempdir()},
+    "download_transactions": {"month": "2025-01", "save_to": tempfile.gettempdir()},
     "save_transaction": {"transaction_id": "7", "description": "New"}, "save_tag": {"name": "New"},
     "delete_tags": {"tags": "1"}, "save_rule": {"filters": [{"field": "account", "value": "11"}],
                                                 "actions": [{"action": "tag_add", "value": "Sample"}]},

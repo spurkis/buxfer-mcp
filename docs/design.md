@@ -79,7 +79,7 @@ Fields: *n/a*
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
+| ✅ | 7.1 | Transactions | `download_transactions` (website) | ❌ | ✅ `/w/transactions/export`, then a file link: CSV, TSV, OFX, QBO, QIF, HTML <br> ❌ no transactions dated after today |
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
 
 ### 8. Membership (My Account > Settings > Membership, *read only*)
@@ -115,7 +115,9 @@ Some tools produce files: a membership invoice (8.3) and a transactions download
 7. **Only an invoice is saved.** The page must have the block that holds an invoice's number and dates, so an error or sign-in page is refused.
 8. **Saving a file isn't a write to Buxfer,** so `BUXFER_WRITES` doesn't apply. It isn't marked read-only either, so apps ask first, and it gets a line in the audit log.
 
-The transactions download isn't built yet. Its design, with which paths are refused and how the private data in it is handled, is [ADR 0007](ADR/0007-transaction-download.md).
+9. **A transactions file is checked, then saved exactly as Buxfer sent it** (`exports.py`; why: [ADR 0007](ADR/0007-transaction-download.md)). It must be a whole file of the format asked for, with no date outside the period and no account that wasn't asked for. One exception: when only some accounts are asked for, Buxfer adds the other account's half of each transfer in CSV and OFX. Both halves have one transaction id, so one row from another account passes for an id that has one row in an account that was asked for, and the answer counts such rows. An OFX file with another kind of statement, such as investments, is refused.
+10. **The period must be given, and QIF takes one account.** A QIF file doesn't name accounts, so a mix couldn't be told apart, and the answer says that the account couldn't be checked. With no account given, the server lists every account's id, as what Buxfer does with a blank one isn't known.
+11. **The answer gives counts, never contents:** the file's rows, its different transactions beside Buxfer's own total, cells that a spreadsheet could take for a formula, and asked-for accounts without any rows. Once the file is saved, a failed count is only a note. A file without transactions isn't saved, and Buxfer's total is asked for first, so an empty export isn't taken for an empty account.
 
 ## Why do we prefer the website API over public API?
 
@@ -208,7 +210,7 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 
 ## Audit log
 
-A local, append-only record of every write sent to Buxfer and every invoice saved (its id and format, never the path), on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
+A local, append-only record of every write sent to Buxfer and every file saved (the invoice or account ids, or `all`, and the format, never the path or period), on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
 
 | Key | Holds |
 | --- | --- |
@@ -299,6 +301,8 @@ All set `readOnlyHint`.
 - `list_tags`, `list_rules` and `list_repeats` also take `start`, and `search` for part of a name or text.
 - `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). The public API has none of those fields.
 - `count_transactions`: counts by status, and by account if asked, with the same filters. Website only.
+
+`download_transactions` and `download_membership_invoice` change nothing in Buxfer but save a file, so they aren't read-only: see [Files](#files).
 
 ## Design review (21 Dec 2026)
 
