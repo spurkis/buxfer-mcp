@@ -351,6 +351,49 @@ UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
 UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|([\w.-]+))")
 
 
+STATUS_MAX = 300  # a longer text in the status box isn't the short result we expect
+
+
+class _StatusParser(HTMLParser):
+    """The text of the first <div class="pageStatus success ...">, and nothing around it."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.depth, self.done, self._skip = [], 0, False, False
+
+    def handle_starttag(self, tag, attrs):
+        if self.done:
+            return
+        if tag == "div":
+            classes = (dict(attrs).get("class") or "").split()
+            if self.depth or {"pageStatus", "success"} <= set(classes):
+                self.depth += 1
+        if self.depth:
+            self._skip = self._skip or tag in ("script", "style")
+            if tag in ("br", "div", "p"):
+                self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self._skip = False
+        elif tag == "div" and self.depth:
+            self.depth -= 1
+            self.done = not self.depth
+
+    def handle_data(self, data):
+        if self.depth and not self._skip:
+            self.parts.append(data)
+
+
+def status_message(html):
+    """The result Buxfer shows in a reply's page content, such as after an upload; "" when it isn't found."""
+    p = _StatusParser()
+    p.feed(html or "")
+    text = " ".join("".join(p.parts).split())
+    text = _redact(text, len(text))
+    return text if p.done and len(text) <= STATUS_MAX else ""
+
+
 def _redact(text, limit=300):
     """Drop anything token-like before quoting Buxfer's reply in an error."""
     return re.sub(r"v\d(?::|%3[Aa])[0-9a-fA-F:%]{16,}", "<token>", text)[:limit]
