@@ -3,6 +3,7 @@
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
+import calendar
 import datetime
 import re
 import urllib.parse
@@ -433,6 +434,23 @@ ROLLOVER = "Rollover"  # a third column, there only when some entry has rollover
 EVERY_RE = re.compile(r"per (?:([1-9]\d{0,2}) )?(day|week|month|year)s?")
 
 
+def add_periods(entry, n):
+    """The first day of the period n after an entry's first one."""
+    start, size = entry["start"], entry["size"] * n
+    if entry["unit"] in ("day", "week"):
+        return start + datetime.timedelta(days=size * (7 if entry["unit"] == "week" else 1))
+    year, month = divmod(start.year * 12 + start.month - 1 + size * (12 if entry["unit"] == "year" else 1), 12)
+    return datetime.date(year, month + 1, min(start.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def period_at(entry, date):
+    """(first day of the entry's period that has this date, first day of the next one)."""
+    n = 0
+    while add_periods(entry, n + 1) <= date:
+        n += 1
+    return add_periods(entry, n), add_periods(entry, n + 1)
+
+
 class _TableParser(HTMLParser):
     """The rows of the tables with class UIItemList: [[(text, [links])]], one list of rows per table."""
 
@@ -489,9 +507,12 @@ def _budget_entry(names, row):
         raise ValueError
     rollover = {"": False, "\u2713": True}[texts[2]] if len(names) > len(BUDGET_COLUMNS) else False
     every = EVERY_RE.fullmatch(texts[1])
-    return {"budget_id": edit["id"], "event_id": edit["eventId"], "amount": float(texts[0].replace(",", "")),
-            "every": texts[1], "size": int(every[1] or 1) if every else 0, "unit": every[2] if every else "",
-            "start": start, "last": last, "once": until == "never", "rollover": rollover}
+    entry = {"budget_id": edit["id"], "event_id": edit["eventId"], "amount": float(texts[0].replace(",", "")),
+             "every": texts[1], "size": int(every[1] or 1) if every else 0, "unit": every[2] if every else "",
+             "start": start, "last": last, "once": until == "never", "rollover": rollover}
+    if last and entry["unit"]:  # Buxfer writes the last period as its first day, or as the day before a deleted one
+        entry["last"] = period_at(entry, last)[0]
+    return entry
 
 
 def parse_budget_list(html):

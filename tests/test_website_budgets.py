@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, tools
+from buxfer_mcp import apix, credentials
 
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
@@ -151,6 +151,7 @@ class Site:
         if tag_id in self.budgets:
             return self.details_list(tag_id)
         fields = {k: query[k] for k in ("startDate", "isRolledOver", "isTagPreselected", "inputType", "tagName", "periodUnit", "budgetedAmount")}
+        fields["startDate"] = month(0)  # whatever was asked for: seen live
         return self.ok(f'<form action="/w/budget/save">{hidden({**fields, "stage": "", "previousStage": "accountId"})}'
                        f'{dropdown("accountId", [(str(a["id"]), a["name"]) for a in self.accounts], None)}</form>')
 
@@ -162,13 +163,15 @@ class Site:
             months = [month(n) for n in range(-30, 40)]
             for e in entries:
                 last = e["start"] if e["last"] == "never" else e["last"]
-                if date < e["start"] or (last and date > last):
+                if date < e["start"] or (last and date > last):  # last may be any day of the last period
                     left.append(e)
                     continue
                 at = months.index(date)
                 if date > e["start"]:
-                    left.append({**e, "last": months[at - 1]})
-                if form["editMode"] == "event" and (last is None or last > date):
+                    # After one period is deleted, Buxfer ends the entry the day before it; otherwise on a period's first day
+                    one = form["editMode"] == "event"
+                    left.append({**e, "last": date - datetime.timedelta(days=1) if one else months[at - 1]})
+                if form["editMode"] == "event" and (last is None or last >= months[at + 1]):
                     self.next_id += 1
                     left.append({**e, "start": months[at + 1], "id": str(self.next_id)})
         self.budgets = {tag_id: left} if left else {}
@@ -276,6 +279,7 @@ def test_every_period(period, code, shown):
     text, _ = site.save(period=period, rollover=True, budget_type="income", start_date=str(month(1)), account_id=None,
                         account_name="other account")
     form = site.posts[0][1]
+    assert form["startDate"] == str(month(1))  # though the form had this month's
     assert (form["periodUnit"], form["isRolledOver"], form["inputType"], form["accountId"]) == (code, "on", "income", "12")
     assert text.startswith("✅") and shown in text and "rollover on | income" in text and str(month(1)) in text, text
 
@@ -321,7 +325,7 @@ def test_each_sign_of_a_budget_is_enough():
 
 
 @pytest.mark.parametrize("old, new", [
-    ('name="accountId" class', 'name="x" class'), ('name="isRolledOver"', 'name="x"'), ('value="Sample"', 'value="Left out"'),
+    ('name="accountId" class', 'name="x" class'), ('name="isRolledOver"', 'name="x"'), ('value="Sample"', 'value="Left out"'), (f'value="{month(0)}"', 'value="soon"'),
     ('value="30.00"', 'value="3.00"'), ('realOption" value="11"', 'realOption" value="13"'), ("/w/budget/save", "/w/elsewhere")])
 def test_a_changed_form_stops_a_create(old, new):
     """Check 7."""
@@ -381,11 +385,35 @@ def test_delete_one_period(log):
     site = Site(entry(month(-2)))
     text, is_error = site.remove("one_period", month(1))
     assert not is_error and text.startswith(f"🗑️ Deleted the period from {month(1)}") and "can't be put back" in text, text
-    assert site.runs() == [(month(-2), month(0), 30), (month(2), None, 30)]
+    assert site.runs() == [(month(-2), month(1) - datetime.timedelta(days=1), 30), (month(2), None, 30)]
     assert site.posts == [("/w/budget/delete", {"eventDate": str(month(1)), "editMode": "event", "id": "90"})]
     line, = log()
     assert line["ids"] == ["1"] and line["result"] == "ok" and line["apply_to"] == "one_period"
     assert "30" not in json.dumps({k: v for k, v in line.items() if k != "time"}) and "Sample" not in json.dumps(line) and str(month(1)) not in json.dumps(line)
+
+
+def test_an_entry_that_ends_the_day_before_a_deleted_period():
+    """Seen live: after one_period, Repeat Until is that day, not the first day of the entry's last period."""
+    site = Site(entry(month(-1)))
+    assert site.remove("one_period", month(1))[0].startswith("🗑️")
+    assert site.runs()[0][1] == month(1) - datetime.timedelta(days=1)
+    text, _ = site.call("list_budgets", tag="Sample")
+    assert f"from {month(-1)}, last period {month(0)}" in text
+    site.last_as_event = True
+    assert site.remove("one_period", month(0))[0].startswith("🗑️")
+    text, _ = site.call("list_budgets", tag="Sample")
+    assert f"for one period only, from {month(-1)}" in text and len(site.budgets["1"]) == 2
+    assert site.remove("this_and_future", month(2))[0].startswith("🗑️") and len(site.budgets["1"]) == 1
+
+
+@pytest.mark.parametrize("every, start, until, last", [
+    ("month", "2026-12-01", "2027-01-31", "2027-01-01"), ("week", "2026-12-01", "2026-12-21", "2026-12-15"),
+    ("month", "2026-10-01", "2026-10-31", "2026-10-01"), ("month", "2026-12-01", "2027-01-01", "2027-01-01"),
+    ("blue moon", "2026-12-01", "2027-01-31", "2027-01-31")])
+def test_the_last_period_is_given_by_its_first_day(every, start, until, last):
+    day = datetime.date.fromisoformat
+    got, = apix.parse_budget_list(Site(entry(day(start), day(until), every=every)).details_list("1")["html"])
+    assert got["last"] == day(last)
 
 
 def test_delete_from_a_date_on_goes_through_the_entries_last_first():
@@ -489,7 +517,8 @@ def test_from_the_last_period_of_a_longer_entry(last_as_event):
     site = Site(entry(month(-2), month(1)))
     site.last_as_event = last_as_event
     text, _ = site.remove("this_and_future", month(1))
-    assert text.startswith("🗑️") and site.runs() == [(month(-2), month(0), 30)], text
+    left = month(1) - datetime.timedelta(days=1) if last_as_event else month(0)
+    assert text.startswith("🗑️") and site.runs() == [(month(-2), left, 30)], text
     assert site.posts[0][1]["editMode"] == ("event" if last_as_event else "schedule_future")
     site = Site(entry(month(-2), month(1)))  # not the last period: "event" would leave one
     site.change_page = lambda path, body: ({**body, "html": body["html"].replace('value="schedule_future"', 'value="event"')}
@@ -629,9 +658,9 @@ def test_a_delete_that_takes_too_much_or_too_little():
                                                      ("month", 1, 3, "2025-03-01"), ("month", 3, 1, "2025-03-01"), ("year", 1, 2, "2026-12-01")])
 def test_periods(unit, size, n, expected):
     e = {"start": datetime.date(2024, 12, 1), "unit": unit, "size": size}
-    day = tools.budgets.add_periods(e, n)
-    assert str(day) == expected and tools.budgets.period_at(e, day)[0] == day
-    assert tools.budgets.period_at(e, day - datetime.timedelta(days=1))[1] == day
+    day = apix.add_periods(e, n)
+    assert str(day) == expected and apix.period_at(e, day)[0] == day
+    assert apix.period_at(e, day - datetime.timedelta(days=1))[1] == day
 
 
 # === limits ===
