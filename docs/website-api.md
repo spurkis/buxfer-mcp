@@ -158,14 +158,19 @@ The search box and the advanced search both load the transaction list, and `/api
 - **Changing a repeat, seen live 2026-12-25:**
   - `event` makes the date a part of its own, directly followed by the next part, and gives it a new `eventId`. For the next date, the list then shows that date as start, stop and next date. The other dates and the calendar stay as they were. Moving `startDate` moves the date in the calendar; the form then opens for the new date and gives an error for the old one.
   - `schedule_future` from the next date changes every date up to the end of the part, without a split. From a later date it splits the repeat there: the list shows the earlier part, with its last date as `stopDate`. A part after a skipped date isn't changed, so a tool must save each part.
-  - Moving `startDate` with `schedule_future` moves the later dates too. `stopDate` is the last date, included, and a blank one brings the later dates back. Both were tried from the next date only.
+  - Moving `startDate` with `schedule_future` moves the later dates too. `stopDate` is the last date, included, and a blank one brings the later dates back.
   - **Tags belong to the whole repeat.** A change to them for one date, or from a later date on, shows on every date.
   - The edit form for a date in a later part has that part's own name, account and amount.
   - **A date that is alone in its part** gets the `schedule_event` form with `periodUnit` `never`, whichever mode is asked for. Saving that form wasn't tried.
-  - **The edit form leaves the current year out:** `startDate` is `28 Dec`, not `28 Dec 2026`, while `eventDate` has the full date. The server treats `stopDate` the same way (to confirm) and always posts both with the year.
-  - Besides the fields above, both forms have `eventId`. `event` has `stopDate` and `periodUnit` as hidden fields, the date as `YYYY-MM-DD`; `schedule_future` writes it as `15 Jun 2025`. Every 2 weeks is `periodUnit` `fortnight`, `periodSize` 2 and `customPeriodUnit` 1 in the `schedule_future` form (every 3 months: `custom`, 3 and 2), and `periodUnit` 1 in the `event` one. A transfer's form has its source in `accountId` too, and an expense's has some other account in `toAccountId`.
+  - **The edit form leaves the current year out:** `startDate` is `28 Dec`, not `28 Dec 2026`, while `eventDate` has the full date. In the `schedule_future` form `stopDate` leaves it out too, but is a full `YYYY-MM-DD` in the `event` form. A date alone in its part has no year in either. The server always posts both with the year.
+  - Besides the fields above, both forms have `eventId`. `event` has `stopDate` and `periodUnit` as hidden fields, the date as `YYYY-MM-DD`; `schedule_future` writes it as `15 Jun 2025`. Every 2 weeks is `periodUnit` `fortnight`, `periodSize` 2 and `customPeriodUnit` 1 in the `schedule_future` form, and `periodUnit` 1 in the `event` one. A transfer's form has its source in `accountId` too, and an expense's has some other account in `toAccountId`.
 - In the list, an empty source looks like an empty target: `fromAccountId` null, with `fromAccount` an account of id 0 named "None".
-- **To confirm:** moving or ending the schedule from a later date, saving a changed transfer, what the edit form shows for the empty side of one, whether the two check boxes are shared by all parts, and saving `schedule_event`.
+- **More on changes, seen live 2026-12-25:**
+  - Moving the dates, setting an end and removing it work from a later date too. An end that isn't one of the repeat's dates is kept as given. Moving the last date past the end works: the list's end is then the date before it.
+  - The empty side of a one-sided transfer is blank in the form, in later parts too, never some other account. With an empty source, `accountId` is blank too.
+  - `copyTransaction` belongs to a part, not to the whole repeat: turned on or off from a later date, it stays as it was before that. Both forms show it ticked when it's on, and changing one date keeps it.
+  - `periodUnit`, `periodSize` and `customPeriodUnit` in the `schedule_future` form: `custom`, 3, 2 for every 3 months; `custom`, 10, 0 for every 10 days; 1, 1, 1 for every week.
+- **To confirm:** changing the type, `isAlertEnabled` (thought to work like `copyTransaction`), and saving `schedule_event`.
 
 ## Budgets (website)
 

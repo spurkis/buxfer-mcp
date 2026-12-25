@@ -1232,7 +1232,7 @@ def test_dates_past_what_the_calendar_shows():
         text, is_error = site.change(stop_date=stop)
         assert is_error and "too few to tell" in text and site.posts == [], text
     assert "12 months ahead" not in Site(repeat()).change(amount=5)[0]
-    assert "has an end" not in Site(repeat(stopDate=str(month_on(4)))).change(stop_date="never")[0]
+    assert "after its end" not in Site(repeat(stopDate=str(month_on(4)))).change(stop_date="never")[0]
 
 
 def test_nothing_to_send_also_says_how_far_was_looked():

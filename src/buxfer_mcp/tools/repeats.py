@@ -960,8 +960,8 @@ def day_list(dates):
 STUCK = ("{} can't be changed here: Buxfer keeps a date that was changed by itself, or that is the only one left, apart, "
          "with a form this server doesn't use. The person can change it in Buxfer")
 
-FAR_NOTE = (f"It has an end, and later dates were looked for only {MONTHS_AHEAD} months ahead. If a date further on was "
-            "skipped or changed by itself, the ones after it weren't changed.")
+FAR_NOTE = (f"Buxfer's calendar shows no dates after its end, and was read only {MONTHS_AHEAD} months ahead. Any dates "
+            "further on weren't changed.")
 
 def shown(r, day_, fields, values, names, one_date):
     """format_repeat for a part, from an edit form's fields and values."""
