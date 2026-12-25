@@ -119,12 +119,15 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_
 # Signs in: changes only the local keyring, never Buxfer data.
 SIGN_IN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 
+# Saves a new file on the computer and changes nothing in Buxfer. Not read-only, so apps ask first.
+SAVES_FILE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+
 FAILED = ("❌", "🔒")  # how the text of every failed call starts
 
 def tool(name, title, annotations, removed=None):
     """Register a tool. Its function returns plain text; text that starts with a FAILED mark goes out with
     MCP's isError set. Answers are text only (docs/ADR/0003-text-only-answers.md).
-    Any write it makes is saved to the audit log. The function itself is unchanged. removed: arguments it no
+    Any write it makes, or file it saves, is added to the audit log. The function itself is unchanged. removed: arguments it no
     longer takes, and what to use instead."""
     def register(fn):
         @functools.wraps(fn)
@@ -135,7 +138,7 @@ def tool(name, title, annotations, removed=None):
                 if failed:
                     entry.result = entry.failure
             if not entry.saved:
-                text += "\n\n⚠️ This write couldn't be saved to the audit log (see BUXFER_AUDIT_LOG in the README)."
+                text += "\n\n⚠️ This couldn't be saved to the audit log (see BUXFER_AUDIT_LOG in the README)."
             if failed:
                 # Returned, not raised as ToolError: the SDK would add a prefix and log the text
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)

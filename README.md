@@ -20,6 +20,8 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **List Budgets & Tags**: View your budgets and transaction tags.
 - **Repeating Transactions**: List them, create one, change it, skip one of its dates, or delete it. A change is for one date, or for a date and all later ones. A new one adds its transactions by itself on each date unless you ask for a reminder only. A date you changed by itself can't be changed a second time here, only in Buxfer.
 - **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
+- **Download Transactions**: Save a period's transactions as a CSV, OFX or QIF file, for a spreadsheet, other software or a backup. Claude gets the file's place and the number of rows, not its contents.
+- **Buxfer Membership**: See your own Buxfer plan, renewal date and payments, and save an invoice as a PDF. Read only: nothing about the membership can be changed.
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
 - **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
 - **Marked Data**: Text from Buxfer, such as bank descriptions, is quoted and marked as data, so Claude is less likely to take it for instructions.
@@ -166,7 +168,7 @@ Restart Claude Desktop after a change. Claude can't change these settings throug
 
 ### The log of writes
 
-Every write sent to Buxfer is logged on your computer, one line each: the time, the tool, the ids, the names of the fields changed and the result. It holds no amounts, descriptions, memos or tags unless you set `BUXFER_AUDIT_LOG_VALUES`, and never a password, session or token. There is one file per month, such as `writes-2026-12.jsonl`, in:
+Every write sent to Buxfer, and every file saved, is logged on your computer, one line each: the time, the tool, the ids, the names of the fields changed and the result. It holds no amounts, descriptions, memos or tags unless you set `BUXFER_AUDIT_LOG_VALUES`, and never a password, session or token. There is one file per month, such as `writes-2026-12.jsonl`, in:
 
 - macOS: `~/Library/Logs/buxfer-mcp/`
 - Windows: `%LOCALAPPDATA%\buxfer-mcp\Logs\`
@@ -262,6 +264,26 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Which Buxfer rules tag my electricity bills?"
 -   "Show last month's utility transactions with their memos"
 
+### Downloading Transactions
+
+- "Download last month's transactions from my Checking account."
+- "Save all of 2024 as an OFX file in ~/Documents/Books."
+
+Give a period; without an account, it takes every account. The file goes in your Downloads folder unless you name another, and never replaces a file. Some things to know:
+
+- **Transactions dated after today are left out,** as Buxfer doesn't export them.
+- **A transfer can show another account.** When you ask for some accounts only, CSV and OFX files also have the other side of their transfers.
+- **CSV has the most fields:** memo, tags and status. OFX has no tags or status, and QIF no status.
+- **QIF takes one account at a time,** as the file doesn't name accounts.
+- **A CSV is in UTF-8,** and Excel may show accents wrongly if you just open it. Import it with Data > From Text/CSV instead.
+
+### Buxfer Membership
+
+- "When does my Buxfer membership renew?"
+- "Save my latest Buxfer invoice in my Documents folder."
+
+An invoice goes in your Downloads folder unless you name another. It never replaces a file. The PDF is printed with the browser used for sign-in; without one, Buxfer's web page is saved instead.
+
 ### Viewing Transactions
 
 -   "Show me my recent transactions"
@@ -296,7 +318,8 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
 -   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
--   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write or send. That goes for `sync_accounts` too: nothing limits how many syncs it starts, one after another, and repeated failed sign-ins could lock a bank login. [Details](docs/threat-model.md).
+-   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write, send or save files. That goes for `sync_accounts` too: nothing limits how many syncs it starts, one after another, and repeated failed sign-ins could lock a bank login. [Details](docs/threat-model.md).
+-   **Saved files**: A transactions file holds your financial records, and a membership invoice your name and email address. Neither is encrypted, and each stays until you delete it, so think before saving one in a shared or synced folder. A bank description that starts with `=` can run as a formula in a spreadsheet; Claude's answer warns when a CSV has such cells.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
 -   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates.

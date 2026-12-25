@@ -1,10 +1,10 @@
-"""Audit log: one JSON line per write sent to Buxfer, in a local append-only file per month.
+"""Audit log: one JSON line per write sent to Buxfer, and per file saved, in a local append-only file per month.
 
 A line holds the time, the tool, the ids written, the names of the fields changed and the result.
 It never holds amounts, descriptions, memos, tags or error text, unless BUXFER_AUDIT_LOG_VALUES=on
 adds the values before and after. BUXFER_AUDIT_LOG sets another folder (a full path), or `off`.
 
-Tools only say what they are doing: write() just before sending, done() once it's read back. The
+Tools only say what they are doing: write() just before sending (or saving a file), done() once it's read back. The
 wrapper in app.py opens the entry and saves it, whatever way the tool ends. Outside that wrapper
 (e.g. a test calling a tool function) write() and done() do nothing.
 """

@@ -1,5 +1,5 @@
 """sync_accounts and check_sync against a fake Buxfer (docs/ADR/0006-sync-accounts.md, checks 1 to 9). The fake answers
-as Buxfer was seen to on 2026-12-25; no real sync was started for it, so the replies to the two POSTs are a guess."""
+as Buxfer was seen to on 2026-12-25, when one real sync was run."""
 import asyncio
 import json
 import urllib.parse
@@ -70,7 +70,7 @@ class Site:
                 reply = {"status": "OK", "html": self.dialog(self.lists.get(int(query["syncStatus"]), []))}
             elif path == START:
                 self.run_sync()
-                reply = {"status": "OK"}
+                reply = {"status": "OK", "progress": self.progress}
             elif path == CONTINUE:
                 reply = {"status": "OK", "progress": self.progress}
             else:
@@ -294,7 +294,8 @@ def test_a_start_that_never_left_is_an_error(on, monkeypatch, log):
     assert site.sync()[0].startswith("✅")
 
 
-@pytest.mark.parametrize("reply", [{"status": "ERROR", "mesg": "Sample refusal"}, "held back", *UNCLEAR])
+@pytest.mark.parametrize("reply", [{"status": "ERROR", "mesg": "Sample refusal"}, "held back", *UNCLEAR[1:],
+                                   httpx.ConnectTimeout("x"), httpx.ConnectError("x"), httpx.ReadError("x")])
 @pytest.mark.parametrize("shows", [True, False])
 def test_an_accepted_start_without_a_clear_continue_is_a_warning(on, monkeypatch, reply, shows, log):
     monkeypatch.setattr(pacing, "BACK_OFF", (0,))
@@ -312,6 +313,73 @@ def test_an_accepted_start_without_a_clear_continue_is_a_warning(on, monkeypatch
     assert sent == [START] + [CONTINUE] * (reply != "held back")
     text, is_error = site.sync()
     assert site.posts == sent and is_error is not shows
+
+
+def begun(site, status, events, after=None):
+    """Buxfer's reply to the start shows the new sync, and its progress then shows this."""
+    def reply():
+        site.run_sync(syncEventIds=[])
+        shown = site.progress
+        site.run_sync(status=status, syncEventIds=events)
+        site.replies["/sync/all/progress"] = after
+        return {"status": "OK", "progress": shown}
+    site.replies[START] = reply
+
+
+def test_continue_that_is_not_answered_in_time_is_no_trouble_while_it_syncs(on, log):
+    """As in the real sync: the start shows it, and continue holds its reply back."""
+    site = Site()
+    begun(site, 1, [])
+    site.replies[CONTINUE] = httpx.ReadTimeout("x")
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("✅ The sync has started: 2 syncing") and "hasn't answered the second step yet" in text
+    assert site.posts == [START, CONTINUE] and log()[0]["result"] == "ok"
+    assert site.sync()[0].startswith("ℹ️ A sync is running already") and site.posts == [START, CONTINUE]
+
+
+@pytest.mark.parametrize("status, after, says", [(0, None, "doesn't show a new sync yet"),
+                                                 (1, httpx.ReadTimeout("x"), "couldn't be read afterwards")])
+def test_continue_not_answered_and_no_sync_shown_is_a_warning(on, status, after, says, log):
+    site = Site()
+    begun(site, status, [], after)
+    site.replies[CONTINUE] = httpx.ReadTimeout("x")
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("⚠️") and says in text and "wasn't answered in time" in text
+    assert site.posts == [START, CONTINUE] and log()[0]["result"] == "check"
+    site.replies.clear()
+    site.progress["status"] = 2
+    assert site.sync()[1] and site.posts == [START, CONTINUE]
+
+
+@pytest.mark.parametrize("reply", [None, httpx.ReadTimeout("x")])
+@pytest.mark.parametrize("status", [2, 3])
+def test_one_that_buxfer_began_and_is_over_needs_no_ids(on, now, reply, status, log):
+    site = Site()
+    begun(site, status, [])
+    site.replies[CONTINUE] = reply
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("✅ The sync was started, and Buxfer shows none running now") and log()[0]["result"] == "ok"
+    assert "what became of it" in site.check()[0]  # it could also be the one before, so another start waits
+    assert site.sync()[1] and site.posts == [START, CONTINUE]
+    now[0] += 600
+    site.replies.clear()
+    assert site.sync()[0].startswith("✅")
+
+
+def test_begun_but_not_continued_says_so(on):
+    site = Site()
+    begun(site, 2, [])
+    site.replies[CONTINUE] = {"status": "ERROR", "mesg": "Sample refusal"}
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("⚠️ The sync was started, but may not go on.") and "Sample refusal" in text
+
+
+@pytest.mark.parametrize("progress", [None, "odd", {}, {"status": 1}, {"status": 9}])
+def test_a_start_reply_that_does_not_show_the_sync_proves_nothing(on, progress):
+    site = Site()
+    site.replies[START] = {"status": "OK", "progress": progress}
+    text, is_error = site.sync()
+    assert not is_error and text.startswith("⚠️ The sync may or may not have started.") and site.posts == [START, CONTINUE]
 
 
 @pytest.mark.parametrize("reply", [httpx.ReadTimeout("x"), lambda: httpx.Response(302), {"status": "ERROR", "mesg": "Sample"}])
@@ -336,7 +404,7 @@ def test_accepted_is_not_enough_to_say_it_started(on, status, events, ok):
     site.replies[START] = lambda: site.run_sync(status=status, syncEventIds=events) or {"status": "OK"}
     text, is_error = site.sync()
     assert not is_error and text.startswith("✅" if ok else "⚠️")
-    assert ("over already" in text) is ok and site.posts == [START, CONTINUE]
+    assert ("none running now" in text) is ok and site.posts == [START, CONTINUE]
 
 
 def test_a_slow_sync_shows_at_a_later_look(on):

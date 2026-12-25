@@ -60,10 +60,10 @@ Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `act
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ the new id is not returned |
+| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
 | ✅ | 5.2 | Read | `list_budgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
-| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent |
-| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period or all future ones <br> ❌ can’t be undone |
+| ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent, and the form doesn’t show when it’s on |
+| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
 
 ### 6. Sync Accounts
 Fields: *n/a*
@@ -79,7 +79,7 @@ Fields: *n/a*
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 7.1 | Transactions |  | ❌ | ✅ export job (`/w/transactions/export`), then a file link |
+| ✅ | 7.1 | Transactions | `download_transactions` (website) | ❌ | ✅ `/w/transactions/export`, then a file link: CSV, TSV, OFX, QBO, QIF, HTML <br> ❌ no transactions dated after today |
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
 
 ### 8. Membership (My Account > Settings > Membership, *read only*)
@@ -87,9 +87,9 @@ Fields: fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 8.1 | Read plan, renewal date and payment method type |  | ❌ | ✅ `/settings?type=membership&__mode=async` <br> ⚠️ HTML only (no JSON route found) |
-| ✅ | 8.2 | List invoices |  | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment <br> ⚠️ HTML only (no JSON route found) |
-| ✅ | 8.3 | Download an invoice |  | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page <br> ⚠️ no PDF available |
+| ✅ | 8.1 | Read plan, renewal date and payment method type | `list_membership_payments` (website) | ❌ | ✅ `/settings?type=membership&__mode=async` <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.2 | List invoices | `list_membership_payments` (website) | ❌ | ✅ the same page's Payments table, with a `/membership/invoice?id=` link per payment <br> ⚠️ HTML only (no JSON route found) |
+| ✅ | 8.3 | Download an invoice | `download_membership_invoice` (website) | ❌ | ✅ `/membership/invoice?id=`: a small printable HTML page <br> ⚠️ no PDF available |
 | ❌ | 8.4 | Change plan, cancel, update payment method, gifts, invoice settings | *Out of scope* | ❌ | *Out of scope* |
 
 **Out of scope:**
@@ -109,8 +109,15 @@ Some tools produce files: a membership invoice (8.3) and a transactions download
 1. **Saved as PDF (or the export's own format) on the computer the server runs on.** Buxfer serves invoices as HTML, so the server prints the PDF with a Chromium-type browser that sign-in already finds (Playwright's own, Chrome, Edge or Brave), with no new library. With no such browser it saves the HTML and says so, so the agent can convert it another way.
 2. **The caller chooses where.** The tool takes a folder or file path, agreed between the person and the agent (e.g. a skill's Google Drive folder, `~/Downloads`, a Windows Desktop). With no path it uses the Downloads folder. The answer gives the full path saved, so the agent can move or upload it next.
 3. **Never overwrite.** An existing file with the same name gets a numbered name instead.
+4. **Checked before Buxfer is asked** (`files.py`, shared by both tools). Network addresses, relative paths, hidden places, missing folders and other endings are refused, and links are followed and checked again. The rules and reasons are in [ADR 0007](ADR/0007-transaction-download.md#where-the-file-goes).
+5. **An invoice's contents stay out of the chat.** It holds the person's name, email address and place, so `download_membership_invoice` answers only with the file's path. `list_membership_payments` shows only the type of a payment method: a known one, such as Credit Card or PayPal, or else "other (not shown)", as the rest could be a name, an address or a card's digits.
+6. **The invoice is printed with nothing else around it** (`print_pdf.py`). It runs in its own process, in a headless browser with a fresh profile and without the Buxfer session. The page is first reduced to its text, layout and inline styles (`safe_html.py`), and the browser is given a proxy that doesn't exist, so nothing runs, loads or connects. An outside image or stylesheet is therefore missing from the PDF. A saved `.html` is the same reduced page: it has no scripts, no form tokens and a policy against loading anything.
+7. **Only an invoice is saved.** The page must have the block that holds an invoice's number and dates, so an error or sign-in page is refused.
+8. **Saving a file isn't a write to Buxfer,** so `BUXFER_WRITES` doesn't apply. It isn't marked read-only either, so apps ask first, and it gets a line in the audit log.
 
-The transactions download isn't built yet. Its design, with which paths are refused and how the private data in it is handled, is [ADR 0007](ADR/0007-transaction-download.md).
+9. **A transactions file is checked, then saved exactly as Buxfer sent it** (`exports.py`; why: [ADR 0007](ADR/0007-transaction-download.md)). It must be a whole file of the format asked for, with no date outside the period and no account that wasn't asked for. One exception: when only some accounts are asked for, Buxfer adds the other account's half of each transfer in CSV and OFX. Both halves have one transaction id, so one row from another account passes for an id that has one row in an account that was asked for, and the answer counts such rows. An OFX file with another kind of statement, such as investments, is refused.
+10. **The period must be given, and QIF takes one account.** A QIF file doesn't name accounts, so a mix couldn't be told apart, and the answer says that the account couldn't be checked. With no account given, the server lists every account's id, as what Buxfer does with a blank one isn't known.
+11. **The answer gives counts, never contents:** the file's rows, its different transactions beside Buxfer's own total, cells that a spreadsheet could take for a formula, and asked-for accounts without any rows. Once the file is saved, a failed count is only a note. A file without transactions isn't saved, and Buxfer's total is asked for first, so an empty export isn't taken for an empty account.
 
 ## Why do we prefer the website API over public API?
 
@@ -201,14 +208,14 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 - **Compare every repeat before and after.** Buxfer's replies don't say what a write did, so the whole list is read on both sides of it. A new repeat must be the only new one, a deleted one must be gone, and for a skipped or later date the calendar must have lost only what was asked, from the next date's month to the first month with a later date (one request per month, before and after). When the calendar can't be compared for the next date, it's still skipped, and the answer says that the other dates weren't checked. Any other repeat that changed is a warning.
 - **Start a sync once, and say so only when it's certain** ([ADR 0006](ADR/0006-sync-accounts.md)). `sync_accounts` starts Buxfer's Sync All and returns; it never waits for the end.
   - Nothing is started while one is running, when the accounts it would touch aren't known for certain, or when the progress has a value we don't know.
-  - Buxfer's progress keeps the last sync's result, so ✅ needs a clear yes to both of its requests, and a progress that shows a running sync or new event ids. Anything unclear after the start was sent is a ⚠️. Such a start is remembered, in memory, and blocks the next one for up to 10 minutes, or until it shows. Each running copy of the server has its own memory.
+  - Buxfer's progress keeps the last sync's result, so ✅ needs a clear yes to the start, and a progress that shows a running sync or new event ids, or a finished one when the reply to the start already showed the sync running. The second request (`continue`) must be accepted too, or have got no reply in time: Buxfer was seen to hold that reply back while the sync went on. Anything unclear after the start was sent is a ⚠️. Such a start is remembered, in memory, and blocks the next one for up to 10 minutes, or until it shows. Each running copy of the server has its own memory.
   - `check_sync` says that no account needs the person only when it could read both of Buxfer's lists, both are empty, and they match its counts.
   - The sign-in window blocks requests to `/w/sync/`, as Buxfer's dashboard can start a sync by itself.
 - **Status field is not a special case**. A write can set `Reconciled`, `Cleared` or `Pending` in the same save as other fields. When to reconcile is up to the calling skill; the person can rule it out with `BUXFER_ALLOW_RECONCILE=no` (see Write permissions). Every write’s answer shows the transaction’s status, and the one before it if it changed.
 
 ## Audit log
 
-A local, append-only record of every write sent to Buxfer, on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
+A local, append-only record of every write sent to Buxfer and every file saved (the invoice or account ids, or `all`, and the format, never the path or period), on by default (`audit.py`). One JSON line per tool call, saved when the call ends, however it ends:
 
 | Key | Holds |
 | --- | --- |
@@ -300,6 +307,8 @@ All set `readOnlyHint`.
 - `check_sync`: the sync's progress or last result (`/sync/all/progress`), and the accounts that failed or need an answer for the bank (`/sync/all/info`). Website only.
 - `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). The public API has none of those fields.
 - `count_transactions`: counts by status, and by account if asked, with the same filters. Website only.
+
+`download_transactions` and `download_membership_invoice` change nothing in Buxfer but save a file, so they aren't read-only: see [Files](#files).
 
 ## Design review (21 Dec 2026)
 

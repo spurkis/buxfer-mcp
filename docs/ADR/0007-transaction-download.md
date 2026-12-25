@@ -77,6 +77,23 @@ The answer gives the file's full path, format and size, the period and accounts 
    - an export changes a record or leaves something behind in Buxfer.
 2. **One PR** with the tool. Saving goes in a module that the invoice download (8.3) shares, `files.py`. The README's advice on "Always allow" gets the tools that save files.
 
+### Settled by check 13
+
+Done 2026-12-25, details in [website-api.md](../website-api.md#downloading-transactions-website). None of the results that send the design back came up. What it settled:
+
+- **Transfers:** CSV and OFX add the other account's half, with the same transaction id. Such a row is kept and counted in the answer. Any other row from another account stops the save.
+- **QIF names no accounts,** so it takes one account per file.
+- **There is no job to wait for,** and the link is on Buxfer's own host, so no wait, redirect or other host is built. A link that differs stops the download.
+- **Future transactions are left out,** and the answer says so.
+
+From the review and the live test of the build:
+
+- **An OFX file must also name no other account outside its transactions,** and hold only bank and card statements. Others, such as investment statements, keep their transactions in a way the check can't read. If Buxfer gives a balance with a transfer's other half, the answer says so.
+- **The count compares different transaction ids,** not rows, so a transfer's added half can't hide a missing row.
+- **An empty file is checked against Buxfer's total** before the answer says there are no transactions.
+- **A CSV row may lack its last cell, the IOU,** as Buxfer leaves an empty one out. Any other length is refused.
+- **Two more signs of a formula:** a cell that starts with a line feed, and one with a formula after a semicolon, where some spreadsheets split cells.
+
 ## Rejected
 
 - **Building the file ourselves from `/apix/transactions`.** Everything is known and tested, but it takes one request per 10 rows, and we'd have to write and maintain each format. It's the fallback if the export can't be used.

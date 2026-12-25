@@ -31,7 +31,7 @@ def counts(p):
 
 def is_new(p, before):
     """Whether the progress shows for certain a sync that wasn't there before: running, or over with new event ids. One
-    that is over may have no ids (seen live when nothing was downloaded), and then it looks like the one before it."""
+    that is over may have no ids (seen live), and then it looks like the one before it."""
     return p.status == apix.SYNC_RUNNING or (p.status != apix.SYNC_INACTIVE and bool(p.events - before))
 
 
@@ -171,6 +171,8 @@ async def start():
         state = f"Buxfer's sync progress couldn't be read afterwards: {text}"
     else:
         state = "Buxfer's progress doesn't show a new sync yet."
+    if not replied:
+        state += " Its second step (continue) wasn't answered in time."
     head = ("The sync was started, but may not go on." if begun and trouble else
             "The sync may or may not have started." if trouble or not shows else "The sync has started.")
     return answer("⚠️ " + " ".join(t for t in (head, trouble, state) if t), rows, *notes,
