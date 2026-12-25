@@ -195,6 +195,41 @@ def test_our_own_words_fit_in_the_limit_too(raw):
     assert len(text) <= listing.MAX_ANSWER and (not raw or len(text) > listing.MAX_ANSWER - listing.RESERVED)
 
 
+# --- a list cut for size says so ---
+
+SIZE = "size limit"
+
+
+@pytest.mark.parametrize("session, token", [("s=1", ""), ("", "t")])
+def test_a_list_cut_for_size_says_why(session, token):
+    site = Site([row(i, memo=MEMO) for i in range(1, 501)], session=session, token=token)
+    answers = list(site.follow("list_transactions", limit="500"))
+    assert all(SIZE in text for text in answers[:-1]) and SIZE not in answers[-1]
+    got = [json.loads(text) for text in site.follow("list_transactions", limit="500", raw=True)]
+    assert [g["cut_for_size"] for g in got] == [True] * (len(got) - 1) + [False]
+
+
+def test_a_list_that_stopped_at_limit_does_not_blame_the_size():
+    site = Site([row(i) for i in range(1, 101)])
+    text, _ = site.call("list_transactions", limit="10")
+    assert "there may be more: ask again with start=11" in text and SIZE not in text
+    assert json.loads(site.call("list_transactions", limit="10", raw=True)[0])["cut_for_size"] is False
+
+
+def test_a_cut_list_with_every_row_left_out_of_it_so_far_says_why():
+    """Rows left out by the filter and a size cut in one answer."""
+    rows = [row(i, memo=MEMO, transactionType="loan" if i % 2 else "expense") for i in range(1, 501)]
+    text, _ = Site(rows).call("list_transactions", transaction_type="loan", limit="500")
+    assert "left out" in text and SIZE in text
+
+
+@pytest.mark.parametrize("search", ["", "XX"])
+def test_the_other_lists_say_why_they_were_cut(search):
+    site = Site(others=[{"id": i, "name": f"{i} " + "x" * 90} for i in range(1, 1001)])
+    answers = list(site.follow("list_tags", search=search))
+    assert all(SIZE in text for text in answers[:-1]) and SIZE not in answers[-1]
+
+
 # --- check 13: rows left out ---
 
 @pytest.mark.parametrize("session, token", [("s=1", ""), ("", "t")])

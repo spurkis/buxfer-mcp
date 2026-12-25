@@ -18,12 +18,13 @@ class Rows:
         self.items, self.texts, self.room = [], [], room
         self.checked = 0      # records looked at, whether shown or not
         self.next = None      # the position to go on from, when there is more
+        self.full = False     # whether it stopped because the answer reached its size
 
     def add(self, position, item, text):
         """Whether it fitted. The first always does, or no call could get past it."""
         size = len(text) + 6  # and what goes between two
         if self.items and size > self.room:
-            self.next = position
+            self.next, self.full = position, True
             return False
         self.items.append(item)
         self.texts.append(text)
@@ -62,7 +63,7 @@ async def transactions(fetch, start, limit, keep, shape, filters, raw, notes=())
     notes = [n for n in notes if n]
     if raw:
         return raw_json({"start": start, "returned": len(rows.items), "checked": rows.checked, "more": bool(rows.next),
-                         "next_start": rows.next, "notes": notes, "transactions": rows.items})
+                         "cut_for_size": rows.full, "next_start": rows.next, "notes": notes, "transactions": rows.items})
     last = rows.next - 1 if rows.next else start + rows.checked - 1
     go_on = f"ask again with start={rows.next}"
     if rows.items:
@@ -70,7 +71,9 @@ async def transactions(fetch, start, limit, keep, shape, filters, raw, notes=())
         left_out = rows.checked - len(rows.items)
         if left_out:
             head += f" ({len(rows.items)} shown; {left_out} left out: another type, tagged or forecast)"
-        if rows.next:
+        if rows.full:
+            head += f"; stopped at the size limit, so there are more: {go_on}"
+        elif rows.next:
             head += f"; there may be more: {go_on}"
         return answer(head + used, [ROW_FIELDS, *rows.texts], *notes)
     if rows.next:
@@ -95,7 +98,7 @@ def whole(title, kind, items, render, matches, search="", start=1):
     if len(rows.items) < len(found):
         head += f", {len(rows.items)} shown"
     if rows.next:
-        head += f"; for more, ask again with start={rows.next}"
+        head += f"; stopped at the size limit: for more, ask again with start={rows.next}"
     return answer(head, ["\n\n".join(rows.texts)])
 
 def tags(items, render, search="", start=1):

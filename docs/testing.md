@@ -186,4 +186,3 @@ Agents vary, so one pass is a sanity check, not proof.
 - Whether a JSON or OFX statement can bring in transactions as Reconciled (QIF and IIF don't: see [website-api.md](website-api.md)). With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent, and changing a budget's account: both were sent, but not checked before the test record was deleted.
-- Whether a session's lifetime, a captcha or two-factor sign-in cause trouble in practice.
