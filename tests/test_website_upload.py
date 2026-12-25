@@ -159,7 +159,7 @@ def test_an_odd_reply_to_the_csv_column_map_is_not_a_failure(html):
 def test_the_count_says_future_rows_are_not_in_it(added):
     """Buxfer's count, without keywords, leaves out transactions dated after today."""
     out = Site(added=added).call(account_id="11", content=OFX, file_name="s.ofx")
-    assert "server's own count" in out and "dated after today" in out and "keywords" in out
+    assert "MCP server's own count" in out and "dated after today" in out and "keywords" in out
     assert "can count them as new" in out
 
 

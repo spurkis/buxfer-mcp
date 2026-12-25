@@ -174,12 +174,12 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                f"{write_policy.ALLOW_RECONCILE} is no. The file, or a rule in Buxfer, may have set that. Tell the person, "
                "so they can check." if more > 0 else "")
     # fetch_total has no keywords, so Buxfer leaves future rows out of every count here
-    future_note = ("ℹ️ The server's own count" + (", and the check for new Reconciled ones," if watch else "") + " can't see transactions dated "
+    future_note = ("ℹ️ The MCP server's own count" + (", and the check for new Reconciled ones," if watch else "") + " can't see transactions dated "
                    "after today. If the file has future dates, look for those rows with list_transactions and `keywords`.")
     # After an OFX upload mesg is empty, and the result is only in the reply's page content
     msg = str(body.get("mesg") or "").strip() or apix.status_message(body.get("html"))
     text = f"{'⚠️' if warning else '✅'} Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
-    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, future_note, "ℹ️ The server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: inputs.UploadType = "auto", csv_columns: inputs.Columns = [], date_format: str = "") -> str:
