@@ -1,6 +1,7 @@
 name: Scanners
 
 # Checks that CodeQL doesn't make: see "Security scanners" in docs/testing.md. A finding fails the job.
+# Each scanner is installed with its dependencies as they were a week ago, for the reason given in dependabot.yml.
 on:
   push:
     branches: [main]
@@ -23,8 +24,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install -r .github/scanners/zizmor.txt
-      - run: zizmor .github
+      - run: pip install pip==26.3 # for --uploaded-prior-to
+      - run: pip install --uploaded-prior-to P7D -r .github/scanners/zizmor/requirements.txt
+      - run: zizmor --strict-collection .github # strict: fail on a file it can't read
         env:
           GH_TOKEN: ${{ github.token }} # read-only, to look up the actions on GitHub
 
@@ -39,7 +41,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install -r .github/scanners/skill-scanner.txt
+      - run: pip install pip==26.3 # for --uploaded-prior-to
+      - run: pip install --uploaded-prior-to P7D -r .github/scanners/skill-scanner/requirements.txt
       # Local rules only. Never add --use-llm, --use-aidefense or --use-virustotal: they send files to other services.
       - run: skill-scanner scan-all .claude/skills --recursive --use-behavioral --use-trigger --fail-on-severity medium
 
@@ -54,5 +57,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install -r .github/scanners/bandit.txt
+      - run: pip install pip==26.3 # for --uploaded-prior-to
+      - run: pip install --uploaded-prior-to P7D -r .github/scanners/bandit/requirements.txt
       - run: bandit -ll -r src buxfer_server.py # -ll: medium severity and up

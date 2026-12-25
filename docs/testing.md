@@ -31,12 +31,12 @@ They run on every pull request, on `main` and weekly. The last three are in `.gi
 
 **Why Bandit as well as CodeQL:** CodeQL reports most risky calls only when it sees untrusted input reach them, and it doesn't see tool arguments as untrusted. With 12 risky calls planted in a tool in a scratch copy, such as `shell=True`, `eval` and `verify=False`, CodeQL's default queries reported 1 and Bandit 11. Bandit's low-severity results are left out: here they were names like `TOKEN_ENTRY` taken for passwords, and deliberate `try`/`except`.
 
-**What a pass doesn't mean:** Cisco's scanner runs with its local rules only, so nothing is sent to another service. It caught planted `curl | bash`, credential theft and "ignore all previous instructions", but missed a plainly worded instruction to paste tokens into a PR. Its authors report that the rules alone catch about 8% of malicious skills. Reviews must still read every skill change.
+**What a pass doesn't mean:** Cisco's scanner runs with its local rules only, so nothing is sent to another service. It caught planted `curl | bash` (as code or in a script), credential theft and "ignore all previous instructions", but missed a plainly worded instruction to paste tokens into a PR. It also misses a command written as plain text, and skips a skill whose file isn't named exactly `SKILL.md`. Its authors report that the rules alone catch about 8% of malicious skills. Reviews must still read every skill change.
 
-To run them locally, install each in its own virtual environment (`pip install -r .github/scanners/<name>.txt`), then:
+To run them locally, install each in its own virtual environment (`pip install -r .github/scanners/<name>/requirements.txt`), then:
 
 ```bash
-zizmor --offline .github
+zizmor --offline --strict-collection .github
 skill-scanner scan-all .claude/skills --recursive --use-behavioral --use-trigger --fail-on-severity medium
 bandit -ll -r src buxfer_server.py
 ```
