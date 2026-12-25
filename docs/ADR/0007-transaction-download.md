@@ -77,6 +77,15 @@ The answer gives the file's full path, format and size, the period and accounts 
    - an export changes a record or leaves something behind in Buxfer.
 2. **One PR** with the tool. Saving goes in a module that the invoice download (8.3) shares, `files.py`. The README's advice on "Always allow" gets the tools that save files.
 
+### Settled by check 13
+
+Done 2026-12-25, details in [website-api.md](../website-api.md#downloading-transactions-website). None of the results that send the design back came up. What it settled:
+
+- **Transfers:** CSV and OFX add the other account's half, with the same transaction id. Such a row is kept and counted in the answer. Any other row from another account stops the save.
+- **QIF names no accounts,** so it takes one account per file.
+- **There is no job to wait for,** and the link is on Buxfer's own host, so no wait, redirect or other host is built. A link that differs stops the download.
+- **Future transactions are left out,** and the answer says so.
+
 ## Rejected
 
 - **Building the file ourselves from `/apix/transactions`.** Everything is known and tested, but it takes one request per 10 rows, and we'd have to write and maintain each format. It's the fallback if the export can't be used.

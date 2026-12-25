@@ -187,6 +187,22 @@ The search box and the advanced search both load the transaction list, and `/api
 - `/apix/accounts` gives each account `canSync`, `lastSynced`, `syncSaveMode` and `bank` (`syncProvider`, `status`, `needsSyncMigration`).
 - `bank.status` was the same for accounts that failed and ones that worked, so it does not show which accounts need the person; use the failed list above. A sync of about 20 accounts was still running after several minutes, so a tool should start it and report progress rather than wait.
 
+## Downloading transactions (website)
+
+Seen live 2026-12-25, on test accounts.
+
+- **Dialog:** `GET /download?accountId=&startDate=&endDate=&__mode=async` (dates `YYYY-MM-DD`; `accountId` may be several ids with commas). Its form posts to `/w/transactions/export` with `accountId`, `startDate`, `endDate`, `format`, `downloadType` (`transactions`), `tags` (`-1`), `taskId`, `periodType`, `periodUnit`, `periodSize`, `periodOffset`, and `display-startDate` and `display-endDate`, which don't count. **Without `accountId` it starts on a live account.** A blank one wasn't tried.
+- **Formats:** `csv`, `tsv`, `ofx`, `qbo`, `qif`, `html`.
+- **Reply:** `status` `OK` at once, with nothing to wait for, and the file's address in `redirectUrl`. An unknown format or a bad date gives `status` `ERROR` and Buxfer's generic error. An end before the start gives a file without rows, not an error.
+- **The file:** `https://www.buxfer.com/download/file`, with `id`, `fileName`, `fileLocation` and `contentType`. It needs the session: without it, the answer is a 302 to the sign-in page whose content type still says CSV. It works more than once, and did so after 7 minutes; when it expires isn't known. `fileLocation` looks like a path on Buxfer's server, so never show the address.
+- **Future-dated transactions are left out** of every format, whatever the end date.
+- **Transfers:** an export of one account also has the other account's half of each transfer, in CSV, TSV, OFX and QBO. Both halves have the same id. QIF has each transfer once.
+- **Splits** come as their pieces, with nothing that links them.
+- **CSV:** `ID, Date, Description, Currency, Amount, Type, Tags, Account, Status, Memo, IOU`; UTF-8 without a BOM, newest first, dates `YYYY-MM-DD`, accounts by name only, an empty memo is one space. A description that starts with `=` comes as it is. TSV is the same in UTF-16.
+- **OFX:** version 1 (value tags aren't closed), one statement per account with Buxfer's account id in `ACCTID`. `DTPOSTED` is `YYYYMMDD000000[-8:PST]`, with an offset that varies. `FITID` is the date and the transaction id joined (`YYYYMMDD<id>`), so a changed date changes it. The header says US-ASCII but the text is UTF-8. No status.
+- **QIF:** one `!Type:Bank` line, dates as `D2025-06-15`, tags as the category, nothing that names an account.
+- **Not tried:** more than about 25 rows, a blank `accountId`, and accounts that aren't of type `TEST`.
+
 ## Membership (website, read only)
 
 - `GET /settings?type=membership` (also with `__mode=async`, which wraps the same HTML in `{html, ...}`) is server-rendered: no JSON request feeds it. It shows the plan (e.g. PRO), the renewal date, the payment method's type (e.g. Credit Card), and a Payments table: date, type, amount with currency, plan, period, method, and an Invoice link.

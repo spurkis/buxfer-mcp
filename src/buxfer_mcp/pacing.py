@@ -27,7 +27,7 @@ BACK_OFF = (2, 4, 8)    # seconds to pause when Buxfer doesn't say how long; the
 READ_RETRIES = 3        # times a read is sent again
 MAX_WAIT = 30           # seconds of pauses one tool call sits through before it gives up
 REQUEST_LIMIT = 30      # seconds for one request, start to finish (httpx's own timeout restarts with each byte)
-UPLOAD_LIMIT = 120      # the same, for sending a file
+UPLOAD_LIMIT = 120      # the same, for sending or fetching a file
 MAX_QUEUE = 60          # seconds a request waits behind others before it gives up
 MAX_PAUSE = 3600        # longest pause to take from Buxfer, so an odd reply can't shut the gate for days
 MAX_SLOWDOWN = 5        # largest BUXFER_REQUEST_DELAY: a save takes 7 or more requests, and an app may stop waiting
@@ -180,8 +180,8 @@ class Gate:
 gate = Gate()
 
 
-async def read(request):
-    return await gate.send(request, write=False, limit=REQUEST_LIMIT)
+async def read(request, limit=None):
+    return await gate.send(request, write=False, limit=limit or REQUEST_LIMIT)
 
 
 async def write(request, limit=None):
