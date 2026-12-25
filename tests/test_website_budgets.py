@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials
+from buxfer_mcp import apix, credentials, tools
 
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
@@ -751,6 +751,32 @@ def test_buxfer_may_join_or_split_entries_with_the_same_values():
     assert site.alter(date=month(0), amount=40)[0].startswith("✅")
 
 
+def test_joined_to_the_entry_before():
+    """The account is still read, and a wrong one is no ✅."""
+    for apply_to, last in (("this_and_future", None), ("one_period", month(1))):
+        for account, sign in (("11", "✅"), ("12", "⚠️ Buxfer accepted the change")):
+            site = Site(entry(month(0), month(0), 20), entry(month(1), last, 30))
+            site.after_post = lambda s, f, account=account, last=last: s.budgets.update({"1": s.number([entry(month(0), last, 20, account=account)])})
+            text, _ = site.alter(apply_to, date=month(1), amount=20)
+            assert text.startswith(sign) and "• 20.00" in text[text.index("Now:"):], text
+
+
+def test_a_date_without_a_year_is_this_year():
+    today = datetime.date.today()
+    form_date = tools.budgets.form_date
+    this, following = datetime.date(today.year, 12, 1), datetime.date(today.year + 1, 12, 1)
+    assert form_date("1 Dec", this) == this and form_date(f"1 Dec {today.year + 1}", following) == following
+    with pytest.raises(apix.BuxferError):
+        form_date("1 Dec", following)
+
+
+def test_a_form_for_the_entrys_own_start_stops_a_change():
+    site = Site(entry(month(-2)))
+    site.edit_fields = {"startDate": show(month(-2))}
+    text, is_error = site.alter(date=month(1), amount=5)
+    assert is_error and "date in Buxfer's edit form" in text and not site.posts
+
+
 @pytest.mark.parametrize("args, says", [
     ({"apply_to": "one_period", "amount": 5}, "date is required"), ({}, "something to change"), ({"period": "month", "amount": 5}, "period can't be used"),
     ({"start_date": "2999-01-01", "budget_type": "income"}, "budget_type, start_date can't"), ({"apply_to": "whole_budget", "amount": 5}, "apply_to"),
@@ -790,7 +816,7 @@ def test_deletes_off_leaves_changes_on(monkeypatch):
 
 @pytest.mark.parametrize("fields, chosen", [
     ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"editMode": "event"}, None), ({"editMode": "x"}, None),
-    ({"startDate": "3 Feb 2020"}, None), ({"stopDate": ""}, None), ({"stopDate": "3 Feb 2020"}, None), ({"periodSize": None}, None), ({"periodUnit": None}, None),
+    ({"startDate": "3 Feb 2020"}, None), ({"stopDate": ""}, None), ({"stopDate": "3 Feb 2020"}, None), ({"stopDate": str(month(0))}, None), ({"periodSize": None}, None), ({"periodUnit": None}, None),
     ({}, ""), ({}, "77")])
 def test_an_edit_form_that_stops_a_change(fields, chosen):
     """Check 7."""
@@ -853,7 +879,10 @@ def test_a_change_that_reads_back_otherwise():
 
     def other(s, form):
         s.others["2"] = 60
-    for after, says in ((rollover_off, "rollover"), (earlier, "All entries now"), (account, "account of the entry"), (other, "50.00 → 60.00")):
+    def income(s, form):
+        s.budgets["1"][-1]["type"] = "income"
+
+    for after, says in ((rollover_off, "rollover"), (income, "type of the entry"), (earlier, "All entries now"), (account, "account of the entry"), (other, "50.00 → 60.00")):
         site = Site(entry(month(-1), rollover=True), others=[(2, 50)])
         site.after_post = after
         text, is_error = site.alter(amount=5)

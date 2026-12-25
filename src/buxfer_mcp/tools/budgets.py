@@ -345,7 +345,7 @@ def form_date(text, *known):
     """A form's date with its year, which Buxfer leaves out for this year ('1 Dec'). known: the dates it can be."""
     text = " ".join(str(text or "").split())
     for d in known:
-        if d and (apix.parse_day(text) == d or text == f"{d.day} {d:%b}"):
+        if d and (apix.parse_day(text) == d or (d.year == datetime.date.today().year and text == f"{d.day} {d:%b}")):
             return d
     raise apix.BuxferError("A date in Buxfer's edit form for a budget isn't as expected; nothing was changed")
 
@@ -363,9 +363,11 @@ async def edit_form(tag, entry, date, apply_to, details, wanted):
         raise apix.BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
     if wanted["account_id"] and wanted["account_id"] not in [v for v, *_ in apix.parse_choices(html).get("accountId", ())]:
         raise apix.BuxferError("Buxfer's edit form for a budget doesn't offer this account; nothing was changed")
-    fields["startDate"] = form_date(fields["startDate"], date, entry["start"]).isoformat()
+    # Never another start, such as the entry's own: saving that might change earlier periods too
+    fields["startDate"] = form_date(fields["startDate"], date).isoformat()
     if fields["stopDate"].strip():
-        fields["stopDate"] = form_date(fields["stopDate"], entry["until"], entry["last"], date).isoformat()
+        only = [date] if fields["editMode"] == "event" else []
+        fields["stopDate"] = form_date(fields["stopDate"], entry["until"], entry["last"], *only).isoformat()
     elif entry["last"]:
         raise apix.BuxferError("Buxfer's edit form for a budget has no end, and its list has one; nothing was changed")
     if wanted["amount"] is not None:
@@ -472,13 +474,16 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
     got = await apix.fetch_budget_entries(tag.get("id"))
     if not got:
         raise Problem("Buxfer shows no budget for this tag any more.")
-    written = [e for e in got if (e["start"] == date if one else e["start"] >= date)]
+    # Every entry with a period that was to change, also when Buxfer joined it to the one before
+    written = [e for e in got if (e["last"] is None or e["last"] >= date) and (not one or e["start"] <= date)]
+    if not written:
+        raise Problem("Buxfer's list has no entry for the periods that were to change.", map(format_entry, got))
     wrong = ["periods, amounts or rollover"] if runs(got, entry) != runs(expected, entry) else []
     now, shown = [], {}
     for e in written:
         d = shown[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
         now.append(format_entry(e, d))
-        source = details[max(s for s in details if s <= e["start"])]  # the entry it was before
+        source = details[max(s for s in details if s <= max(e["start"], date))]  # the entry it was before
         if d["account_id"] != (wanted["account_id"] or source["account_id"]):
             wrong.append(f"account of the entry from {e['start']}")
         if d["type"] != source["type"]:
