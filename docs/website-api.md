@@ -174,11 +174,25 @@ The search box and the advanced search both load the transaction list, and `/api
 
 ## Budgets (website)
 
-- Read: `/apix/budgets` returns `budgetedItems` and `otherItems`; each has `id` (the **tag** id), `topLevelId`, `name`, `displayName` and `amounts` (`activity`, `budgeted`, `available`, `forecast`). The budget's own id is only in the details panel.
-- Create: a five-step wizard at `/budget/add` (`inputType` expense or income, `tagName`, `periodUnit` 2 month, `fortnight`, 1 week, 3 year or `never` for once, `budgetedAmount`, optional `accountId`); the last step posts all of them with `startDate` and `isRolledOver` to `POST /w/budget/save?__mode=async`. The new budget id is not returned.
-- Details: `GET /budget/edit?tagId=` lists the tag's budgets with links that carry the budget `id`, `eventId` and `eventDate`.
-- Edit: `GET /budget/edit?id=&eventId=&eventDate=&editMode=schedule_future` returns the form (`budgetId`, `eventDate`, `originalPeriodUnit`, `editMode`, `tagId`, `inputType`, `budgetedAmount`, `accountId`, `startDate`, `periodUnit`, `periodSize`, `customPeriodUnit`, `stopDate`); post it to `/w/budget/save`. **`isRolledOver` (`on` or `off`) is required**: without it the save fails with a generic error.
-- Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budgets. Changing a budget's account was sent but not checked.
+Seen live on a test tag, 2026-12-25, with monthly and once-only expense budgets.
+
+- Read: `/apix/budgets` returns `budgetedItems` and `otherItems`; each has `id` (the **tag** id), `topLevelId`, `name`, `displayName` and `amounts` (`activity`, `budgeted`, `available`, `forecast`, and `rollover` in later periods when it's on, which `available` and `forecast` then include). No budget id, period, account, rollover setting or dates.
+  - Another month: `periodType=month_current&periodOffset=N` (N months ahead), or `startDate=` and `endDate=`. **`periodOffset` alone, `date` and `month` are ignored without an error** and give this month.
+- **A tag has one budget.** Saving another, from Add Budget or the wizard, on the same account or another, replaces it with all its later entries and keeps its `id`. The answer is `OK` with no warning.
+- **A budget is made of entries** under one `id`, each with its own `eventId`, dates, amount, account and rollover. Changing one month splits an entry in three (before, that month, after); changing from a month on adds one. Changing an entry from its own first date gives it a new `eventId`, so read the list again after each write.
+- Create: a five-step wizard at `GET /budget/add`, driven by `stage` and `previousStage`: `inputType` (expense, preselected, or income), `tagName`, `periodUnit` (2 month, `fortnight`, 1 week, 3 year or `never` for once; none preselected), `budgetedAmount`, and `accountId` (optional, starts blank). The last step has all of them, with hidden `startDate` (the first of this month) and `isRolledOver` (`false`), and goes to `POST /w/budget/save?__mode=async`. For a tag that has a budget, asking for the last step gives its details list instead. The reply is `OK` with the whole dashboard as `html`, and no id.
+- Details: `GET /budget/edit?tagId=` lists the tag's entries: Budgeted, Start, Repeat Until, and a Rollover column with a tick, there only when some entry has it. The account isn't shown. Each entry has an edit link (`id`, `eventId`, `eventDate`, sometimes `editMode=schedule_future`) and a delete link (`budgetId`, `eventId`, `eventDate`, `editMode`). A tag without a budget gives `ERROR` with a generic message.
+- Edit: `GET /budget/edit?id=&eventId=&eventDate=&editMode=` returns the form (`budgetId`, `eventDate`, `originalPeriodUnit`, `editMode`, `tagId`, `inputType`, `budgetedAmount`, `accountId`, `startDate`, `periodUnit`, `periodSize`, `customPeriodUnit`, `stopDate`); post it to `/w/budget/save`.
+  - `event` is for one period: amount, account and rollover can change, and the dates and `periodUnit` are hidden. `schedule_future` is for a period and the later ones in the entry. `schedule_event` comes back as `schedule_future` from the entry's first date. Without `editMode`, a page asks which.
+  - **`isRolledOver` (`on` or `off`) is required**: without it the save fails with a generic error. **The form never shows that rollover is on**, so posting it as it came turns it off. Take it from the details list.
+  - **The values come from the entry in `eventId`, not from the date.** With another entry's `eventId` the amount is wrong; without one, the amount and account are blank.
+  - A date that no period starts on still opens a form. Saving one wasn't tried.
+  - Dates in the current year have no year (`1 Dec`); later ones do (`1 Mar 2027`).
+  - The account list has "No account", which probably means all accounts (to confirm).
+- A once-only budget has "never" under Repeat Until, `periodUnit` `never` and `stopDate` equal to its start.
+- Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budget.
+  - `event` removes one period. `schedule_future` removes a period and the later ones **within its entry only**; later entries stay. `schedule_all` removes everything, but the form's address needs `eventId` and `eventDate`: Buxfer's own Delete All link has neither and gave an error.
+- **To confirm:** income budgets, weekly, fortnightly and yearly ones, a start other than this month, and a budget for all accounts.
 
 ## Sync (website)
 
