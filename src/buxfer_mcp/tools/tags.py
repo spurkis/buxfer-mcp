@@ -1,9 +1,10 @@
 """Tags: list_tags, save_tag and delete_tags."""
 from mcp.server.mcpserver import Context
 
-from .. import apix, audit, credentials, listing, public_api, write_policy, writes
+from .. import apix, audit, credentials, inputs, listing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, name_of, quote
+from ..inputs import joined
 from ..website import website_or_public, with_note, with_source
 from ..writes import DELETE_MAX, confirm_items, split_refs
 
@@ -180,11 +181,11 @@ async def website_delete_tags(refs, ctx):
     return note + answer(done, lines)
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
-async def delete_tags(tags: str, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (comma-separated, up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
+    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
     try:
-        refs = split_refs(tags)
+        refs = split_refs(joined(tags))
         if not refs:
             return "❌ Error: Give at least one tag"
         if len(refs) > DELETE_MAX:

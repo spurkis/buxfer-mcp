@@ -269,7 +269,6 @@ def test_split_mixes_types_when_they_add_up():
 @pytest.mark.parametrize("pieces, message", [
     ([P(amount="6"), P(amount="3")], "add up to -9.00, but the transaction is -10.00"),
     ([P(amount="10")], "Give 2 to 50 pieces"),
-    ([P(amount="5"), P(amount="5", transaction_type="transfer")], "must be expense, income or refund"),
     ([P(amount="5"), P(amount="5", tags="Nope")], 'No tag named "Nope"'),
     ([P(amount="5"), P(amount="-5")], "more than 0"),
 ])

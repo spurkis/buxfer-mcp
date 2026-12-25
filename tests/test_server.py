@@ -207,7 +207,7 @@ def test_tx_transactions_type_filter_paginates():
         ]}}
 
     with patch.object(public_api, "make_buxfer_request", fake_request):
-        out = run(tools.transactions.list_transactions(transaction_type="expense", limit="500"))
+        out = run(tools.transactions.list_transactions(transaction_type="expense", limit=500))
     assert call_count["n"] == 2  # 150 txns -> 2 pages
     assert "Page1" in out and "Page2" in out
 
