@@ -113,6 +113,8 @@ class Site:
             return self.wizard(query)
         if path == "/budget/edit" and "tagId" in query:
             return self.details_list(query["tagId"])
+        if path == "/tag/delete":
+            return self.ok(f'<form action="/w/tag/delete">{hidden({"id": query["id"]})}</form>')
         if path in ("/budget/edit", "/budget/delete"):
             tag_id, e = next(((t, e) for t, es in self.budgets.items() for e in es if e["id"] == query["eventId"]))
             single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
@@ -138,6 +140,9 @@ class Site:
                 rollover=form["isRolledOver"] == "on", account=form["accountId"], type=form["inputType"], every=CODES[unit][0])])
         elif path == "/w/budget/delete":
             self.delete(form)
+        elif path == "/w/tag/delete":
+            self.tags = [t for t in self.tags if str(t["id"]) != form["id"]]
+            self.budgets.pop(form["id"], None)
         else:
             raise AssertionError(path)
         self.after_post(self, form)
@@ -652,6 +657,31 @@ def test_limits_on_tags_and_accounts(monkeypatch):
         # an entry that isn't touched may have another account
         site = Site(entry(month(0), month(1), account="12"), entry(month(2)))
         assert site.remove("this_and_future", month(2))[0].startswith("🗑️")
+
+
+def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
+    """A tag's budget goes with it, so the same accounts must be allowed."""
+    def answer(site, tags=("1",)):
+        text, is_error = site.call("delete_tags", tags=list(tags))
+        assert is_error and "Deleting a tag deletes its budget too" in text and not site.posts, text
+        return text
+    for limit in ("Sample Account", "11"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for bad in ({"account": "12"}, {"account": "0"}):  # past and future entries count too
+            assert "BUXFER_WRITE_ACCOUNTS" in answer(Site(entry(month(-3), month(-2)), entry(month(3), **bad)))
+        assert "BUXFER_WRITE_ACCOUNTS" in answer(Site(entry(month(0), account="12")), ("2", "1"))
+        broken_wizard, listed = Site(), Site(others=[(1, 5)])
+        broken_wizard.change_page = lambda path, body: Site.ERROR if path == "/budget/add" else body
+        assert "don't agree" in answer(broken_wizard) and "don't agree" in answer(listed)
+        for page in ("/budget/edit", "/apix/budgets"):
+            site = Site(entry(month(0)))
+            site.fail = broken(page, 0)
+            assert site.call("delete_tags", tags=["1"])[1] and not site.posts
+        for site in (Site(entry(month(0))), Site()):
+            assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and site.posts[0][0] == "/w/tag/delete"
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    site = Site(entry(month(0), account="12"))
+    assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and "/budget/edit" not in site.requests
 
 
 def test_deletes_off_and_budgets_off(monkeypatch):

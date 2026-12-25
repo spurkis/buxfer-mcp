@@ -148,6 +148,7 @@ async def website_delete_tags(refs, ctx):
     parents = [t for t in found if any(str(c.get("parentId")) == str(t.get("id")) and str(c.get("id")) not in ids for c in tags)]
     if parents:
         raise Problem("A tag has tags under it: delete or move them first", [tag_line(parents[0])])
+    await writes.check_tag_budgets(found)
     lines = [tag_line(t) for t in found]
     note = ""
     if len(found) > 1:
@@ -182,7 +183,7 @@ async def website_delete_tags(refs, ctx):
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets; needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
     try:
         refs = split_refs(joined(tags))

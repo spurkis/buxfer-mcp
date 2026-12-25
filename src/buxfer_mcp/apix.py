@@ -609,6 +609,12 @@ async def fetch_budget_form(choices):
     return body["authToken"], action, fields, body["html"]
 
 
+async def offers_new_budget(tag_name):
+    """Whether the wizard would let this tag have a new budget, which it does only when it has none. Changes nothing."""
+    return await fetch_budget_form({"startDate": datetime.date.today().replace(day=1).isoformat(), "inputType": "expense",
+                                    "tagName": tag_name, "periodUnit": "2", "budgetedAmount": "1.00"}) is not None
+
+
 # === Statement upload (two steps; see docs/website-api.md, "Uploading a statement") ===
 
 UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
