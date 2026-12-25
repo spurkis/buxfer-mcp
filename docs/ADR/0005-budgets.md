@@ -66,10 +66,12 @@ Every check passes before the form is posted. For a change, both the budget as i
 | --- | --- | --- | --- |
 | `BUXFER_WRITES` | must turn on `budgets` | same | same |
 | `BUXFER_WRITE_TAGS` | the tag | the tag | the tag |
-| `BUXFER_WRITE_ACCOUNTS` | the account, if it names one | the account, old and new | the account |
+| `BUXFER_WRITE_ACCOUNTS` | the account, or every account | the same, old and new | the same |
 | `BUXFER_ALLOW_DELETE=no` | | | refused, one period included |
 
-- **A budget for all accounts is allowed when accounts are limited.** It belongs to no account and writes nothing to one, like a tag, so the tag limit is the one that holds. If the account can't be read, the budget counts as not allowed.
+- **They add up:** a budget must pass the account limit and the tag limit. Neither makes up for the other.
+- **A budget for all accounts needs every account allowed.** With `BUXFER_WRITE_ACCOUNTS` set to some accounts it is refused, as a rule without an account filter is. `all` or `*` there, or leaving the setting out, allows it, as today; there is no new setting. The refusal says so, and says that naming an allowed account works too.
+- **An account that can't be read** counts as not allowed when accounts are limited.
 - **No limit of its own.** There is no `BUXFER_WRITE_BUDGETS`: a budget has no name, and the tag already says which budgets are meant.
 
 ### Safeguards
@@ -106,7 +108,7 @@ The answer shows the budget in the format of `list_budgets`, before and after fo
 - **A default for `apply_to`,** and **Buxfer's own words** for it: as in ADR 0004.
 - **`one_date`,** the word `save_repeat` uses. A budget is for a period, and the word would suggest a single day.
 - **Changing the period, start or type.** It can be added once someone needs it and its effect on past periods has been seen.
-- **Refusing all-accounts budgets when accounts are limited,** as for rules. A rule changes transactions in every account; a budget changes none. It would block most budgets and protect nothing the tag limit doesn't.
+- **Allowing all-accounts budgets when accounts are limited,** since a budget writes nothing to an account. The limits would then no longer add up, and a budget would be the one write that gets around the account limit by not naming an account.
 - **`delete_budgets` with a list.** Bulk delete isn't in scope, and a period makes sense for one budget only.
 - **Leaving delete out,** since a budget can be ended by hand. Live tests couldn't clean up, and it is in scope.
 
@@ -114,7 +116,8 @@ The answer shows the budget in the format of `list_budgets`, before and after fo
 
 - An agent can keep budgets up to date, within limits it can't change.
 - Changing or deleting takes two calls, as `list_budgets` with the tag gives the id.
-- With writes on and no tag limit, an agent can change every budget. The README will say to set `BUXFER_WRITE_TAGS`.
+- With accounts limited to some, budgets for all accounts can't be managed here, and those are Buxfer's ordinary kind.
+- With writes on and no limits, an agent can change every budget. The README will say to set `BUXFER_WRITE_TAGS`, and what `BUXFER_WRITE_ACCOUNTS` does to budgets for all accounts.
 - Everything rests on forms Buxfer can change. The checks stop the write, and someone has to update the code.
 
 ## Acceptance checks
@@ -123,7 +126,7 @@ Checks 1 to 9 use a fake Buxfer. The rest are live, on test accounts and a test 
 
 1. Call `save_budget` with `budget_id` and no `apply_to`, with `apply_to` and no `budget_id`, with `one_period` and no `date`, with `one_period` and `rollover`, and with `budget_id` and `period`. Each is refused, names the argument, and sends nothing.
 2. Pass an unknown tag, `amount=0`, `period=day`, `apply_to=all`, a past `date` and a date that doesn't start a period. Each is refused and sends nothing.
-3. With a tag outside `BUXFER_WRITE_TAGS`, create, change and delete are refused. So are they with an account outside `BUXFER_WRITE_ACCOUNTS`, old or new, and with one that can't be read. A budget for all accounts is allowed.
+3. With a tag outside `BUXFER_WRITE_TAGS`, create, change and delete are refused. So are they with an account outside `BUXFER_WRITE_ACCOUNTS`, old or new, and with one that can't be read. So is a budget for all accounts, to create, change or delete, or a change to all accounts. With `BUXFER_WRITE_ACCOUNTS` unset, `all` or `*`, it is allowed.
 4. With `BUXFER_ALLOW_DELETE=no`, both kinds of `delete_budget` are refused, and changing still works. With `budgets` missing from `BUXFER_WRITES`, all three are refused.
 5. A form without `isRolledOver` or `accountId`, or for another budget, tag, period or mode, stops the write before it is posted. The posted fields never hold an account that wasn't asked for.
 6. Create a budget where the tag has one of the same type and account: it's refused, and the answer shows that one.
