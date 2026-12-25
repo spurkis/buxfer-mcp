@@ -108,9 +108,16 @@ RuleField = choice("description", "amount", "date", "account", "transaction_type
 RuleActionKind = choice("tag_add", "description_edit", "description_remove", "type_edit", "status_edit",
                         "transfer_set_source", "transfer_set_destination", default=None)
 
-Period = choice("day", "week", "month", "year", default=None)
-Every = Annotated[Annotated[int, Field(ge=1, le=31)], BeforeValidator(lambda v: 1 if v is None or v == "" else v)]
+
+def _yes_no(v):
+    return None if isinstance(v, str) and not v.strip() else v
+
+
+Period = choice("day", "week", "month", "year")
+Every = Annotated[Annotated[int, Field(ge=1, le=31)] | None, BeforeValidator(lambda v: None if v == "" else v)]
+YesNo = Annotated[bool | None, BeforeValidator(_yes_no)]  # None: left out
 ApplyTo = choice("one_date", "this_and_future", default=None)
+ApplyToChange = choice("one_date", "this_and_future")  # "": left out, for a new repeat
 
 UploadType = choice("auto", "ofx", "qfx", "csv", "qif", "iif", "json", default="auto")
 
