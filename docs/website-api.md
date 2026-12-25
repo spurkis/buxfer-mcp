@@ -192,7 +192,7 @@ Seen live on a test tag, 2026-12-25, with monthly and once-only expense budgets.
 - A once-only budget has "never" under Repeat Until, `periodUnit` `never` and `stopDate` equal to its start.
 - Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budget.
   - `event` removes one period. `schedule_future` removes a period and the later ones **within its entry only**; later entries stay. `schedule_all` removes everything, but the form's address needs `eventId` and `eventDate`: Buxfer's own Delete All link has neither and gave an error.
-- **To confirm:** income budgets, weekly, fortnightly and yearly ones, a start other than this month, and a budget for all accounts.
+- **To confirm:** what `/apix/budgets`, the details list and the wizard say for a tag whose budget has ended or hasn't started, income budgets, weekly, fortnightly and yearly ones, a start other than this month, and a budget for all accounts.
 
 ## Sync (website)
 
