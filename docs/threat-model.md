@@ -48,6 +48,7 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 | 9. A write goes to the wrong record | Forms are checked to be for the record asked for; bulk writes check every record first | The agent picks the wrong id, and the person approves it |
 | 20. A mistake in the config leaves a write limit off | Every tool refuses to run when a setting that starts with `BUXFER_WRITE` or `BUXFER_ALLOW` isn't a known one, when an account or tag limit is empty, or when a `BUXFER_ALLOW_…` value isn't plainly yes or no | An unset limit allows everything, by choice, and so does a name misspelled earlier on (`BUXFER_WRTE_TAGS`). A value that names too much can't be noticed |
 | 10. No one can tell what was changed | The audit log, on by default | It's an ordinary file that the same user can edit, and it can be turned off |
+| 21. A wrong or planted repeating transaction goes on acting on every date, or a change meant for one date hits them all | Planned in [ADR 0004](ADR/0004-repeating-transactions.md): repeats are their own kind of write, with a limit by name or id (`BUXFER_WRITE_REPEATS`) on top of the account and tag limits; which dates a change is for must be given; one delete per call; all repeats are compared before and after | Names aren't unique, so a name allows every repeat that has it. A delete can't be undone |
 
 ### Stolen credentials and data
 
