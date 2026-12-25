@@ -221,7 +221,7 @@ class _FormParser(HTMLParser):
 def parse_form(html):
     """(action, fields) of the first form in html."""
     p = _FormParser()
-    p.feed(html or "")
+    p.feed(html if isinstance(html, str) else "")
     return p.action, p.fields
 
 
@@ -352,46 +352,54 @@ UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|(
 
 
 STATUS_MAX = 300  # a longer text in the status box isn't the short result we expect
+STATUS_TAGS = {"b", "strong", "em", "span", "br"}  # the only tags allowed in that box
 
 
 class _StatusParser(HTMLParser):
-    """The text of the first <div class="pageStatus success ...">, and nothing around it."""
+    """The text of the first <div class="pageStatus success ...">. `bad` when the reply also shows another outcome,
+    or the div holds more than text: then it isn't the form seen live, and may take in other page content."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.parts, self.depth, self.done, self._skip = [], 0, False, False
+        self.parts, self.inside, self.done, self.bad = [], False, False, False
 
     def handle_starttag(self, tag, attrs):
-        if self.done:
-            return
-        if tag == "div":
-            classes = (dict(attrs).get("class") or "").split()
-            if self.depth or {"pageStatus", "success"} <= set(classes):
-                self.depth += 1
-        if self.depth:
-            self._skip = self._skip or tag in ("script", "style")
-            if tag in ("br", "div", "p"):
+        classes = set((dict(attrs).get("class") or "").split()) if tag == "div" else set()
+        status = "pageStatus" in classes
+        if status and classes & {"error", "warning"}:
+            self.bad = True
+        if self.inside:
+            if tag not in STATUS_TAGS:
+                self.bad = True
+            elif tag == "br":
                 self.parts.append(" ")
+        elif status and "success" in classes and not self.done:
+            self.inside = True
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self._skip = False
-        elif tag == "div" and self.depth:
-            self.depth -= 1
-            self.done = not self.depth
+        if not self.inside:
+            return
+        if tag == "div":
+            self.inside, self.done = False, True
+        elif tag not in STATUS_TAGS:
+            self.bad = True
 
     def handle_data(self, data):
-        if self.depth and not self._skip:
+        if self.inside:
             self.parts.append(data)
 
 
 def status_message(html):
-    """The result Buxfer shows in a reply's page content, such as after an upload; "" when it isn't found."""
+    """The result Buxfer shows in a reply's page content, such as after an upload; "" when it isn't found.
+    Never raises: it's read after a write that Buxfer accepted."""
+    if not isinstance(html, str):
+        return ""
     p = _StatusParser()
-    p.feed(html or "")
+    p.feed(html)
     text = " ".join("".join(p.parts).split())
     text = _redact(text, len(text))
-    return text if p.done and len(text) <= STATUS_MAX else ""
+    address = "://" in text or "authtoken" in text.lower()
+    return text if p.done and not p.bad and not address and len(text) <= STATUS_MAX else ""
 
 
 def _redact(text, limit=300):

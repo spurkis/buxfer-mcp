@@ -100,26 +100,53 @@ def test_buxfers_message_is_taken_from_mesg_when_it_has_one():
     assert 'Buxfer says: "From mesg"' in out and "From the page" not in out
 
 
+S = '<div class="pageStatus success async">'
+
+
 @pytest.mark.parametrize("html, said", [
-    ('<div class="async success pageStatus">\n  Uploaded. <b>3</b> new.<br/> Done &amp; dusted\n</div><p>after</p>',
+    ('<div class="async success pageStatus">\n  Uploaded. <b>3</b> <span>new</span>.<br/><em>Done</em> &amp; dusted\n</div><p>after</p>',
      "Uploaded. 3 new. Done & dusted"),
-    ('<div class="x"><div class="pageStatus success"><div>Inner</div> outer</div>after</div>', "Inner outer"),
-    ('<div class="pageStatus success">Done<script>var t = 1;</script><style>.a{}</style></div>', "Done"),
-    ('<div class="pageStatus success">Token v2:48247e9efabcdef0123456789 here</div>', "Token <token> here"),
+    (f'<div class="x">{S}<strong>Done</strong></div>after</div>', "Done"),
+    (f'{S}Token v2:48247e9efabcdef0123456789 here</div>', "Token <token> here"),
 ])
 def test_only_the_status_text_is_taken(html, said):
     assert f'Buxfer says: "{said}"' in reply_with(mesg="", html=html)
 
 
 @pytest.mark.parametrize("html", [
-    None, "", "<div>3 new transactions</div>", '<div class="pageStatus error">No</div>',
-    '<div class="pageStatus success"></div>',
-    '<div class="pageStatus success">never closed, so the rest of the page follows',
-    f'<div class="pageStatus success">{"too long " * 50}</div>',
+    None, "", 5, ["x"], {"a": "b"}, "<div>3 new transactions</div>", '<div class="pageStatus error">No</div>',
+    f"{S}</div>", f"{S}never closed, so the rest of the page follows",
+    f'{S}{"too long " * 50}</div>',
+    # an unclosed status div inside another one
+    f"<div>{S}Done<p>Other page text</p></div>",
+    f"<div>{S}Done</section>Other page text</div>",
+    # anything but a few inline tags
+    f"{S}Done<textarea>ta</textarea></div>", f"{S}Done<template>tp</template></div>",
+    f"{S}Done<button>Close</button></div>", f'{S}Done<a href="/x">Undo</a></div>',
+    f"{S}Done<script>var t = 1;</script></div>", f"{S}<div>Inner</div> outer</div>",
+    # addresses and tokens in another shape
+    f"{S}See https://example.test/x</div>", f"{S}See /x?__authToken=abc123</div>",
+    # another outcome as well as success
+    '<div class="pageStatus success error">Done</div>',
+    f'<div class="pageStatus error">No</div>{S}Done</div>', f'{S}Done</div><div class="pageStatus warning">But</div>',
 ])
 def test_no_status_text_means_no_buxfer_says_line(html):
     out = reply_with(mesg="", html=html)
     assert out.startswith("✅") and "Buxfer says" not in out
+
+
+@pytest.mark.parametrize("html", [5, ["x"]])
+def test_an_odd_reply_to_the_csv_column_map_is_not_a_failure(html):
+    """The rows are in by then, so an error would invite a second upload."""
+    site = Site(csv=True)
+    real = site.post_form_body
+
+    async def post_form_body(action, token, fields):
+        body = await real(action, token, fields)
+        return body if len(site.posts) == 1 else {**body, "mesg": "", "html": html}
+    site.post_form_body = post_form_body
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date, memo, amount", date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and "(5 → 6)" in out and "Buxfer says" not in out
 
 
 @pytest.mark.parametrize("added", [0, 1])
