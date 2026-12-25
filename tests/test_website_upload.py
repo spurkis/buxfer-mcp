@@ -21,6 +21,11 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def status_html(text):
+    return (f'<div class="UIPageStatus success async" controller="UIPageStatusController" controllerData="[]" id="x1">{text}</div>'
+            '<div class="other">Rest of the page</div>')
+
+
 class Site:
     def __init__(self, added=1, csv=False, dialog_account="11"):
         self.total, self.added, self.csv, self.dialog_account = 5, added, csv, dialog_account
@@ -52,7 +57,8 @@ class Site:
                     '<input name="field-0" value="1"/><input name="field-1" value="2"/><input name="field-2" value="3"/></form>')
             return {"status": "OK", "html": html, "authToken": "tok2"}
         self.total += self.added
-        return {"status": "OK", "mesg": "1 new transaction downloaded"}
+        # As Buxfer replies to an OFX upload (live 2026-12-25): mesg is empty, the result is in the page content
+        return {"status": "OK", "mesg": "", "html": status_html("1 new transaction downloaded")}
 
     def call(self, **kwargs):
         ps = [patch.object(credentials, "get_session", return_value="s=1"),
@@ -80,11 +86,81 @@ def test_ofx_from_content_imports_and_counts():
     assert "1 new transaction in the account (5 → 6)" in out and 'Buxfer says: "1 new transaction downloaded"' in out
 
 
+def reply_with(**reply):
+    site = Site()
+
+    async def post_form_body(action, token, fields):
+        return {"status": "OK", **reply}
+    site.post_form_body = post_form_body
+    return site.call(account_id="11", content=OFX, file_name="s.ofx")
+
+
+def test_buxfers_message_is_taken_from_mesg_when_it_has_one():
+    out = reply_with(mesg="From mesg", html=status_html("From the page"))
+    assert 'Buxfer says: "From mesg"' in out and "From the page" not in out
+
+
+S = '<div class="UIPageStatus success async">'
+
+
+@pytest.mark.parametrize("html, said", [
+    ('<div class="async success UIPageStatus">\n  Uploaded. <b>3</b> <span>new</span>.<br/><em>Done</em> &amp; dusted\n</div><p>after</p>',
+     "Uploaded. 3 new. Done & dusted"),
+    (f'<div class="x">{S}<strong>Done</strong></div>after</div>', "Done"),
+    (f'{S}Token v2:48247e9efabcdef0123456789 here</div>', "Token <token> here"),
+])
+def test_only_the_status_text_is_taken(html, said):
+    assert f'Buxfer says: "{said}"' in reply_with(mesg="", html=html)
+
+
+@pytest.mark.parametrize("html", [
+    None, "", 5, ["x"], {"a": "b"}, "<div>3 new transactions</div>", '<div class="UIPageStatus error">No</div>',
+    f"{S}</div>", f"{S}never closed, so the rest of the page follows",
+    f'{S}{"too long " * 50}</div>',
+    # an unclosed status div inside another one
+    f"<div>{S}Done<p>Other page text</p></div>",
+    f"<div>{S}Done</section>Other page text</div>",
+    # anything but a few inline tags
+    f"{S}Done<textarea>ta</textarea></div>", f"{S}Done<template>tp</template></div>",
+    f"{S}Done<button>Close</button></div>", f'{S}Done<a href="/x">Undo</a></div>',
+    f"{S}Done<script>var t = 1;</script></div>", f"{S}<div>Inner</div> outer</div>",
+    # addresses and tokens in another shape
+    f"{S}See https://example.test/x</div>", f"{S}See /x?__authToken=abc123</div>",
+    # another outcome as well as success
+    '<div class="UIPageStatus success error">Done</div>',
+    f'<div class="UIPageStatus error">No</div>{S}Done</div>', f'{S}Done</div><div class="UIPageStatus warning">But</div>',
+])
+def test_no_status_text_means_no_buxfer_says_line(html):
+    out = reply_with(mesg="", html=html)
+    assert out.startswith("✅") and "Buxfer says" not in out
+
+
+def test_a_file_with_nothing_new_shows_buxfers_sentence():
+    said = "Statement has been uploaded successfully. No new transactions downloaded."
+    out = reply_with(mesg="", html=status_html(said))
+    assert "0 new transactions" in out and f'Buxfer says: "{said}"' in out
+
+
+@pytest.mark.parametrize("html", [5, ["x"]])
+def test_an_odd_reply_to_the_csv_column_map_is_not_a_failure(html):
+    """The rows are in by then, so an error would invite a second upload."""
+    site = Site(csv=True)
+    real = site.post_form_body
+
+    async def post_form_body(action, token, fields):
+        body = await real(action, token, fields)
+        return body if len(site.posts) == 1 else {**body, "mesg": "", "html": html}
+    site.post_form_body = post_form_body
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date, memo, amount", date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and "(5 → 6)" in out and "Buxfer says" not in out
+
+
 @pytest.mark.parametrize("added", [0, 1])
 def test_the_count_says_future_rows_are_not_in_it(added):
     """Buxfer's count, without keywords, leaves out transactions dated after today."""
     out = Site(added=added).call(account_id="11", content=OFX, file_name="s.ofx")
-    assert "dated after today" in out and "keywords" in out
+    assert "MCP server's own count" in out and "dated after today" in out and "keywords" in out
+    assert "can count them as new" in out
 
 
 def test_ofx_from_a_file_by_account_name(tmp_path):

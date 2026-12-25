@@ -3,6 +3,7 @@
 Each scenario runs one tool with a given text wherever Buxfer has free text. It runs twice, with plain and with
 hostile text, and the two answers must have the same lines."""
 import asyncio
+import html
 import json
 import re
 from unittest.mock import AsyncMock, patch
@@ -17,7 +18,7 @@ from test_hardening import call
 from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_txn
 from test_website_deletes import Site as DeleteSite, txn
 from test_website_tags_rules import RA, RF, Site as TagSite
-from test_website_upload import CSV, OFX, Site as UploadSite
+from test_website_upload import CSV, OFX, Site as UploadSite, status_html
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -348,6 +349,17 @@ def upload(x):
     return site.call(account_id="11", content=OFX, file_name="s.ofx")
 
 
+def upload_status(x):
+    """The message is in the reply's page content, as after an OFX upload."""
+    site = UploadSite()
+    real = site.post_form_body
+
+    async def post_form_body(action, token, fields):
+        return {**await real(action, token, fields), "html": status_html(html.escape(x))}
+    site.post_form_body = post_form_body
+    return site.call(account_id="11", content=OFX, file_name="s.ofx")
+
+
 def csv_columns(x, **kwargs):
     site = UploadSite(csv=True)
     real = site.post_form_body
@@ -440,7 +452,8 @@ def refused_transaction_tag(x):
 
 SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
-             rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, csv_columns,
+             rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
+             csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
              upload_not_confirmed, refused_tag, refused_transaction_tag]
 

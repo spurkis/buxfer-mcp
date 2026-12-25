@@ -221,7 +221,7 @@ class _FormParser(HTMLParser):
 def parse_form(html):
     """(action, fields) of the first form in html."""
     p = _FormParser()
-    p.feed(html or "")
+    p.feed(html if isinstance(html, str) else "")
     return p.action, p.fields
 
 
@@ -349,6 +349,57 @@ async def post_for_form(path, token, data):
 UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
 # key/value pairs of the options object Buxfer passes to finishUpload({...})
 UPLOAD_OPTION_RE = re.compile(r"[\"']?(\w+)[\"']?\s*:\s*(?:[\"']([^\"']*)[\"']|([\w.-]+))")
+
+
+STATUS_MAX = 300  # a longer text in the status box isn't the short result we expect
+STATUS_TAGS = {"b", "strong", "em", "span", "br"}  # the only tags allowed in that box
+
+
+class _StatusParser(HTMLParser):
+    """The text of the first <div class="UIPageStatus success ...">. `bad` when the reply also shows another outcome,
+    or the div holds more than text: then it isn't the form seen live, and may take in other page content."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.inside, self.done, self.bad = [], False, False, False
+
+    def handle_starttag(self, tag, attrs):
+        classes = set((dict(attrs).get("class") or "").split()) if tag == "div" else set()
+        status = "UIPageStatus" in classes
+        if status and classes & {"error", "warning"}:
+            self.bad = True
+        if self.inside:
+            if tag not in STATUS_TAGS:
+                self.bad = True
+            elif tag == "br":
+                self.parts.append(" ")
+        elif status and "success" in classes and not self.done:
+            self.inside = True
+
+    def handle_endtag(self, tag):
+        if not self.inside:
+            return
+        if tag == "div":
+            self.inside, self.done = False, True
+        elif tag not in STATUS_TAGS:
+            self.bad = True
+
+    def handle_data(self, data):
+        if self.inside:
+            self.parts.append(data)
+
+
+def status_message(html):
+    """The result Buxfer shows in a reply's page content, such as after an upload; "" when it isn't found.
+    Never raises: it's read after a write that Buxfer accepted."""
+    if not isinstance(html, str):
+        return ""
+    p = _StatusParser()
+    p.feed(html)
+    text = " ".join("".join(p.parts).split())
+    text = _redact(text, len(text))
+    address = "://" in text or "authtoken" in text.lower()
+    return text if p.done and not p.bad and not address and len(text) <= STATUS_MAX else ""
 
 
 def _redact(text, limit=300):
