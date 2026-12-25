@@ -17,6 +17,8 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_WRITES", raising=False)  # writes off
     monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS", raising=False)
     monkeypatch.delenv("BUXFER_WRITE_TAGS", raising=False)
+    monkeypatch.delenv("BUXFER_ALLOW_RECONCILE", raising=False)
+    monkeypatch.delenv("BUXFER_ALLOW_DELETE", raising=False)
     monkeypatch.delenv("BUXFER_BULK_MAX_WITHOUT_DIALOG", raising=False)
     monkeypatch.delenv("BUXFER_AUDIT_LOG_VALUES", raising=False)
     monkeypatch.setenv("BUXFER_AUDIT_LOG", "off")

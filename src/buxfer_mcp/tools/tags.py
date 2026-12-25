@@ -139,6 +139,7 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         return failure(e)
 
 async def website_delete_tags(refs, ctx):
+    write_policy.check_delete("tags")
     by_name, tags = await tags_by_name()
     found = [find_tag(by_name, tags, r) for r in refs]
     write_policy.check_tags([t.get("name") for t in found])

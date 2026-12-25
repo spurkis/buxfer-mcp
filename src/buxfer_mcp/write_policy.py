@@ -1,12 +1,13 @@
 """Write policy: hard limits on Buxfer writes, set in environment variables the model can't change.
 
-BUXFER_WRITES says which kinds of write are on: `on` or `all` for every kind, or a comma-separated
-list of KINDS (e.g. `transactions, tags`). Unset, empty or `off`: none. BUXFER_WRITE_ACCOUNTS lists the
+BUXFER_WRITES says which kinds of write are on: `on`, `yes`, `true` or `all` for every kind, or a comma-separated
+list of KINDS (e.g. `transactions, tags`). Unset, empty, `off`, `no` or `false`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
 `*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, `all` or `*` allows every
 account. BUXFER_WRITE_TAGS does the same for tags (below). Set them in the `env` block of the Claude
-config; changes apply after restarting Claude. A limit that is there but empty, or a misspelled
-BUXFER_WRITE... name, stops every tool: see settings_problem.
+config; changes apply after restarting Claude. BUXFER_ALLOW_RECONCILE and BUXFER_ALLOW_DELETE turn those
+two off inside the kinds that are on (below). A limit that is there but empty, an unclear value or a
+misspelled BUXFER_WRITE... or BUXFER_ALLOW... name stops every tool: see settings_problem.
 """
 import os
 import re
@@ -14,48 +15,64 @@ import re
 from .formatting import ident, quote
 
 ALL = {"all", "*"}
-ON = {"on", "all", "*"}
+YES, NO = {"yes", "true", "on"}, {"no", "false", "off"}
+ON = YES | ALL
 KINDS = ("transactions", "tags", "rules", "repeats", "budgets", "sync")
 LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS")
-SETTINGS = ("BUXFER_WRITES", *LIMITS)
+ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_ALLOW_DELETE")
+SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
+PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
 HOW_TO = "see the README, 'Allow writes'"
 
 
 def settings_problem():
-    """What is wrong with the write settings' names or empty limits; "" when nothing is. A limit the server
-    doesn't see allows everything, so a mistake here must stop the server rather than pass unnoticed.
-    Only names that start with BUXFER_WRITE are checked. The text never shows a setting's value."""
+    """What is wrong with the write settings' names, empty limits or unclear switches; "" when nothing is. A limit
+    the server doesn't see allows everything, so a mistake here must stop the server rather than pass unnoticed.
+    Only names that start with one of PREFIXES are checked. The text never shows a setting's value."""
     unknown = [f"{quote(name)} isn't a setting (the write settings are {', '.join(SETTINGS)})"
                for name in sorted(os.environ)
-               if name.strip().upper().startswith("BUXFER_WRITE") and name not in SETTINGS]
+               if name.strip().upper().startswith(PREFIXES) and name not in SETTINGS]
     problems = list(unknown)
     problems += [f"{name} is empty: list what writes may change, use `all`, or remove the setting to allow everything"
                  for name in LIMITS if name in os.environ and not os.environ[name].replace(",", " ").strip()]
+    problems += [f"{name} must be `yes` or `no` (true, on, false and off work too), or be removed, which means yes"
+                 for name in SWITCHES if name in os.environ and _switch(name) not in YES | NO]
     if not problems:
         return ""
     return (f"The Buxfer server's write settings have a mistake, so it does nothing until it's fixed: "
             f"{'; '.join(problems)}. The person has to correct the `env` block of the server's entry in the app's "
             f"config and restart the app ({HOW_TO})."
             + (" Correct a misspelled name rather than delete it: leaving out an account or tag limit allows "
-               "every account or tag." if unknown else ""))
+               "every account or tag, and leaving out a BUXFER_ALLOW setting allows what it's about." if unknown else ""))
+
+
+def _switch(name):
+    return os.environ.get(name, "yes").strip().lower()
 
 
 def writes_on(kind="transactions"):
     """Whether BUXFER_WRITES turns on this kind of write."""
-    raw = os.environ.get("BUXFER_WRITES", "")
-    entries = {e.strip().lower() for e in raw.split(",") if e.strip()}
-    return bool(entries & ON) or kind in entries
+    entries = _kinds()
+    return not entries & NO and (bool(entries & ON) or kind in entries)
+
+
+def _kinds():
+    """The BUXFER_WRITES entries, in lower case."""
+    return {e.strip().lower() for e in os.environ.get("BUXFER_WRITES", "").split(",") if e.strip()}
 
 
 def check_on(kind="transactions"):
     problem = settings_problem()
     if problem:
         raise PolicyError(problem)
-    raw = os.environ.get("BUXFER_WRITES", "")
-    unknown = sorted({e.strip().lower() for e in raw.split(",") if e.strip()} - ON - set(KINDS) - {"off"})
+    entries = _kinds()
+    unknown = sorted(entries - ON - NO - set(KINDS))
     if unknown:
         raise PolicyError(f"BUXFER_WRITES has {', '.join(repr(u) for u in unknown)}: use on, off or a list of "
                           f"{', '.join(KINDS)} ({HOW_TO}).")
+    if entries & NO and entries - NO:
+        raise PolicyError(f"BUXFER_WRITES says both no and something else, so no write is allowed: use on, off or a "
+                          f"list of {', '.join(KINDS)} ({HOW_TO}).")
     if not writes_on(kind):
         raise PolicyError(f"Buxfer {kind} writes are off: BUXFER_WRITES isn't on and doesn't list {kind} ({HOW_TO}).")
 
@@ -180,3 +197,29 @@ def check_transaction_tags(changes):
 
 def all_accounts_allowed():
     return allowed() is None
+
+
+# --- BUXFER_ALLOW_RECONCILE and BUXFER_ALLOW_DELETE ---
+# Unset means yes. They only take away from what BUXFER_WRITES turns on. An unclear value never gets here:
+# check_on refuses it (settings_problem).
+
+def check_delete(kind="transactions"):
+    """Raise PolicyError unless this kind of write is on and deletes are allowed. Call it before anything that
+    removes a record from Buxfer, whatever the tool is called: a split's pieces are transactions too."""
+    check_on(kind)
+    if _switch(ALLOW_DELETE) in NO:
+        raise PolicyError(f"Deleting anything in Buxfer is turned off: {ALLOW_DELETE} is no ({HOW_TO}). "
+                          "Nothing was changed.")
+
+
+def reconcile_allowed():
+    return _switch(ALLOW_RECONCILE) not in NO
+
+
+def check_reconcile(statuses=("",), kind="transactions"):
+    """Raise PolicyError if a write would make something Reconciled and that isn't allowed. One that is Reconciled
+    already may stay so. statuses: the status now of each transaction to be set to Reconciled."""
+    check_on(kind)
+    if not reconcile_allowed() and any(str(s or "").lower() != "reconciled" for s in statuses):
+        raise PolicyError(f"Setting a status to Reconciled is turned off: {ALLOW_RECONCILE} is no ({HOW_TO}). "
+                          "Nothing was changed. The person can reconcile in Buxfer.")

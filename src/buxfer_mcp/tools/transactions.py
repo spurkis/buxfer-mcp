@@ -275,6 +275,8 @@ async def website_set_transaction(a):
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
         await check_policy(txn_accounts(before) | new_accounts)
+        if wanted.get("status") == "reconciled":
+            write_policy.check_reconcile([before.get("status")])
         if not wanted and not new_accounts:
             return "❌ Error: Provide at least one field to change"
         token, action, fields = await apix.get_form("/transaction/edit", {"id": tid})
@@ -296,6 +298,8 @@ async def website_set_transaction(a):
             return "❌ Error: Give account_id or account_name (from_account_id/to_account_id are only for transfers)"
         accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
         await check_policy(accounts)
+        if wanted.get("status") == "reconciled":
+            write_policy.check_reconcile()
         write_policy.check_transaction_tags([((), wanted.get("tags", "").split(","))])
         query = {"accountId": a["from_account_id"] or a["to_account_id"] or account_id,
                  "startDate": wanted.get("date") or datetime.date.today().isoformat()}
@@ -429,6 +433,8 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         else:
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         # Public API fallback: fewer fields
+        if status and status.lower() not in STATUS_CODES:  # or " reconciled" would get past the next check
+            return "❌ Error: status must be cleared, pending or reconciled"
         if memo or url or status.lower() == "reconciled":
             return f"🔒 memo, url and reconciled status need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
         if date:

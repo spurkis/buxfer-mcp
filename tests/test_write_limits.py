@@ -232,7 +232,8 @@ def test_upload_without_a_limit_imports_tags():
 # === settings with a mistake ===
 
 @pytest.mark.parametrize("name", ["BUXFER_WRITE", "BUXFER_WRITE_TAG", "BUXFER_WRITES_ACCOUNTS", "buxfer_write_tags",
-                                  "BUXFER_WRITE_ACCOUNTS "])
+                                  "BUXFER_WRITE_ACCOUNTS ", "BUXFER_ALLOW_DELET", "BUXFER_ALLOW", "buxfer_allow_delete",
+                                  "BUXFER_WRITE_REPEATS"])  # the last: until the server can write repeats
 def test_a_misspelled_setting_stops_every_tool(monkeypatch, name):
     monkeypatch.setenv(name, "a private value")
     for tool, args in (("list_accounts", {}), ("sign_in", {}), ("delete_transactions", {"transaction_ids": "7"})):
@@ -265,8 +266,10 @@ def test_good_settings_and_unset_limits_are_fine(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample")
     monkeypatch.setenv("BUXFER_REQUEST_DELAY", "1")
     assert write_policy.settings_problem() == ""
+    monkeypatch.setenv("BUXFER_ALLOW_DELETE", "no")
+    assert write_policy.settings_problem() == ""
     for name in write_policy.SETTINGS:
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
     assert write_policy.settings_problem() == ""
 
 

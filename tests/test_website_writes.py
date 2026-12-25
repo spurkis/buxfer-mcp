@@ -34,12 +34,21 @@ def test_policy_defaults_to_writes_off():
 
 
 def test_policy_needs_on(policy):
-    policy("yes", "all")
-    with pytest.raises(write_policy.PolicyError, match="BUXFER_WRITES has 'yes'"):
+    policy("maybe", "all")
+    with pytest.raises(write_policy.PolicyError, match="BUXFER_WRITES has 'maybe'"):
         write_policy.check({"1"})
-    policy("off", "all")
-    with pytest.raises(write_policy.PolicyError, match="writes are off"):
-        write_policy.check({"1"})
+    for value in ("off", "no", " False "):
+        policy(value, "all")
+        with pytest.raises(write_policy.PolicyError, match="writes are off"):
+            write_policy.check({"1"})
+    for value in ("on", "yes", " TRUE ", "all"):
+        policy(value, "all")
+        write_policy.check({"1"}, kind="rules")
+    for value in ("no, transactions", "off, on", "yes, false"):  # says both: nothing is allowed
+        policy(value, "all")
+        assert not write_policy.writes_on()
+        with pytest.raises(write_policy.PolicyError, match="both no and something else"):
+            write_policy.check({"1"})
 
 
 def test_policy_kinds(policy):

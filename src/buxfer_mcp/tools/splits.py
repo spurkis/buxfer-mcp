@@ -93,6 +93,8 @@ async def website_set_split(tid, pieces):
     top = str(fields["tid"])
     await check_policy(await split_accounts(fields))
     before = split_rows(fields)
+    if len(pieces) < len(before):  # the pieces left out would be deleted
+        write_policy.check_delete()
     top_type, top_amount = fields["transaction-type"], fields["transaction-amount"]
     if top_type not in SPLIT_TYPE_NAMES or top_type.startswith("6:"):
         return answer("❌ Error: this server can only split expenses, income and refunds", [f"Type: {type_name(top_type)}"])
@@ -201,6 +203,7 @@ async def website_delete_split(tid):
     before = split_rows(fields)
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
+    write_policy.check_delete()  # the pieces are transactions of their own
     await check_policy(await split_accounts(fields))
     # The transaction comes back with its own tags; what's only on the pieces is lost
     own = {t.strip().lower() for t in fields["tags"].split(",")}

@@ -29,6 +29,7 @@ async def confirm_bulk(ctx, lines, verb="Delete"):
                                       ConfirmDelete if verb == "Delete" else ConfirmChange)
 
 async def website_delete_transactions(ids, ctx):
+    write_policy.check_delete()
     found, problems = [], []
     for tid in ids:
         try:
@@ -218,6 +219,8 @@ async def website_bulk_edit(ids, a, ctx):
         accounts |= txn_accounts(t)
     await check_policy(accounts)
     write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
+    if wanted.get("status") == "reconciled":
+        write_policy.check_reconcile([t.get("status") for t in found])
 
     lines = [delete_line(t) for t in found]
     note = ""
