@@ -7,6 +7,7 @@ import sys
 from .. import apix, audit, credentials, files, listing, print_pdf
 from ..app import READ_ONLY, SAVES_FILE, logger, tool
 from ..formatting import Problem, answer, bare, failure, fmt_amount, quote, word
+from ..safe_html import safe_page
 from ..website import with_source
 
 PRINT_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "print_pdf.py")
@@ -27,11 +28,19 @@ def period(text):
         return "-"
     return f"{days[0]} to {days[1]}" if len(days) == 2 and all(days) else quote(text)
 
+PAYMENT_METHODS = {  # what Buxfer may write, in lower case, and what we show
+    "credit card": "Credit Card", "debit card": "Debit Card", "visa": "Visa", "mastercard": "Mastercard",
+    "american express": "American Express", "amex": "American Express", "paypal": "PayPal", "apple pay": "Apple Pay",
+    "google pay": "Google Pay", "bank transfer": "Bank Transfer", "check": "Check", "cheque": "Cheque"}
+
 def method(text):
-    """The type of a payment method. Parts with a digit, * or @, such as a card's last digits or an address, are
-    left out."""
-    kind = re.sub(r"\S*[\d*\u2022@]\S*", " ", text)
-    return quote(" ".join(kind.split())) if kind.strip() else "-"
+    """The type of a payment method, if we know it. Anything else could be a name, an address or a card's digits."""
+    if not text:
+        return "-"
+    for known, shown in PAYMENT_METHODS.items():
+        if re.search(rf"\b{known}\b", text, re.I):
+            return shown
+    return "other (not shown)"
 
 def amount(text):
     m = re.fullmatch(r"(\D*?)\s*(-?\d[\d,]*(?:\.\d+)?)", text, re.ASCII)
@@ -61,11 +70,14 @@ async def list_membership_payments(start: int = 1) -> str:
     dates = [(k, v) for k, v in fields.items() if k in ("renews on", "expires on", "ends on") and v]
     lines += [f"{k.capitalize()}: {when(v)}" for k, v in dates] or ["Renews on: not shown by Buxfer"]
     lines.append(f"Payment method: {method(fields.get('payment method', ''))}")
+    table = payments is not None
+    payments = payments or []
     rows = listing.Rows(listing.MAX_ANSWER - listing.RESERVED)
     for at, p in enumerate(payments, 1):
         if at >= start and not rows.add(at, p, payment_row(p)):
             break
-    head = f"🧾 **Buxfer Membership** ({len(payments)} payments and refunds)"
+    head = f"🧾 **Buxfer Membership** " + (f"({len(payments)} payments and refunds)" if table else
+                                      "(Buxfer's page shows no payments table)")
     if len(rows.items) < len(payments):
         head += f", {len(rows.items)} shown"
     if rows.next:
@@ -96,14 +108,14 @@ async def to_pdf(html):
 
 @tool(name="download_membership_invoice", title="Download a Buxfer membership invoice", annotations=SAVES_FILE)
 async def download_membership_invoice(invoice_id: str, save_to: str = "") -> str:
-    """Save one invoice for the person's own Buxfer membership as a PDF on the computer the server runs on. invoice_id: from list_membership_payments. save_to: an existing folder, or a full path with a file name that ends in .pdf (or .html, for Buxfer's web page as it is); ~ is fine; left out, the Downloads folder. It never overwrites: a name that's taken gets a number. Without a browser to print with, it saves the web page as .html and says so. The answer gives the full path. The invoice's contents, such as the billing name and address, are only in the file. Changes nothing in Buxfer."""
+    """Save one invoice for the person's own Buxfer membership as a PDF on the computer the server runs on. invoice_id: from list_membership_payments. save_to: an existing folder, or a full path with a file name that ends in .pdf (or .html, for Buxfer's web page without its scripts, forms and links); ~ is fine; left out, the Downloads folder. It never overwrites: a name that's taken gets a number. Without a browser to print with, it saves the web page as .html and says so. The answer gives the full path. The invoice's contents, such as the billing name and address, are only in the file. Changes nothing in Buxfer."""
     try:
         invoice_id = invoice_id.strip()
         if not re.fullmatch(INVOICE_ID, invoice_id):
             raise Problem("invoice_id must be an invoice id from list_membership_payments")
         path = files.target(save_to, f"buxfer-invoice-{invoice_id}.pdf", ENDINGS)
         logger.info("Downloading a membership invoice")
-        html = await apix.fetch_invoice(invoice_id)
+        html = safe_page(await apix.fetch_invoice(invoice_id), f"Buxfer invoice {invoice_id}")
         data, note = html.encode("utf-8", "replace"), ""
         if path.lower().endswith(".pdf"):
             pdf = await to_pdf(html)

@@ -628,7 +628,8 @@ class _MembershipParser(HTMLParser):
 
 async def fetch_membership():
     """The person's membership: ({label in lower case: value}, payments). A payment is a dict with the keys in
-    PAYMENT_COLUMNS, as text, and invoice, the id in its link ("" without one)."""
+    PAYMENT_COLUMNS, as text, and invoice, the id in its link ("" without one). payments is None when the page has
+    no payments table."""
     body = await _site_request("GET", "/settings", {"type": "membership"})
     html = body.get("html") if isinstance(body.get("html"), str) else ""
     p = _MembershipParser()
@@ -646,7 +647,7 @@ async def fetch_membership():
     if not p.has_table:
         if "/membership/invoice" in html:
             raise changed
-        return fields, []
+        return fields, None
     heading = [c.lower() for c in p.rows[0]["cells"]] if p.rows else []
     if any(heading.count(c) != 1 for c in PAYMENT_COLUMNS):
         raise changed

@@ -64,6 +64,9 @@ MAC, WIN = {"system": "darwin", "home": "/Users/sam"}, {"system": "win32"}
     ("/Users/sam/Library/CloudStorage/.x/a.pdf", MAC, False), ("/Users/sam/a:b.pdf", MAC, True),
     ("C:\\Users\\sam\\AppData\\Local\\a.pdf", WIN, False), ("C:/Users/sam/appdata./a.pdf", WIN, False),
     ("C:\\a\\notes.txt:x.pdf", WIN, False), ("C:\\a\\NUL.pdf", WIN, False), ("C:\\a\\com1 .pdf", WIN, False),
+    ("\\??\\UNC\\server\\share\\x.pdf", WIN, False),
+    ("/??/UNC/server/share/x.pdf", WIN, False), ("\\Device\\Mup\\server\\x.pdf", WIN, False), ("\\a\\x.pdf", WIN, False),
+    ("C:x.pdf", WIN, False), ("C:\\a\\?\\x.pdf", WIN, False), ("~\\Documents\\x.pdf", WIN, True),
     ("C:\\a\\.b\\x.pdf", WIN, False), ("C:\\a\\Null.pdf", WIN, True), ("C:\\a\\b (2).pdf", WIN, True)])
 def test_rules_of_each_system(path, rules, ok):
     assert (files.why_not(path, **rules) == "") is ok

@@ -34,8 +34,11 @@ def why_not(path, system=sys.platform, home=""):
     windows = system == "win32"
     if re.match(r"[\\/]{2}", path):
         return "The path is a network address, and files are only saved on this computer"
-    if re.search(r"[\x00-\x1f]", path):
+    if re.search(r'[\x00-\x1f?*<>|"]' if windows else r"[\x00-\x1f]", path):
         return "The path has a character that isn't allowed"
+    if windows and not re.match(r"~|[A-Za-z]:[\\/]", path):
+        # Others can reach a network or a device with a single slash, such as \??\UNC\server and \Device\Mup
+        return "Give a full path that starts with a drive letter (one that starts with ~ is fine)"
 
     def split(text):
         parts = [p.lower() for p in re.split(r"[\\/]" if windows else "/", text) if p and p != "."]

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 from unittest.mock import AsyncMock, patch
@@ -74,19 +75,22 @@ def test_plan_and_payments():
     sent = []
     text, is_error = show(page(row(), REFUND), sent)
     assert not is_error
-    for line in ('Plan: PRO', "Renews on: 2027-01-05", 'Payment method: "Credit Card"',
-                 '901 | 2026-01-05 | Payment | 10.00 ABC | PRO | 2026-01-05 to 2027-01-05 | "Credit Card"',
-                 '- | 2026-02-01 | Refund | 2.50 ABC | - | - | "Credit Card"'):
+    for line in ('Plan: PRO', "Renews on: 2027-01-05", 'Payment method: Credit Card',
+                 '901 | 2026-01-05 | Payment | 10.00 ABC | PRO | 2026-01-05 to 2027-01-05 | Credit Card',
+                 '- | 2026-02-01 | Refund | 2.50 ABC | - | - | Credit Card'):
         assert line in text.splitlines(), text
     assert "(2 payments and refunds)" in text and "Source: Buxfer website" in text
     assert not any(w in text for w in ("Change", "Cancel", "Update", "gift", "settings"))
     assert [(r.method, r.url.path) for r in sent] == [("GET", "/settings")]
 
 
-def test_only_the_type_of_a_payment_method_is_shown():
-    text, _ = show(page(row(method="Visa ****4242"), method="PayPal sample@example.com"))
-    assert 'Payment method: "PayPal"' in text and '| "Visa"' in text
-    assert "4242" not in text and "example.com" not in text
+@pytest.mark.parametrize("text, shown", [
+    ("PayPal sample@example.com", "PayPal"), ("PayPal (Sam Sample)", "PayPal"), ("Sam Sample VISA ****4242", "Visa"),
+    ("Sam Sample", "other (not shown)"), ("", "-")])
+def test_only_a_known_type_of_payment_method_is_shown(text, shown):
+    answer, _ = show(page(row(method=text), method=text))
+    assert f"Payment method: {shown}" in answer.splitlines() and f"| {shown}\n" in answer
+    assert not any(w in answer for w in ("4242", "Sam", "example.com"))
 
 
 def test_a_date_without_its_year_is_shown_as_it_came():
@@ -96,7 +100,8 @@ def test_a_date_without_its_year_is_shown_as_it_came():
 
 def test_a_plan_without_payments():
     text, is_error = show(page(plan="FREE", renews="", method="", table=False))
-    assert not is_error and "Plan: FREE" in text and "Renews on: not shown" in text and "(0 payments" in text
+    assert not is_error and "Plan: FREE" in text and "Renews on: not shown" in text
+    assert "shows no payments table" in text and "0 payments" not in text
 
 
 @pytest.mark.parametrize("html", [
@@ -146,12 +151,27 @@ def test_a_second_download_keeps_the_first(tmp_path):
 def test_without_a_browser_it_saves_the_web_page_and_says_so(tmp_path):
     text, is_error = download(save_to=str(tmp_path / "Mine.pdf"), pdf=None)
     assert not is_error and "no browser" in text and "as HTML" in text
-    assert [p.name for p in tmp_path.iterdir()] == ["Mine.html"] and (tmp_path / "Mine.html").read_text() == INVOICE
+    assert [p.name for p in tmp_path.iterdir()] == ["Mine.html"]
+    assert "Sample Person" in (tmp_path / "Mine.html").read_text("utf-8")
 
 
 def test_html_can_be_asked_for(tmp_path):
     text, _ = download(save_to=str(tmp_path / "a.html"))
-    assert (tmp_path / "a.html").read_text() == INVOICE and "no browser" not in text
+    assert "Sample Person" in (tmp_path / "a.html").read_text("utf-8") and "no browser" not in text
+
+
+def test_a_saved_page_runs_and_loads_nothing_and_has_no_token(tmp_path):
+    bad = ('<script>planted</script><form action="/planted"><input type="hidden" name="authToken" value="planted">'
+           '<textarea>planted</textarea><p>Zo\u00eb &lt;b&gt;</p></form><div onclick="planted" class="a">x</div><!-- planted -->'
+           '<a href="https://example.com/planted">Site</a><img src="https://example.com/planted.png">'
+           '<link rel="stylesheet" href="/planted.css"><meta http-equiv="refresh" content="0;url=/planted">'
+           '<object data="/planted">planted</object><style>.a{color:red}</style>')
+    html = INVOICE.replace("</body>", bad + "</body>")
+    download(lambda r: httpx.Response(200, html=html), save_to=str(tmp_path / "a.html"))
+    saved = (tmp_path / "a.html").read_text("utf-8")
+    assert "planted" not in saved and "<form" not in saved and "<a" not in saved and "refresh" not in saved
+    assert '<meta charset="utf-8">' in saved and "default-src 'none'" in saved
+    assert "<p>Zo\u00eb &lt;b&gt;</p>" in saved and '<div class="a">x</div>' in saved and ".a{color:red}" in saved and "Site" in saved
 
 
 @pytest.mark.parametrize("args", [{"save_to": "relative"}, {"save_to": "//server/share"}, {"save_to": "/tmp/a.sh"},
@@ -213,10 +233,20 @@ def test_no_browser_is_not_an_error(tmp_path):
         assert print_pdf.print_page(None, "page") is None
 
 
-def test_the_page_is_printed_without_scripts_or_network():
-    """With a real browser, where there is one."""
-    html = '<p>Sample</p><img src="http://127.0.0.1:9/x.png"><script>while (true) {}</script>'
-    r = subprocess.run([sys.executable, membership.PRINT_SCRIPT], input=html.encode(), capture_output=True, timeout=90)
-    if r.returncode == print_pdf.NO_BROWSER:
-        pytest.skip("no browser here")
-    assert r.returncode == 0 and r.stdout.startswith(b"%PDF-") and not r.stderr
+@pytest.mark.parametrize("tag, prints", [
+    ('<link rel="stylesheet" href="URL"><img src="URL"><iframe src="URL"></iframe>', True),
+    ('<object data="URL"></object>', True), ('<embed src="URL">', True),
+    ('<script>fetch("URL"); while (true) {}</script>', True),
+    ('<meta http-equiv="refresh" content="0;url=URL">', False)])  # leaving the page may stop the printing
+def test_printing_opens_no_connection(tag, prints):
+    """With a real browser, where there is one. The page goes in as it is, without safe_html's cleaning."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(0.3)
+        html = "<p>Sample</p>" + tag.replace("URL", f"http://127.0.0.1:{server.getsockname()[1]}/x")
+        r = subprocess.run([sys.executable, membership.PRINT_SCRIPT], input=html.encode(), capture_output=True, timeout=90)
+        if r.returncode == print_pdf.NO_BROWSER:
+            pytest.skip("no browser here")
+        if prints:
+            assert r.returncode == 0 and r.stdout.startswith(b"%PDF-") and not r.stderr
+        with pytest.raises(TimeoutError):  # a connection made earlier would be waiting
+            server.accept()

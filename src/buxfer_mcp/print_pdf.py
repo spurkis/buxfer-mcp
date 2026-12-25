@@ -15,12 +15,15 @@ from buxfer_mcp import login
 NO_BROWSER = 3
 FAILED = 4
 MARGIN = "15mm"
+# A proxy that isn't there, for every address: `offline` and `route` don't stop <object>, <embed> and refreshes from
+# opening a connection
+NO_NETWORK = ("--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>")
 
 
 def print_page(p, html):
     """The PDF's bytes, or None when no browser opens."""
     try:
-        browser, _, _ = login.launch(p, headless=True)
+        browser, _, _ = login.launch(p, headless=True, args=NO_NETWORK)
     except Exception:
         return None
     try:
