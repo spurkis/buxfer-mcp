@@ -96,7 +96,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Status filtering (pending/cleared/reconciled)
 - Only transfers show as `From --> To`; expenses show as negative
 - Buxfer leaves future transactions out unless the query has `keywords`; a list or count says so, unless it ends today or earlier
-- `raw=true` returns Buxfer's JSON, always one object, values whole, with a `notice` that it's data, `next_start` and `notes`; invisible characters are `\u` escapes
+- `raw=true` returns Buxfer's JSON, always one object, values whole, with a `notice` that it's data, `next_start`, `cut_for_size` and `notes`; invisible characters are `\u` escapes
 - Memo, currency, split and attachment flags come from the website only; the public API doesn't have them
 
 **Filter Combinations**:

@@ -206,6 +206,7 @@ def test_an_upload_that_reconciles_is_reported(setting, value, more, warned):
     out = site.call(account_id="11", content=upload.OFX, file_name="s.ofx")
     assert out.startswith("⚠️" if warned else "✅") and (f"{more} more Reconciled" in out) == warned
     assert site.counted == (2 if value else 0)
+    assert ("check for new Reconciled ones" in out) == (value == "no")  # which can't see future rows either
     site = UploadSite(more, csv=True)
     out = site.call(account_id="11", content=upload.CSV, file_name="s.csv", csv_columns="date,description,amount",
                     date_format="YYYY/MM/DD")
