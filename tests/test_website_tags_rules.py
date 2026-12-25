@@ -313,7 +313,7 @@ def test_a_transfer_account_needs_the_type_set_to_transfer(types):
     assert out.startswith("❌") and "type_edit with the value transfer" in out and site.posts == []
 
 
-@pytest.mark.parametrize("name", ["Sample Account", "sample  ACCOUNT "])
+@pytest.mark.parametrize("name", ["Sample Account", "sample  ACCOUNT ", "Sámple Account", "Ｓample Acc\u200bount"])
 @pytest.mark.parametrize("value", ["11", "Sample Account"])
 @pytest.mark.parametrize("limit", ["11", "all"])
 def test_a_transfer_account_whose_name_is_shared_is_refused(monkeypatch, name, value, limit):
@@ -336,7 +336,17 @@ def test_a_transfer_account_that_reads_back_as_another_is_a_warning():
     site = Site()
     site.transfer_account = lambda name, sets: {"id": 14, "name": name}
     out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value="11")], apply_to_past=True)
+    assert f"asked for: {SOURCE} 11\n" in out and f"saved: {SOURCE} 14\n" in out and "Rules page" in out
     assert out.startswith("⚠️ Saved, but the rule's transfer source") and "applied to past" in out and len(site.posts) == 1
+
+
+def test_a_swapped_source_and_destination_is_a_warning():
+    site = Site()
+    swapped = {"Sample Account": {"id": 12, "name": "Live Account"}, "Live Account": {"id": 11, "name": "Sample Account"}}
+    site.transfer_account = lambda name, sets: swapped[name]
+    out = site.call(tools.rules.save_rule, FROM_11, [TRANSFER, RA(action=SOURCE, value="11"), RA(action=DESTINATION, value="12")])
+    assert out.startswith("⚠️ Saved, but the rule's transfer source")
+    assert f"asked for: {DESTINATION} 12, {SOURCE} 11\n" in out and f"saved: {DESTINATION} 11, {SOURCE} 12\n" in out
 
 
 def test_delete_rules(monkeypatch):
