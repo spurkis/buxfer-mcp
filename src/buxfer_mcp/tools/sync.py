@@ -14,8 +14,8 @@ UNRESOLVED = 600       # seconds that a start which hasn't shown blocks the next
 
 clock = time.monotonic  # tests replace it
 
-# A start that was sent and hasn't shown in the progress: (when, the syncEventIds from before it), or None.
-# The sync may only be slow to show, so another start could make it two.
+# A start that was sent, until the progress shows its sync for certain: (when, the syncEventIds from before it), or
+# None. The sync may only be slow to show, so another start could make it two.
 _unresolved = None
 
 LATER = "It takes minutes: use check_sync in a few minutes, not again and again."
@@ -30,7 +30,8 @@ def counts(p):
 
 
 def is_new(p, before):
-    """Whether the progress shows a sync that wasn't there before: running, or over already with new event ids."""
+    """Whether the progress shows for certain a sync that wasn't there before: running, or over with new event ids. One
+    that is over may have no ids (seen live when nothing was downloaded), and then it looks like the one before it."""
     return p.status == apix.SYNC_RUNNING or (p.status != apix.SYNC_INACTIVE and bool(p.events - before))
 
 
@@ -88,7 +89,7 @@ def check_unresolved(p):
     if left <= 0 or is_new(p, before):
         _unresolved = None
         return
-    raise Problem("A sync was asked for a few minutes ago without a clear result, and Buxfer doesn't show it yet, so "
+    raise Problem("A sync was asked for a few minutes ago, and Buxfer doesn't show for certain what became of it, so "
                   "another could make it two. Nothing was started. Use check_sync, or tell the person to look in Buxfer. "
                   f"A new one can be started in {math.ceil(left / 60)} min")
 
@@ -126,9 +127,11 @@ async def start():
     before = p.events
     _unresolved = (clock(), before)
     audit.write(accounts=len(accounts))
-    trouble, rows = "", []
+    trouble, rows, begun, replied = "", [], False, True
     try:
-        await apix.start_sync(token)
+        first = await apix.start_sync(token)
+        # None was running just before, so this is the new one
+        begun = bool(first) and first.status == apix.SYNC_RUNNING
     except apix.UnsureError as e:
         trouble, rows = explain(e)
     except (apix.BuxferError, pacing.BusyError):  # refused, or never sent
@@ -136,7 +139,7 @@ async def start():
         raise
     if not trouble:
         try:
-            await apix.continue_sync(token)
+            replied = await apix.continue_sync(token)
         except Exception as e:  # the start was accepted, so this is never a plain failure
             text, rows = explain(e)
             trouble = f"Buxfer accepted the start, but its second step (continue) didn't go through clearly: {text}"
@@ -144,6 +147,8 @@ async def start():
     p, shows, error = await look(before)
     if shows:
         _unresolved = None
+    elif begun and not error and p.status in (apix.SYNC_COMPLETED, apix.SYNC_CANCELLED):
+        shows = True  # begun by Buxfer's own reply, and none runs now. The block stays, in case the progress is late
     notes = []
     if shows and not write_policy.all_accounts_allowed() and p.total > len(accounts):
         notes.append(f"⚠️ Buxfer counts {p.total} accounts in this sync, but only {len(accounts)} were checked against "
@@ -152,9 +157,11 @@ async def start():
     if shows and not trouble and not notes:
         audit.done()
         if not running:
-            return answer(f"✅ The sync was started, and is over already: {counts(p)}", (),
-                          "check_sync lists the accounts that need the person.")
-        return answer(f"✅ The sync has started: {counts(p)}", (), LATER, STALLED)
+            return answer(f"✅ The sync was started, and Buxfer shows none running now: {counts(p)}", (),
+                          "It may be over already. check_sync lists the accounts that need the person.")
+        slow = "" if replied else ("Buxfer hasn't answered the second step yet. It was seen to do that while it syncs. "
+                                   "check_sync shows whether the counts move.")
+        return answer(f"✅ The sync has started: {counts(p)}", (), slow, LATER, STALLED)
     audit.done(matches=False)
     if shows:
         state = f"Buxfer shows {'a sync running' if running else 'a new sync that is over'}: {counts(p)}"
@@ -164,7 +171,8 @@ async def start():
         state = f"Buxfer's sync progress couldn't be read afterwards: {text}"
     else:
         state = "Buxfer's progress doesn't show a new sync yet."
-    head = "The sync may or may not have started." if trouble or not shows else "The sync has started."
+    head = ("The sync was started, but may not go on." if begun and trouble else
+            "The sync may or may not have started." if trouble or not shows else "The sync has started.")
     return answer("⚠️ " + " ".join(t for t in (head, trouble, state) if t), rows, *notes,
                   f"Don't start it again. {LATER}", STALLED if running else "")
 
@@ -184,7 +192,7 @@ async def reading(work):
 
 @tool(name="sync_accounts", title="Sync accounts", annotations=WRITE)
 async def sync_accounts() -> str:
-    """Start Buxfer's Sync All, which fetches new transactions from the banks for every linked account, real ones included; none can be left out. Call it only when the person asks for a sync, and only once: each sync signs in to their banks. It returns at once, while the sync takes minutes; use check_sync later for progress. It can't be undone, and Buxfer never matches the two sides of a transfer, so it can bring in duplicates. After a ⚠️ don't call it again. Needs `sync` in BUXFER_WRITES and, if BUXFER_WRITE_ACCOUNTS is set, every account that can sync in it."""
+    """Start Buxfer's Sync All, which fetches new transactions from the banks for every linked account, real ones included; none can be left out. Call it only when the person asks for a sync, and only once: each sync signs in to their banks. It returns within a minute, while the sync takes minutes; use check_sync later for progress. It can't be undone, and Buxfer never matches the two sides of a transfer, so it can bring in duplicates. After a ⚠️ don't call it again. Needs `sync` in BUXFER_WRITES and, if BUXFER_WRITE_ACCOUNTS is set, every account that can sync in it."""
     async def work():
         async with writes.SAVING:
             return await start()
@@ -241,8 +249,8 @@ async def progress():
     else:
         notes.append("list_transactions shows what came in.")
         if _unresolved and clock() - _unresolved[0] < UNRESOLVED and not is_new(p, _unresolved[1]):
-            notes.append("⚠️ A sync was asked for a few minutes ago without a clear result, and doesn't show here yet: this "
-                         "is the one before it.")
+            notes.append("⚠️ A sync was asked for a few minutes ago, and Buxfer doesn't show for certain what became of it: "
+                         "this may be the one before it.")
     return answer(f"{HEADS[p.status]}: {counts(p)}", rows, *notes)
 
 
