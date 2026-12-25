@@ -4,9 +4,12 @@ import inspect
 import logging
 import os
 import sys
+import typing
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
+from pydantic import BaseModel, ValidationError
 
 from . import audit, pacing, write_policy
 from .formatting import word
@@ -61,14 +64,42 @@ def refuse_unknown(name, arguments):
         lines.append(f"not known: {', '.join(made_up)}. It takes: {', '.join(known) or 'no arguments'}")
     return f"❌ Error: {name} was called with arguments it doesn't take, so nothing was done: {'; '.join(lines)}."
 
+OBJECTS = {}  # tool name -> {argument holding a list of objects: the keys each object takes}
+
+def refusal_of(text):
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+def refuse_invalid(name, error):
+    """Why arguments don't fit the tool's schema, in our words. It never repeats a value: that may be text the
+    model copied from Buxfer."""
+    lines = []
+    for e in error.errors(include_url=False, include_input=False, include_context=False):
+        argument, *path = e["loc"] or ("arguments",)
+        where = f"`{argument}`"
+        if path and isinstance(path[0], int):
+            where += f" item {path.pop(0) + 1}"
+        takes = OBJECTS.get(name, {}).get(argument)
+        if e["type"] == "extra_forbidden" and takes:
+            lines.append(f"{where}: {word(str(path[-1]))} isn't a key it takes (it takes: {', '.join(takes)})")
+        else:
+            if path:
+                where += " " + ".".join(f"`{p}`" for p in path)
+            lines.append(f"{where}: {e['msg'].removeprefix('Value error, ')}")
+    return f"❌ Error: {name} was called with arguments it can't take, so nothing was done: {'; '.join(lines)}."
+
 class Server(MCPServer):
     async def call_tool(self, name, arguments, context=None):
         # Said here rather than by not starting: apps show a server that won't start only as an error in their log
         problem = write_policy.settings_problem()
         refusal = f"❌ Error: {problem}" if problem else refuse_unknown(name, arguments)
         if refusal:
-            return CallToolResult(content=[TextContent(type="text", text=refusal)], is_error=True)
-        return await super().call_tool(name, arguments, context)
+            return refusal_of(refusal)
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as e:
+            if not isinstance(e.__cause__, ValidationError):
+                raise
+            return refusal_of(refuse_invalid(name, e.__cause__))
 
 mcp = Server(
     "buxfer",
@@ -109,6 +140,11 @@ def tool(name, title, annotations, removed=None):
                 # Returned, not raised as ToolError: the SDK would add a prefix and log the text
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
             return text
+        for p in inspect.signature(fn).parameters.values():
+            if typing.get_origin(p.annotation) is list:
+                item = typing.get_args(p.annotation)[0]
+                if isinstance(item, type) and issubclass(item, BaseModel):
+                    OBJECTS.setdefault(name, {})[p.name] = list(item.model_fields)
         ARGUMENTS[name] = ([p for p in inspect.signature(fn).parameters if p != "ctx"], removed or {})  # ctx is the SDK's
         mcp.tool(name=name, title=title, annotations=annotations, structured_output=False)(call)
         return fn

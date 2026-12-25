@@ -1,9 +1,10 @@
 """Splits: split_transaction and unsplit_transaction."""
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from .. import apix, audit, credentials, write_policy, writes
+from .. import apix, audit, credentials, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
 from ..formatting import answer, explain, failure, fmt_amount, ident, name_of, quote
+from ..inputs import joined, number_text
 from ..public_api import format_transaction
 from ..website import web_txn, with_source
 from ..writes import check_amount, check_policy, check_tags, parse_ids, txn_accounts
@@ -14,11 +15,11 @@ SPLIT_ROWS = 50   # the split form's rows
 SPLIT_TYPES = {"expense": "3:-", "income": "4:+", "refund": "9:+"}
 SPLIT_TYPE_NAMES = {"3:-": "expense", "4:+": "income", "9:+": "refund", "6:-": "transfer out", "6:+": "transfer in"}
 
-class SplitPiece(BaseModel):
-    amount: str = Field(description="More than 0; the type sets the direction")
+class SplitPiece(inputs.Strict):
+    amount: inputs.Number = Field(description="More than 0; the type sets the direction")
     description: str = Field(default="", description="Defaults to the transaction's description")
-    tags: str = Field(default="", description="Comma-separated full names of existing tags")
-    transaction_type: str = Field(default="", description="expense, income or refund; defaults to the transaction's type")
+    tags: inputs.Names = Field(default=[], description="Full names of existing tags")
+    transaction_type: inputs.PieceType = Field(default="", description="expense, income or refund; defaults to the transaction's type")
 
 def signed(type_code, amount):
     return float(amount) * (-1 if type_code.endswith("-") else 1)
@@ -100,14 +101,12 @@ async def website_set_split(tid, pieces):
         return answer("❌ Error: this server can only split expenses, income and refunds", [f"Type: {type_name(top_type)}"])
     rows = []
     for n, p in enumerate(pieces, 1):
-        code = SPLIT_TYPES.get(p.transaction_type.lower()) if p.transaction_type else top_type
-        if not code:
-            return f"❌ Error: piece {n}: transaction_type must be expense, income or refund"
+        code = SPLIT_TYPES[p.transaction_type] if p.transaction_type else top_type
         try:
-            amount = check_amount(p.amount)
+            amount = check_amount(number_text(p.amount))
         except ValueError as e:
             return failure(e, f"❌ Error: piece {n}:")
-        tags = await check_tags(p.tags) if p.tags else ""
+        tags = await check_tags(joined(p.tags)) if p.tags else ""
         rows.append((code, amount, p.description or fields["description"], tags))
     total = sum(signed(c, a) for c, a, _, _ in rows)
     want = signed(top_type, top_amount)
@@ -172,7 +171,7 @@ async def website_set_split(tid, pieces):
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (comma-separated full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
+    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (a list of full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
     logger.info(f"Splitting transaction {transaction_id}")
     try:
         tid = parse_ids(transaction_id)

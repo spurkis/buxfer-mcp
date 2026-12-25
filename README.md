@@ -205,6 +205,8 @@ Then restart Claude Desktop.
 
 Each transaction is now on one line, and every tool refuses arguments it doesn't know.
 
+**Typed arguments (December 2026).** Numbers, lists and fixed choices are now typed in each tool's schema, and a value that doesn't fit is refused, as is an unknown key in a split piece, rule filter or rule action. Comma-separated strings are still taken where a list is expected. Two things are stricter: `save_transaction` takes only `expense`, `income`, `refund` or `transfer` as `transaction_type` (before, the public API fallback passed any type on), and `list_transactions` refuses a type that Buxfer's API help doesn't list.
+
 ## Usage
 
 Once installed, you can interact with your Buxfer data using natural language in Claude.

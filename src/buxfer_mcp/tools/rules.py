@@ -4,11 +4,12 @@ import re
 import unicodedata
 
 from mcp.server.mcpserver import Context
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from .. import apix, audit, credentials, listing, write_policy, writes
+from .. import apix, audit, credentials, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, quote, word
+from ..inputs import joined
 from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
 from ..writes import DELETE_MAX, STATUS_NAMES, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
 
@@ -64,13 +65,13 @@ RULE_ACTIONS = ("tag_add", "description_edit", "description_remove", "type_edit"
                 *TRANSFER_ACTIONS)
 EQUALITY = {"=": "equal", "equal": "equal", "is": "equal", "!=": "not_equal", "not_equal": "not_equal", "is not": "not_equal"}
 
-class RuleFilter(BaseModel):
-    field: str = Field(description="description, amount, date, account or transaction_type")
-    match: str = Field(default="", description="description: any, phrase, exact, starts_with or wildcard; amount/date: =, >, >=, < or <=; account/transaction_type: = or !=")
+class RuleFilter(inputs.Strict):
+    field: inputs.RuleField = Field(description="description, amount, date, account or transaction_type")
+    match: inputs.RuleMatch = Field(default="", description="description: any, phrase, exact, starts_with or wildcard; amount/date: =, >, >=, < or <=; account/transaction_type: = or !=")
     value: str = Field(description="The text, amount, date (YYYY-MM-DD), account name or id, or type")
 
-class RuleAction(BaseModel):
-    action: str = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (these two also need a type_edit to transfer)")
+class RuleAction(inputs.Strict):
+    action: inputs.RuleActionKind = Field(description="tag_add, description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (these two also need a type_edit to transfer)")
     value: str = Field(default="", description="Full tag names (comma-separated) for tag_add; the words to remove for description_remove; the new text, type, status, or account name or id for the others")
 
 def field_choices(options, field):
@@ -329,11 +330,11 @@ async def website_delete_rules(ids, ctx):
     return note + answer(done, lines)
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
-async def delete_rules(rule_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer rules by id (comma-separated, up to 50; ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account, and any transfer source or destination must be allowed too). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
+async def delete_rules(rule_ids: inputs.Names, ctx: Context = None) -> str:
+    """Delete Buxfer rules by id (a list of up to 50 ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account, and any transfer source or destination must be allowed too). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting rules")
     try:
-        ids = split_refs(rule_ids)
+        ids = split_refs(joined(rule_ids))
         bad = [i for i in ids if not i.isdigit()]
         if bad or not ids:
             return f"❌ Error: Give rule ids (numbers from list_rules){': ' + repr(bad[0]) if bad else ''}"

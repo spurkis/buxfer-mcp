@@ -9,6 +9,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install -e .`) do the same.
 - `server.py`: `main()`; importing `tools/` registers every tool
 - `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log. The server refuses arguments a tool doesn't take; when you remove one, name it in `@tool(removed={...})` with what to use instead
+- `inputs.py`: the argument types. Give a number, list or fixed choice one of its types, never a plain `str`, and derive an object inside an argument from `Strict`; a tool turns lists and numbers back into text with `joined` and `number_text`. See docs/design.md, Refuse arguments that don't fit
 - `listing.py`: long lists. Any list that can grow goes through `transactions` or `whole` there, which cut it to `MAX_ANSWER` characters and give the next `start`
 - `audit.py`: the log of writes. A write tool calls `audit.write(ids, fields, before=...)` just before sending and `audit.done(...)` after reading back; values passed as `before`/`after` are kept only with `BUXFER_AUDIT_LOG_VALUES=on`, so never put them in other arguments
 - `tools/`: one module per kind of Buxfer data: `accounts`, `tags`, `budgets`, `repeats`, `transactions` (list, count and save), `bulk` (delete and bulk edit), `splits`, `upload`, `rules`, `sign_in`. `tools/__init__.py` sets the order apps list them in
@@ -59,7 +60,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 
 **Validation**:
 - Requires: description, amount, account identifier (transfers: either that, or both `from_account_id` and `to_account_id`)
-- Amount can be string (API handles conversion)
+- Amount is a number (`inputs.OptionalNumber`); a string with a number, commas included, is taken too
 - Date format: YYYY-MM-DD
 - Status: cleared, pending or reconciled (reconciled, `memo` and `url` need the website)
 - Tags must already exist; amount more than 0; date 1980 to 2999; memo up to 1,000 characters

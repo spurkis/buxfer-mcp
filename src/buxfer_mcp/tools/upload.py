@@ -2,9 +2,10 @@
 import os
 import re
 
-from .. import apix, audit, credentials, write_policy, writes
+from .. import apix, audit, credentials, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
 from ..formatting import Problem, answer, failure, quote, word
+from ..inputs import joined
 from ..website import find_by_name, with_source
 from ..writes import check_policy
 
@@ -140,7 +141,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                 suggested.append(date_format_hint(body.get("html")))
             as_csv = "" if is_csv else "upload_type csv (Buxfer reads this file as a CSV), "
             return answer("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:",
-                          suggested, f"Call again with {as_csv}csv_columns (in column order, e.g. 'date,description,amount,ignore') "
+                          suggested, f"Call again with {as_csv}csv_columns (a list in column order, e.g. ['date', 'description', 'amount', 'ignore']) "
                           "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
         if len(columns) != n_cols:
@@ -177,14 +178,14 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, "ℹ️ The server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again. Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
-async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: str = "auto", csv_columns: str = "", date_format: str = "") -> str:
-    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
+async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: inputs.UploadType = "auto", csv_columns: inputs.Columns = [], date_format: str = "") -> str:
+    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, a list with the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
     logger.info("Uploading a statement")
     try:
         if not credentials.get_session():
             return f"🔒 {apix.SIGN_IN_MESSAGE}"
         return with_source(await website_upload(account_id, account_name, upload_type, file_path, content,
-                                                file_name, csv_columns, date_format), "website")
+                                                file_name, joined(csv_columns), date_format), "website")
     except apix.SessionError as e:
         return failure(e, "🔒")
     except write_policy.PolicyError as e:

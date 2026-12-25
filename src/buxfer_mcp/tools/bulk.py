@@ -4,9 +4,10 @@ import json
 from mcp.server.mcpserver import Context
 from pydantic import BaseModel, Field
 
-from .. import apix, audit, credentials, write_policy, writes
+from .. import apix, audit, credentials, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
+from ..inputs import joined, number_text
 from ..website import web_txn, with_note, with_source
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
 from .transactions import FORM_FIELDS
@@ -90,11 +91,11 @@ async def check_deleted(tid):
     raise apix.BuxferError("Buxfer still shows it after the delete")
 
 @tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
-async def delete_transactions(transaction_ids: str, ctx: Context = None) -> str:
-    """Delete Buxfer transactions by id (comma-separated, up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
+async def delete_transactions(transaction_ids: inputs.Names, ctx: Context = None) -> str:
+    """Delete Buxfer transactions by id (a list of up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Deleting transactions")
     try:
-        ids = parse_ids(transaction_ids)
+        ids = parse_ids(joined(transaction_ids))
         if not ids:
             return "❌ Error: Give at least one transaction id"
         if len(ids) > DELETE_MAX:
@@ -261,13 +262,13 @@ async def website_bulk_edit(ids, a, ctx):
     return note + answer(f"{head} (website):", out, date_note(wanted.get("date")))
 
 @tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
-async def edit_transactions(transaction_ids: str, description: str = "", amount: str = "", date: str = "", status: str = "", memo: str = "", url: str = "", tags_to_add: str = "", tags_to_remove: str = "", ctx: Context = None) -> str:
-    """Change several Buxfer transactions at once (comma-separated ids from list_transactions, up to 50). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove take comma-separated full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow, or if it doesn't allow a tag to add or remove. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
+async def edit_transactions(transaction_ids: inputs.Names, description: str = "", amount: inputs.OptionalNumber = None, date: str = "", status: inputs.Status = "", memo: str = "", url: str = "", tags_to_add: inputs.Names = [], tags_to_remove: inputs.Names = [], ctx: Context = None) -> str:
+    """Change several Buxfer transactions at once (a list of up to 50 ids from list_transactions). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove are lists of full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow, or if it doesn't allow a tag to add or remove. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
     logger.info("Bulk-editing transactions")
-    a = dict(description=description, amount=amount, date=date, status=status, memo=memo, url=url,
-             tags_to_add=tags_to_add, tags_to_remove=tags_to_remove)
+    a = dict(description=description, amount=number_text(amount), date=date, status=status, memo=memo, url=url,
+             tags_to_add=joined(tags_to_add), tags_to_remove=joined(tags_to_remove))
     try:
-        ids = parse_ids(transaction_ids)
+        ids = parse_ids(joined(transaction_ids))
         if not ids:
             return "❌ Error: Give at least one transaction id"
         if len(ids) > BULK_MAX:

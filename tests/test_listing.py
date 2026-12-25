@@ -157,7 +157,7 @@ def test_bad_start_and_limit_are_refused_and_a_large_limit_is_capped():
         text, is_error = site.call(tool, start=0)
         assert is_error and "start must be 1 or more" in text
     text, is_error = site.call("list_transactions", limit="many")
-    assert is_error and "limit must be a whole number" in text and site.requests == []
+    assert is_error and "`limit`: Input should be a valid integer" in text and site.requests == []
     site.call("list_transactions", limit="100000")
     assert len(site.asked) <= 50
 
