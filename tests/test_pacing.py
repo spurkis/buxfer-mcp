@@ -559,6 +559,8 @@ def busy_transport(sent, status=429, wait="300"):
     ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),
     ("delete_rules", {"rule_ids": "7"}), ("sign_in", {}), ("delete_repeat", {"repeat_id": "7", "apply_to": "this_and_future"}),
     ("save_repeat", {"description": "x", "amount": 1, "period": "month", "start_date": "2999-01-01", "account_id": "11"}),
+    ("list_budgets", {"tag": "Test"}), ("delete_budget", {"tag": "Test", "apply_to": "whole_budget"}),
+    ("save_budget", {"tag": "Test", "amount": 1, "period": "month", "account_id": "11"}),
     ("upload_statement", {"account_id": "11", "content": "x", "file_name": "a.ofx"}),
 ])
 @pytest.mark.usefixtures("allow_writes")

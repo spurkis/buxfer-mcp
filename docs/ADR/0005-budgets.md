@@ -14,7 +14,7 @@ A live probe on a test tag, 2026-12-25, settled most of how Buxfer behaves; the 
 - **The form takes its values from the entry, not the date,** and opens for dates that no period starts on.
 - **A budget is a target.** It changes no transaction and no balance, so a wrong one misleads the person but doesn't damage the books. Still, a delete can't be undone.
 
-Not tried, and marked **to confirm** here: what the wizard and `/apix/budgets` say for a tag whose budget has ended or hasn't started, income budgets, periods other than a month or once, a budget for all accounts, and a start other than this month.
+A second probe the same day saw a budget that hasn't started, one that has ended, and income, weekly, fortnightly and yearly ones. Not tried, and marked **to confirm** here: a budget for all accounts.
 
 ## Decision
 
@@ -69,7 +69,7 @@ Without `apply_to` it creates; with it, it changes only the fields given.
 - The server reads the entry list, picks the entry that has the date, and asks for the form with **that entry's `eventId`**.
 - `this_and_future` sends one save or delete for the entry that has the date, and one for each later entry. An entry already as asked isn't sent. The list is read again after each one, as the `eventId` can change.
 - **Last entry first,** so that after a clear refusal part-way the same call can be made again.
-- **Once Buxfer has accepted any of them, the answer is a ⚠️,** never an ❌, however the call ends. It lists the entries done, unclear and not sent. After a clear refusal, or when nothing of the next one was sent, it says that the same call finishes the rest. After an unclear answer, or a list that can't be read between two posts, it says to look with `list_budgets` first.
+- **Once Buxfer has accepted any of them, the answer is never an ❌.** It's a ✅ (🗑️ for a delete) only when every entry was done and read back as asked, and otherwise a ⚠️. After a stop part-way it lists the entries done, unclear and not sent. After a clear refusal, or when nothing of the next one was sent, it says that the same call finishes the rest. After an unclear answer, or a list that can't be read between two posts, it says to look with `list_budgets` first.
 - **At most 12 posts per call,** counting only entries still to be sent. With more, nothing is sent, and the refusal names a later date to begin from.
 - `whole_budget` sends Buxfer's `schedule_all` once, with an entry's `eventId` and date, without which it fails.
 
@@ -96,7 +96,7 @@ Every check passes, for every entry that will be touched, before the first form 
    - The tag's own list, `GET /budget/edit?tagId=`, gives Buxfer's known "no budget" error. A list, or any other answer, refuses. The error is a general one, so it proves little by itself, but a list proves that there is a budget.
    - Buxfer's wizard gives its last step for the tag, not the budget list.
 
-   **Unproven for a budget that has ended or hasn't started:** the probe saw these signs only for a current budget and for none. If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 19 must pass before the create tool is merged.
+   **For a budget that has ended or hasn't started,** `/apix/budgets` has nothing, but the other two signs show it (second probe, 2026-12-25). If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 19 must pass with the real tool before it is merged.
 2. **Never post rollover as the form has it.** `isRolledOver` is always sent, as asked, or else as the entry list shows it. No Rollover column counts as off only when the headers are exactly the other ones we know. An unknown header, or a cell that is neither ticked nor empty, stops the write.
 3. **Check the form.** It must be for that budget, tag, entry and mode, have every field we expect, and show the amount that the list has for the entry, or the write stops.
 4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected, as for an account that was closed, isn't "No account": the write stops, or changing the amount could turn the budget into one for all accounts.
@@ -164,7 +164,7 @@ Checks 1 to 11 use a fake Buxfer. The rest are live, on test accounts and a test
 16. **Live.** Turn rollover on from the current period on, and note the amounts carried over in later periods. Then change the amount for a later period only. The website shows it there, the old amount before and after it, and rollover still on in all of them. The carried amounts differ only by what the change explains.
 17. **Live.** Change the amount from the current period on, then the account from a later one on. Every later entry has the new amount, and the account changes only from its date on. Then delete one later period, and from an earlier one on, across the gap. Only the periods before are left. Then create: it's refused. Then delete `whole_budget`: the tag has no budget.
 18. **Live, only with the maintainer's yes,** as the live test rules allow test accounts only: create a budget for all accounts on the test tag, change it to one test account and back, and delete it. Until this has passed, both write tools refuse all accounts and say why.
-19. **Live, before the create tool is merged.** Create a weekly budget and delete it from next week on. Once its last week has passed, read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
+19. **Live, before the create tool is merged.** With Buxfer's own forms, create a monthly budget that started last month and delete it from this month on, so that it has ended (Buxfer accepts a start in the past, the tool doesn't). Read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
 20. **Live.** After every write, all other budgets are the same as in the copy saved before check 12.
 
 ### Live set-up
