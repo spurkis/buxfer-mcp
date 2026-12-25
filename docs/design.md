@@ -110,6 +110,8 @@ Some tools produce files: a membership invoice (8.3) and a transactions download
 2. **The caller chooses where.** The tool takes a folder or file path, agreed between the person and the agent (e.g. a skill's Google Drive folder, `~/Downloads`, a Windows Desktop). With no path it uses the Downloads folder. The answer gives the full path saved, so the agent can move or upload it next.
 3. **Never overwrite.** An existing file with the same name gets a numbered name instead.
 
+The transactions download isn't built yet. Its design, with which paths are refused and how the private data in it is handled, is [ADR 0007](ADR/0007-transaction-download.md).
+
 ## Why do we prefer the website API over public API?
 
 Because the public API only supports a small subset of actions users need. Linking source documents and splitting transactions are key to user’s reconciliation workflows, so the MCP server needs website writes to replace driving the UI. The website’s edit form posts every field at once, so there’s little point in splitting calls across Public and Website APIs. See above table for more details.
