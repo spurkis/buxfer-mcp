@@ -6,6 +6,7 @@ import asyncio
 import html
 import json
 import re
+import urllib.parse
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -18,6 +19,7 @@ from test_hardening import call
 from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_txn
 from test_website_deletes import Site as DeleteSite, txn
 from test_website_tags_rules import RA, RF, Site as TagSite
+from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
 from test_website_upload import CSV, OFX, Site as UploadSite, status_html
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -450,12 +452,59 @@ def refused_transaction_tag(x):
                             lambda: tools.transactions.save_transaction(transaction_id="7", tags="Sample"))
 
 
+def hostile_repeat(x, i=5, **extra):
+    return repeat_item(i, description=x, name=x, account={"id": 11, "name": x}, tags=[{"name": x}], **extra)
+
+
+def save_repeat(x):
+    """The new one reads back with other text, and another one with the text changed."""
+    site = RepeatSite(hostile_repeat(x))
+
+    def after(site, form):
+        site.repeats["105"] = hostile_repeat(x, 105, periodUnit=x, stopDate=x)
+        site.repeats["5"]["amount"] = x
+    site.after_post = after
+    return site.save()[0]
+
+
+def save_repeat_twin(x):
+    site = RepeatSite(hostile_repeat(x, amount=30))
+    site.after_post = lambda s, f: s.repeats.update({"105": hostile_repeat(x, 105, amount=30)})
+    return site.save()[0]
+
+
+def delete_repeat(x):
+    return RepeatSite(hostile_repeat(x)).remove()[0]
+
+
+def skip_repeat(x):
+    return RepeatSite(hostile_repeat(x)).remove(apply_to="one_date", date=NEW["start_date"])[0]
+
+
+def delete_repeat_warning(x):
+    site = RepeatSite(hostile_repeat(x), hostile_repeat(x, 7))
+    site.after_post = lambda s, f: s.repeats.pop("7")
+    return site.remove()[0]
+
+
+def refused_repeat(x):
+    with patch.dict("os.environ", BUXFER_WRITE_REPEATS="Something else"):
+        return RepeatSite(hostile_repeat(x)).remove()[0]
+
+
+def calendar_date(x):
+    site = RepeatSite(hostile_repeat(x))
+    site.calendar_link = lambda i, d: f"/reminder?id={i}&eventDate={urllib.parse.quote(x)}"
+    return site.remove(date=str(LATER))[0]
+
+
 SCENARIOS = [accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
-             upload_not_confirmed, refused_tag, refused_transaction_tag]
+             upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, delete_repeat, skip_repeat,
+             delete_repeat_warning, refused_repeat, calendar_date]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
@@ -532,7 +581,8 @@ CALLS = {
                                                 "actions": [{"action": "tag_add", "value": "Sample"}]},
     "delete_rules": {"rule_ids": "1"}, "split_transaction": {"transaction_id": "7", "pieces": [{"amount": "6"}, {"amount": "4"}]},
     "unsplit_transaction": {"transaction_id": "7"},
-    "upload_statement": {"account_id": "11", "content": "x", "file_name": "s.ofx"}}
+    "upload_statement": {"account_id": "11", "content": "x", "file_name": "s.ofx"},
+    "save_repeat": NEW, "delete_repeat": {"repeat_id": "5", "apply_to": "this_and_future"}}
 
 
 @pytest.mark.parametrize("name", CALLS)

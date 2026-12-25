@@ -233,7 +233,7 @@ def test_upload_without_a_limit_imports_tags():
 
 @pytest.mark.parametrize("name", ["BUXFER_WRITE", "BUXFER_WRITE_TAG", "BUXFER_WRITES_ACCOUNTS", "buxfer_write_tags",
                                   "BUXFER_WRITE_ACCOUNTS ", "BUXFER_ALLOW_DELET", "BUXFER_ALLOW", "buxfer_allow_delete",
-                                  "BUXFER_WRITE_REPEATS"])  # the last: until the server can write repeats
+                                  "BUXFER_WRITE_REPEAT"])
 def test_a_misspelled_setting_stops_every_tool(monkeypatch, name):
     monkeypatch.setenv(name, "a private value")
     for tool, args in (("list_accounts", {}), ("sign_in", {}), ("delete_transactions", {"transaction_ids": "7"})):
@@ -242,7 +242,7 @@ def test_a_misspelled_setting_stops_every_tool(monkeypatch, name):
             text, is_error = call_server(tool, args)
         assert is_error and text.startswith("❌") and f'"{name.strip()}' in text and "restart the app" in text
         assert "BUXFER_WRITE_ACCOUNTS, BUXFER_WRITE_TAGS" in text and "private value" not in text
-        assert "leaving out an account or tag limit allows every" in text
+        assert "leaving out an account, tag or repeat limit allows every" in text
 
 
 @pytest.mark.parametrize("name", write_policy.LIMITS)

@@ -1,5 +1,6 @@
 """Checks and helpers shared by the write tools: amounts, dates, tags, the write
 policy, reading a write back, ids and confirmation dialogs."""
+import asyncio
 import datetime
 import os
 
@@ -13,6 +14,9 @@ from .formatting import Problem, answer, explain, quote, quote_memo, word
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
 MEMO_MAX = 1000
+
+# One save at a time: two at once could each find the other's new transaction or repeat
+SAVING = asyncio.Lock()
 
 def web_date(iso):
     """YYYY-MM-DD -> the form's '15 Jun 2025'; ValueError outside 1980-2999 (Buxfer drops or refuses those)."""

@@ -108,6 +108,10 @@ RuleField = choice("description", "amount", "date", "account", "transaction_type
 RuleActionKind = choice("tag_add", "description_edit", "description_remove", "type_edit", "status_edit",
                         "transfer_set_source", "transfer_set_destination", default=None)
 
+Period = choice("day", "week", "month", "year", default=None)
+Every = Annotated[Annotated[int, Field(ge=1, le=31)], BeforeValidator(lambda v: 1 if v is None or v == "" else v)]
+ApplyTo = choice("one_date", "this_and_future", default=None)
+
 UploadType = choice("auto", "ofx", "qfx", "csv", "qif", "iif", "json", default="auto")
 
 COLUMNS = ("date", "description", "amount", "tags", "debit", "credit", "balance", "type", "memo", "ignore")

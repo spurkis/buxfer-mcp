@@ -384,7 +384,7 @@ def test_saves_run_one_at_a_time():
     async def both():
         args = dict(description="Same", amount="4", account_id="11", date=ahead(9))
         return await asyncio.gather(*(tools.transactions.save_transaction(**args) for _ in range(2)))
-    with patch.object(tools.transactions, "SAVING", asyncio.Lock()), \
+    with patch.object(writes, "SAVING", asyncio.Lock()), \
          patch.object(credentials, "get_session", return_value="s=1"), \
          patch.object(apix, "fetch_transactions", fetch_transactions), patch.object(apix, "post_form", post_form), \
          patch.object(apix, "fetch_transaction", fetch_transaction), \

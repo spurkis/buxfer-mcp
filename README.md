@@ -17,6 +17,7 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
 - **List Budgets & Tags**: View your budgets and transaction tags.
+- **Repeating Transactions**: List them, create one, skip one of its dates, or delete it. A new one adds its transactions by itself on each date unless you ask for a reminder only. Changing an existing one is still done in Buxfer.
 - **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
 - **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
@@ -138,8 +139,9 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | `BUXFER_WRITES` | which kinds of write are on: `on` (or `yes`, `true`, `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` (or `no`, `false`) or unset: none | off |
 | `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them, and any transfer source or destination it sets must be one of them too | every account |
 | `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
+| `BUXFER_WRITE_REPEATS` | the repeating transactions that writes may create or delete, comma-separated: names, `*` patterns or ids, matched like accounts. An entry of digits only is an id. `all` or `*` means every one | every repeating transaction |
 | `BUXFER_ALLOW_RECONCILE` | `no` (or `false`, `off`): Claude can't set a transaction's status to Reconciled, nor save a rule that does. Uploads are only checked afterwards (below). `yes`, `true` and `on` allow it | yes |
-| `BUXFER_ALLOW_DELETE` | `no` (or `false`, `off`): nothing can be deleted: transactions, tags, rules or the pieces of a split. `yes`, `true` and `on` allow it | yes |
+| `BUXFER_ALLOW_DELETE` | `no` (or `false`, `off`): nothing can be deleted: transactions, tags, rules, repeating transactions (one date included) or the pieces of a split. `yes`, `true` and `on` allow it | yes |
 | `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
 | `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
@@ -149,11 +151,13 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 **What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, list such a tag again to keep it. When splitting a transaction, or changing its pieces, put such a tag on at least one piece. Removing the splits is refused if such a tag is only on the pieces. Deleting a transaction needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file (tested with QIF only, so check the tags after uploading another kind), and changing a transaction's tags needs the website session. Buxfer's own rules can still tag new transactions.
 
+**What the limits do on repeating transactions.** Turn on `repeats` in `BUXFER_WRITES`. A repeating transaction must then pass every limit: its name or id, every account on it and every tag on it. Buxfer adds its transactions from then on, even if `transactions` is off. Names aren't unique, so a name in `BUXFER_WRITE_REPEATS` allows every repeating transaction that has it; `BUXFER_WRITE_ACCOUNTS` is the stronger limit. A new one has no id yet, so with only ids listed none can be created. A name with a comma needs a `*` pattern or the id.
+
 **What `BUXFER_ALLOW_RECONCILE=no` leaves alone.** A transaction that is already Reconciled can still be edited, and stays Reconciled unless you change its status. Rules already in Buxfer that set Reconciled still run. A statement file might carry a status of its own. In live tests, QIF and IIF files never brought in Reconciled transactions; JSON and OFX files haven't been tested. The server doesn't look for a status in the file: it counts the account's Reconciled transactions before and after an upload, and warns if there are more. That count can't see transactions dated after today.
 
 **What `BUXFER_ALLOW_DELETE=no` covers.** Besides the delete tools, it refuses `unsplit_transaction`, and `split_transaction` with fewer pieces than before, because a split's pieces are transactions too. Changing a record isn't a delete, so a rule can still be replaced, a tag renamed, or a tag taken off a transaction.
 
-**Mistakes in these settings.** If the config has a setting that starts with `BUXFER_WRITE` or `BUXFER_ALLOW` but isn't in the table (such as `BUXFER_WRITE_TAG`), an empty `BUXFER_WRITE_ACCOUNTS` or `BUXFER_WRITE_TAGS`, or a `BUXFER_ALLOW_…` value that isn't one of those above, every tool refuses to run and says what to fix. An unset limit allows everything. `BUXFER_WRITE_REPEATS` is planned, along with tools that change repeating transactions: until then it counts as a mistake, so leave it out. The server can't notice a name misspelled earlier on, such as `BUXFER_WRTE_TAGS`, or a wrong account or tag name in a value, so check those yourself.
+**Mistakes in these settings.** If the config has a setting that starts with `BUXFER_WRITE` or `BUXFER_ALLOW` but isn't in the table (such as `BUXFER_WRITE_TAG`), an empty `BUXFER_WRITE_ACCOUNTS`, `BUXFER_WRITE_TAGS` or `BUXFER_WRITE_REPEATS`, or a `BUXFER_ALLOW_…` value that isn't one of those above, every tool refuses to run and says what to fix. An unset limit allows everything. The server can't notice a name misspelled earlier on, such as `BUXFER_WRTE_TAGS`, or a wrong account or tag name in a value, so check those yourself.
 
 Restart Claude Desktop after a change. Claude can't change these settings through the server, and Claude's app still asks before each write, because the write tools are marked as destructive. A name follows the account: if you rename an account in Buxfer, check it still matches.
 
@@ -236,6 +240,14 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Remove the split on transaction 12345"
 -   "Upload ~/Downloads/statement.ofx to my Checking account"
 -   "Delete transactions 12345 and 12346"
+
+### Repeating Transactions
+
+-   "Which repeating transactions do I have?"
+-   "Add my $30 phone bill to Checking every month, starting on the 15th of next month"
+-   "Remind me about the insurance once a year, but don't add a transaction"
+-   "Skip next month's phone bill only"
+-   "Stop the phone bill from March on"
 
 ### Rules and Details
 

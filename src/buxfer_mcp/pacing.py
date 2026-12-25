@@ -109,7 +109,7 @@ def tool_call():
 class Gate:
     def __init__(self):
         # Held while waiting and while a request is out. Nothing inside takes another lock, so it can't
-        # deadlock with transactions.SAVING; _turn frees it after an error or a cancelled call.
+        # deadlock with writes.SAVING; _turn frees it after an error or a cancelled call.
         self._lock = asyncio.Lock()
         self._next = self._pause_until = -math.inf
         self._busy = 0          # busy replies in a row, from any call

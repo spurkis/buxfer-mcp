@@ -147,6 +147,15 @@ The search box and the advanced search both load the transaction list, and `/api
 - Dates: `/reminders` is a calendar page (`periodType=month_current`, `periodOffset=0` for this month, 1 for the next; seen up to 2), whose entries link to `/reminder?id=&eventDate=`, one repeat on one date. In a month too short for a monthly repeat's day, it shows on the last day, then goes back to its own day.
 - Forecast rows in `/apix/transactions` have `type` `reminder` (or `budget`), the event's id in `sourceId`, its date in `normalizedDate`, and the repeat's id only inside `navUrl`.
 - Replies are a whole page, not a status: re-read `/apix/reminders` to check.
+- **Seen live on test accounts, 2026-12-25:**
+  - The replies to the save and the delete are JSON with `status` `OK`, the page being their `html`. The calendar's links are in its `html` too, with `eventDate` as `YYYY-MM-DD`; it reads 12 months ahead, and the current month also shows past dates. The delete and edit forms take that `eventDate`. Both check boxes are real ones, with the value `on`.
+  - `type` is a word and `transactionType` the form's code: `expense` and 3, `income` and 4, `transfer` and 6. A refund wasn't seen.
+  - A transfer has `fromAccountId`, `toAccountId`, `fromAccount` and `toAccount`, and no `accountId` or `account`. With no destination, `toAccountId` is null and `toAccount` is an account of id 0 named "None". An empty source wasn't tried.
+  - Every 2 weeks, posted as `custom` with `customPeriodUnit` 1 and `periodSize` 2, is stored as `periodUnit` `week`, `periodSize` 2.
+  - A repeat that starts today keeps today as its `startDate`, and its `nextExecution` is the date after.
+- **Skipping a later date splits a repeat into parts under the same id.** `/apix/reminders` shows only the current part: its `stopDate` is the day before the skipped date (or the part's only date, if it has one), while the calendar carries on after the gap. `schedule_future` acts only on the part that has its date. Once the current part is deleted, the list shows the next one. So a tool must look in the calendar, and delete each part.
+- **The delete form's choices depend on the date.** On the first date of a part they are `event` and `schedule_future` (labelled "All events in this schedule"). When it's the part's only date there are none, just a hidden `editMode` of `event`.
+- **To confirm:** that the edit form, opened for a date in another part, has that part's name, accounts and tags. The server checks the limits against it, so this must be settled before a release.
 
 ## Budgets (website)
 
