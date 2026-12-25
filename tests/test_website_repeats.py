@@ -63,6 +63,7 @@ class Site:
         self.part_fields = {}                    # what the edit form has for a date's part, when not the list's
         self.own = {}                            # (repeat id, date) -> what a change gave that date
         self.ticked = {}                         # repeat id -> the boxes its form has ticked
+        self.year = TODAY.year                   # the edit form leaves this one out of its dates
         self.requests, self.posts, self.form = [], [], {}
         self.fail = lambda site, path, n: None   # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
@@ -91,6 +92,9 @@ class Site:
 
     def dates(self, i, offset):
         return [d for part in self.parts.get(i, ()) for d in part if (d.year, d.month) == (month_on(offset).year, month_on(offset).month)]
+
+    def form_day(self, date):
+        return f"{date:%d %b}" if date.year == self.year else f"{date:%d %b %Y}"
 
     def fields_html(self, fields, boxes=(), ticked=()):
         return ("".join(f'<input type="hidden" name="{k}" value="{escape(str(v))}">' for k, v in fields.items())
@@ -123,8 +127,9 @@ class Site:
                       "description": r["description"], "transactionType": r["transactionType"],
                       **{f"{side}Id": r.get(f"{side}Id", 12) or "" for side in ("account", "fromAccount", "toAccount")},
                       "tagNames": ",".join(t["name"] for t in r["tags"]), "amount": "" if r["amount"] is None else r["amount"],
-                      "startDate": apix.parse_day(date).strftime("%d %b %Y"),
-                      "stopDate": "" if not part or last and i in self.endless else str(part[-1]),
+                      "startDate": self.form_day(apix.parse_day(date)),
+                      "stopDate": "" if not part or last and i in self.endless else
+                                  str(part[-1]) if query["editMode"] == "event" else self.form_day(part[-1]),
                       "periodUnit": "never" if alone else r.get("unit", "2")}
             if query["editMode"] == "schedule_future" and not alone:
                 fields.update(periodSize=r["periodSize"], customPeriodUnit=r.get("custom", "2"))
@@ -911,6 +916,27 @@ def test_a_date_left_between_two_changed_ones_is_named_too():
     site = Site(repeat())
     site.change("one_date", str(LATER), amount=120)  # leaves the date before it alone
     assert f"but not {NEXT}, {LATER}." in site.change(amount=130)[0] and amounts(site) == [100, 120, 130, 130, 130]
+
+
+@pytest.mark.parametrize("day", [1, 9])
+def test_a_date_in_the_current_year(day):
+    """Buxfer's form then has no year in it (seen live)."""
+    site = Site(repeat(stopDate=str(NEXT + datetime.timedelta(days=day)), periodUnit="day"))
+    site.year = NEXT.year
+    site.parts["5"] = [[NEXT + datetime.timedelta(days=n) for n in range(day + 1)]]
+    assert site.change(amount=120)[0].startswith("✅")
+    form = site.posts[0][1]
+    assert form["startDate"] == f"{NEXT:%d %b %Y}" and form["stopDate"] == f"{NEXT + datetime.timedelta(days=day):%d %b %Y}"
+    assert site.change("one_date", str(NEXT), amount=130)[0].startswith("✅")
+
+
+@pytest.mark.parametrize("field, value", [
+    ("startDate", LATER.strftime("%d %b")), ("startDate", "15 Foo"), ("stopDate", (NEXT - datetime.timedelta(days=1)).strftime("%d %b"))])
+def test_a_date_without_a_year_that_does_not_fit_stops_the_change(field, value):
+    site = Site(repeat())
+    site.part_fields = {field: value}
+    text, is_error = site.change(amount=5)
+    assert is_error and site.posts == [], text
 
 
 def test_change_reaches_every_part(log):

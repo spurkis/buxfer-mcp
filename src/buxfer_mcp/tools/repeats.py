@@ -1,5 +1,6 @@
 """Repeating transactions: list_repeats, save_repeat and delete_repeat. See docs/ADR/0004-repeating-transactions.md."""
 import datetime
+import re
 
 from .. import apix, audit, credentials, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
@@ -693,6 +694,7 @@ class Form:
         missing = [f for f in needed if f not in fields] + [b for b in (AUTO_ADD, ALERT) if b not in boxes]
         if missing:
             raise apix.BuxferError(f"Buxfer's edit form for {date} is missing {', '.join(missing)}")
+        fields = {**fields, **{f: with_year(fields[f], date) for f in ("startDate", "stopDate")}}
         if (str(fields.get("reminderId")) != str(r.get("id")) or apix.parse_day(fields.get("eventDate")) != date
                 or apix.parse_day(fields["startDate"]) != date or not (self.alone or fields.get("editMode") == mode)):
             raise apix.BuxferError(f"Buxfer's edit form for {date} is for something else than was asked for")
@@ -702,6 +704,17 @@ class Form:
     def values(self):
         """What it holds, in the terms of the tool's arguments."""
         return form_values(self.fields, self.ticked, self.mode == MODES["this_and_future"] and not self.alone)
+
+def with_year(text, date):
+    """A form's date with its year. Buxfer leaves the current year out ('28 Dec'). A part's end is never before the date
+    its form is for, so both are then in that date's year."""
+    text = str(text or "").strip()
+    full = apix.parse_day(f"{text} {date.year}") if re.fullmatch(r"\d{1,2} [A-Za-z]+", text) else None
+    if not full:
+        return text
+    if full < date:
+        raise apix.BuxferError(f"A date in Buxfer's edit form for {date} couldn't be read; nothing was changed")
+    return web_date(full.isoformat())
 
 async def read_form(r, date, apply_to):
     mode = MODES[apply_to]
