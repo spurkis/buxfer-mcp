@@ -121,3 +121,51 @@ def test_csv_columns_take_empty_as_ignore():
     columns = TypeAdapter(inputs.Columns)
     assert columns.validate_python("Date,,amount") == ["date", "ignore", "amount"]
     assert columns.validate_python([]) == columns.validate_python("") == []
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("delete_tags", {"tags": ["Food, Drink"]}),
+    ("delete_tags", {"tags": ["Food", " "]}),
+    ("save_transaction", {"transaction_id": "7", "tags": ["", ""]}),
+    ("edit_transactions", {"transaction_ids": ["7"], "tags_to_remove": ["Food,Drink"]}),
+    ("delete_transactions", {"transaction_ids": ["7,8"]}),
+    ("delete_rules", {"rule_ids": ["1,2"]}),
+    ("count_transactions", {"account_id": '["1,2"]'}),
+    ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": 6, "tags": ["Food,Drink"]}, {"amount": 4}]}),
+])
+def test_a_list_item_never_becomes_two_or_none(tool, args):
+    with patch.object(apix, "fetch_items") as items, patch.object(apix, "get_form") as form:
+        text, is_error = call(tool, args)
+    assert is_error and "A list item can't be blank or hold a comma" in text, text
+    assert not items.called and not form.called
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_limit_left_out_is_the_default(value):
+    seen = []
+
+    async def record(website, public, start=1):
+        seen.append(website)
+        return "✅"
+
+    with patch.object(tools.transactions, "website_or_public", record):
+        text, is_error = call("list_transactions", {"limit": value})
+    assert not is_error and seen, text
+
+
+def test_a_blank_part_of_a_string_is_not_a_name():
+    from pydantic import TypeAdapter
+    assert TypeAdapter(inputs.Names).validate_python(",") == []
+    assert TypeAdapter(inputs.whole(50)).validate_python("") == 50
+
+
+@pytest.mark.parametrize("args, setting, value", [
+    ({"transaction_ids": ["7"], "tags_to_add": ["Sample"]}, "BUXFER_WRITE_TAGS", "Other"),
+    ({"transaction_ids": [7], "status": " Reconciled "}, "BUXFER_ALLOW_RECONCILE", "no"),
+    ({"transaction_ids": [7], "memo": "x"}, "BUXFER_WRITE_ACCOUNTS", "Elsewhere"),
+])
+def test_write_limits_hold_for_typed_arguments(monkeypatch, args, setting, value):
+    monkeypatch.setenv(setting, value)
+    site = SplitSite([split_txn(7)])
+    text, is_error = call("edit_transactions", args, site.patches())
+    assert is_error and text.startswith("🔒") and setting in text and site.posts == [], text

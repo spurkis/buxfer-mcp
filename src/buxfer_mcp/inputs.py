@@ -44,6 +44,11 @@ Number = Annotated[Finite, BeforeValidator(_number)]
 OptionalNumber = Annotated[Finite | None, BeforeValidator(_number)]
 
 
+def whole(default):
+    """A whole number with a default, which "" and null also give."""
+    return Annotated[int, BeforeValidator(lambda v: default if v is None or v == "" else v)]
+
+
 def number_text(value):
     """A number as the forms and filters take it: "" when left out, no ".0" on a whole one."""
     if value is None or isinstance(value, str):
@@ -51,17 +56,26 @@ def number_text(value):
     return str(int(value)) if value == int(value) else str(value)
 
 
-def _items(v):
+def _split(v):
     if v is None:
         return []
     if isinstance(v, str):
         return v.split(",") if v.strip() else []
-    if isinstance(v, list):
-        return [str(x) if type(x) is int else x for x in v]  # ids may come as numbers
     return v
 
 
-Names = Annotated[list[str], BeforeValidator(_items)]
+def _names(v):
+    """A string is split at its commas. An item of a list is one name or id: the tools join them with commas and
+    split them again, so one that holds a comma would become two, and blank ones would clear a field."""
+    if not isinstance(v, list):
+        return [x for x in _split(v) if x.strip()] if v is None or isinstance(v, str) else v
+    items = [str(x) if type(x) is int else x for x in v]  # ids may come as numbers
+    if any(isinstance(x, str) and ("," in x or not x.strip()) for x in items):
+        raise ValueError("A list item can't be blank or hold a comma: give each name or id as its own item")
+    return items
+
+
+Names = Annotated[list[str], BeforeValidator(_names)]
 
 
 def joined(value):
@@ -103,4 +117,4 @@ def _column(v):
     return (v.strip().lower() or "ignore") if isinstance(v, str) else v
 
 
-Columns = Annotated[list[Annotated[Literal[COLUMNS], BeforeValidator(_column)]], BeforeValidator(_items)]
+Columns = Annotated[list[Annotated[Literal[COLUMNS], BeforeValidator(_column)]], BeforeValidator(_split)]
