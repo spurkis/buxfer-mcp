@@ -175,7 +175,7 @@ class _FormParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.action, self.fields, self._textarea, self._select, self._forms = None, {}, None, None, 0
         self.options, self._option = {}, None  # select name -> [(value, label)]
-        self.boxes = {}  # check box name -> the value it posts when ticked
+        self.boxes, self.ticked = {}, set()  # check box name -> the value it posts when ticked; those ticked
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -191,6 +191,8 @@ class _FormParser(HTMLParser):
             kind = (a.get("type") or "text").lower()
             if kind == "checkbox":
                 self.boxes[name] = a.get("value", "on")
+                if "checked" in a:
+                    self.ticked.add(name)
             if kind in ("checkbox", "radio"):
                 if "checked" in a:
                     self.fields[name] = a.get("value", "on")
@@ -231,10 +233,11 @@ def parse_form(html):
 
 
 def parse_boxes(html):
-    """{name: value when ticked} of the check boxes in the first form. A form's fields hold only the ticked ones."""
+    """The first form's check boxes: ({name: value when ticked}, the names ticked). Its fields can't say which are
+    ticked: a hidden field may share a box's name."""
     p = _FormParser()
     p.feed(html if isinstance(html, str) else "")
-    return p.boxes
+    return p.boxes, p.ticked
 
 
 _DROPDOWN_RE = re.compile(r'<div (?:name="([^"]+)" )?[^>]*class="[^"]*UIDropdown')

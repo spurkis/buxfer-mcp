@@ -43,6 +43,10 @@ def transfer(i=6, **extra):
     return {k: v for k, v in r.items() if k not in ("account", "accountId")}
 
 
+def without(r, *keys):
+    return {k: v for k, v in r.items() if k not in keys}
+
+
 class Site:
     def __init__(self, *repeats):
         self.repeats = {str(r["id"]): r for r in repeats}
@@ -55,6 +59,8 @@ class Site:
 
     def dates(self, i, offset):
         r = self.repeats[i]
+        if not r["nextExecution"]:
+            return []
         d = month_on(offset)
         on = not r.get("stopDate") or d <= apix.parse_day(r["stopDate"])
         return [d] if d >= apix.parse_day(r["nextExecution"]) and on and d not in self.skipped.get(i, ()) else []
@@ -292,6 +298,22 @@ def test_create_that_cannot_be_read_back_is_a_warning(path):
     assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "Don't send it again" in text and len(site.posts) == 1
 
 
+def test_wrong_fields_are_pointed_out_even_when_the_boxes_cannot_be_read():
+    site = Site()
+    site.after_post = lambda s, f: s.repeats["100"].update(amount=31, account=LIVE)
+    site.fail = lambda s, p, n: httpx.Response(502, text="bad") if p == "/reminder/edit" else None
+    text, _ = site.save()
+    assert text.startswith("⚠️") and "Not saved as asked: amount, account." in text and "by itself couldn't be read" in text, text
+
+
+def test_a_hidden_field_beside_a_check_box_is_not_a_tick():
+    site = Site()
+    real = site.fields_html
+    site.fields_html = lambda *a, **k: '<input type="hidden" name="copyTransaction" value="0">' + real(*a, **k)
+    assert "reminder only" in site.save(auto_add=False)[0] and "copyTransaction" not in site.posts[0][1]
+    assert "by itself on each date" in site.save()[0] and site.posts[1][1]["copyTransaction"] == "on"
+
+
 def test_a_write_without_a_clear_answer_says_so(log):
     for go in (lambda s: s.save(), lambda s: s.remove()):
         site = Site(repeat())
@@ -356,6 +378,11 @@ def test_account_and_tag_limits(monkeypatch, setting, value, r, args):
     ("BUXFER_WRITE_ACCOUNTS", "11", repeat(toAccount={"name": "Live Account"})),
     ("BUXFER_WRITE_ACCOUNTS", "11", repeat(type="transfer")),
     ("BUXFER_WRITE_ACCOUNTS", "11", {**transfer(5, targetAccountId=12), "toAccount": None}),
+    # the other side isn't there at all, or is somewhere we don't look
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5), "toAccount")),
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(transfer(5, destination=dict(LIVE)), "toAccount")),
+    ("BUXFER_WRITE_ACCOUNTS", "11", repeat(transactionType="transfer", targetAccountId=12)),
+    ("BUXFER_WRITE_ACCOUNTS", "11", without(repeat(targetAccountId=12), "type", "transactionType")),
     ("BUXFER_WRITE_TAGS", "Sample", repeat(tags=[{"id": 1}])), ("BUXFER_WRITE_TAGS", "Sample", repeat(tags="Sample")),
     ("BUXFER_WRITE_TAGS", "Sample", {k: v for k, v in repeat().items() if k != "tags"})])
 def test_what_cannot_be_read_is_not_allowed(monkeypatch, setting, value, r):
@@ -420,7 +447,8 @@ def test_end_from_a_later_date():
 def test_skip_one_date(date):
     site = Site(repeat())
     text, _ = site.remove(apply_to="one_date", date=str(date))
-    assert text.startswith(f"🗑️ Skipped {date}, this date only"), text
+    assert text.startswith(f"🗑️ Skipped {date}. The next date is {LATER if date == NEXT else NEXT} ("), text
+    assert "couldn't be compared" not in text
     assert site.posts[0][1]["editMode"] == "event" and site.skipped == {"5": {date}}
 
 
@@ -460,6 +488,25 @@ def test_without_a_calendar_only_the_next_date_works(break_it):
     site = Site(repeat())
     break_it(site)
     assert site.remove(date=str(NEXT))[0].startswith("🗑️ Deleted")
+
+
+@pytest.mark.parametrize("link", [lambda i, d: f"/reminder/{i}/{d}", lambda i, d: f"/reminder?id={i}&eventDate=x"])
+def test_a_skip_that_the_calendar_cannot_confirm_says_so(link):
+    site = Site(repeat())
+    site.calendar_link = link
+    text, _ = site.remove(apply_to="one_date", date=str(NEXT))
+    assert len(site.posts) == 1 and "calendar" in text and "⚠️" in text, text
+
+
+def test_skipping_the_last_date_says_that_none_is_left():
+    site = Site(repeat(stopDate=str(NEXT)))
+    site.after_post = put_back(nextExecution=None)
+    site.dates = lambda i, offset: [] if site.posts or offset != 1 else [NEXT]
+    assert "It was the last one" in site.remove(apply_to="one_date", date=str(NEXT))[0]
+    site = Site(repeat())  # but one without a stop date should go on
+    site.after_post = put_back(nextExecution=None)
+    site.dates = lambda i, offset: [] if site.posts or offset != 1 else [NEXT]
+    assert site.remove(apply_to="one_date", date=str(NEXT))[0].startswith("⚠️")
 
 
 def test_a_repeat_without_a_next_date_is_left_alone():
@@ -505,6 +552,10 @@ def put_back(**extra):
     ({"apply_to": "one_date", "date": str(NEXT)}, drop, "whole repeating transaction is gone"),
     ({"apply_to": "one_date", "date": str(LATER)}, skip_more, "other dates"),
     ({"apply_to": "one_date", "date": str(LATER)}, put_back(amount=1), "other details"),
+    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=None), "other dates"),
+    ({"apply_to": "one_date", "date": str(NEXT)}, put_back(nextExecution=str(LAST)), "other dates"),
+    ({"apply_to": "one_date", "date": str(NEXT)}, lambda s, f: s.skipped.update({"5": {LATER}}), "other dates"),
+    ({"date": str(month_on(4))}, put_back(stopDate=str(NEXT)), "other dates"),  # ended too early
     ({}, lambda s, f: s.repeats["7"].update(amount=1), "other repeating transactions changed"),
     ({}, lambda s, f: s.repeats.pop("7"), "Another one is gone")])
 def test_delete_that_does_not_read_back_is_a_warning(log, args, what, said):

@@ -151,7 +151,8 @@ The search box and the advanced search both load the transaction list, and `/api
   - `/reminders` answers like the other pages with `__mode=async`, with the entries' links in its `html`.
   - The delete form takes `eventDate` in its address, as the calendar's link writes it, and holds a `value="event"` and a `value="schedule_future"` for `editMode`. The edit form takes `eventDate` as `YYYY-MM-DD`.
   - Both check boxes are real ones (`type="checkbox"`) on the add and edit forms.
-  - A transfer in `/apix/reminders` has `fromAccount` and `toAccount`, or `fromAccountId` and `toAccountId`, as transactions do.
+  - A transfer in `/apix/reminders` has `fromAccount` and `toAccount`, or `fromAccountId` and `toAccountId`, and a one-sided one has the empty side's key too, with no value. (In `/apix/transactions` that key is missing. Here a missing key counts as an account that can't be read, so with accounts limited the delete is refused.)
+  - The replies to the save and the delete are JSON with `status` `OK`, like those for tags and rules, the page being their `html`. Without a `status`, a write that worked is reported as unclear.
   - "Every 2 weeks" and the like can be posted as `periodUnit=custom` with `customPeriodUnit` and `periodSize`.
 
 ## Budgets (website)
