@@ -133,8 +133,14 @@ def test_every_account_that_can_sync_must_be_allowed(on, monkeypatch, extra, log
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample 11")
     site = Site(account(11), account(12, **extra), account(13, canSync=False))
     text, is_error = site.sync()
-    assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text and '"Sample 12"' in text
-    assert "13" not in text and "can't leave any out" in text and not site.posts and not log()
+    assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text and 'Account 12: "Sample 12"' in text
+    assert "1 of the 2 accounts" in text and "13" not in text and "can't leave any out" in text and not site.posts and not log()
+
+
+def test_a_refused_account_without_a_name_is_given_by_id(on, monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample 11")
+    text, is_error = (site := Site(account(11), account(12), account(14, name=None))).sync()
+    assert is_error and "account 12, 14" in text and not site.posts
 
 
 @pytest.mark.parametrize("bad", [None, "", 0, "x1"])

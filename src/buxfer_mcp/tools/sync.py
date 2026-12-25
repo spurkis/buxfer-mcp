@@ -61,7 +61,12 @@ def check_limits(accounts):
     try:
         write_policy.check({str(a.get("id")): a.get("name") for a in accounts}, "sync")
     except write_policy.PolicyError as e:
-        raise write_policy.PolicyError(f"{e} {ALL_OR_NONE}", e.rows) from None
+        text = str(e)
+        outside = sum(not write_policy.is_allowed(a.get("id"), a.get("name")) for a in accounts)
+        if outside and outside == len(e.rows):  # each is named in the rows; there can be many, so the text only counts them
+            text = (f"{outside} of the {len(accounts)} accounts that Buxfer would sync aren't allowed: not in "
+                    f"BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
+        raise write_policy.PolicyError(f"{text} {ALL_OR_NONE}", e.rows) from None
 
 
 def check_total(p, accounts):
