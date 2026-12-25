@@ -45,9 +45,10 @@ def check_amount(amount):
         value = float(str(amount).replace(",", ""))
     except ValueError:
         raise Problem(f"Amount {quote(amount)} isn't a number") from None
-    if value <= 0:
-        raise Problem("Amount must be more than 0 (the type sets the direction)")
-    return f"{value:.2f}"
+    rounded = f"{value:.2f}"
+    if not float(rounded) > 0:
+        raise Problem("Amount must be more than 0, and at least 0.01 (the type sets the direction)")
+    return rounded
 
 async def check_tags(tags):
     """Comma-separated full tag names -> the same, after checking every tag exists (no accidental new tags)."""

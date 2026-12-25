@@ -430,7 +430,7 @@ BUDGET_ADD, BUDGET_EDIT, BUDGET_SAVE = "/budget/add", "/budget/edit", "/w/budget
 NO_BUDGET = "Sorry, an error was encountered. Please contact support@buxfer.com for help."
 BUDGET_COLUMNS = ("Budgeted", "", "Start", "Repeat Until", "")  # the unnamed ones: how often, and the links
 ROLLOVER = "Rollover"  # a third column, there only when some entry has rollover on
-EVERY_RE = re.compile(r"per (?:(\d{1,3}) )?(day|week|month|year)s?")
+EVERY_RE = re.compile(r"per (?:([1-9]\d{0,2}) )?(day|week|month|year)s?")
 
 
 class _TableParser(HTMLParser):

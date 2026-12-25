@@ -68,8 +68,9 @@ Without `apply_to` it creates; with it, it changes only the fields given.
 
 - The server reads the entry list, picks the entry that has the date, and asks for the form with **that entry's `eventId`**.
 - `this_and_future` sends one save or delete for the entry that has the date, and one for each later entry. An entry already as asked isn't sent. The list is read again after each one, as the `eventId` can change.
+- **Every form is read before the first delete.** A form that isn't as expected for any of the entries stops the call while nothing has changed. Each is read again right before its own post.
 - **Last entry first,** so that after a clear refusal part-way the same call can be made again.
-- **Once Buxfer has accepted any of them, the answer is never an ❌.** It's a ✅ (🗑️ for a delete) only when every entry was done and read back as asked, and otherwise a ⚠️. After a stop part-way it lists the entries done, unclear and not sent. After a clear refusal, or when nothing of the next one was sent, it says that the same call finishes the rest. After an unclear answer, or a list that can't be read between two posts, it says to look with `list_budgets` first.
+- **Once Buxfer has accepted any of them, the answer is never an ❌.** It's a ✅ (🗑️ for a delete) only when every entry was done and read back as asked, and otherwise a ⚠️. After a stop part-way it lists the entries done, unclear and not sent. After a clear refusal it says that the same call finishes the rest. After an unclear answer, or a list or form that can't be read, or isn't as expected, between two posts, it says to look with `list_budgets` first.
 - **At most 12 posts per call,** counting only entries still to be sent. With more, nothing is sent, and the refusal names a later date to begin from.
 - `whole_budget` sends Buxfer's `schedule_all` once, with an entry's `eventId` and date, without which it fails.
 

@@ -64,6 +64,7 @@ class Site:
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
         self.edit_fields, self.chosen = {}, None
+        self.last_as_event = False  # the delete form for an entry's last period offers only that period
 
     def number(self, entries):
         return [{**e, "id": str(801 + n)} for n, e in enumerate(entries)]
@@ -114,7 +115,7 @@ class Site:
             return self.details_list(query["tagId"])
         if path in ("/budget/edit", "/budget/delete"):
             tag_id, e = next(((t, e) for t, es in self.budgets.items() for e in es if e["id"] == query["eventId"]))
-            single = e["last"] in ("never", e["start"])
+            single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
             if path == "/budget/edit":
                 options = [("0", "No account"), *((str(a["id"]), a["name"]) for a in self.accounts)]
                 fields = {"budgetId": "90", "eventDate": query["eventDate"], "originalPeriodUnit": "2", "editMode": query["editMode"],
@@ -280,7 +281,7 @@ def test_every_period(period, code, shown):
 
 
 @pytest.mark.parametrize("args, says", [
-    ({"amount": 0}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period"), ({"tag": "Nope"}, "No tag named"),
+    ({"amount": 0}, "more than 0"), ({"amount": 0.004}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period"), ({"tag": "Nope"}, "No tag named"),
     ({"start_date": str(month(-1))}, "can't be before"), ({"start_date": "soon"}, "isn't a real one"),
     ({"start_date": "2999-01-31"}, "after the 28th"), ({"account_name": "Sample Account"}, "not both"),
     ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to"), ({"account_id": None}, "names no account"),
@@ -410,7 +411,7 @@ def test_a_whole_budget_of_single_periods_is_not_cut_to_one():
     """Buxfer's form may offer only the one period, and the server never takes that for everything."""
     site = Site(entry(month(0), month(0)), entry(month(1), month(1)))
     text, is_error = site.remove()
-    assert is_error and "isn't for this budget, period or choice" in text and not site.posts
+    assert is_error and "only one period" in text and "in Buxfer" in text and not site.posts
     site = Site(entry(month(0), month(0)), entry(month(1)))
     assert site.remove()[0].startswith("🗑️") and site.posts[0][1]["editMode"] == "schedule_all" and not site.budgets
 
@@ -458,6 +459,42 @@ def test_unclear_part_way(fail, says, log):
     text, is_error = site.remove("this_and_future", month(0))
     assert not is_error and text.startswith("⚠️ Deleted 1 of 3") and says in text and "Look with list_budgets" in text
     assert "same call again" not in text and log()[0]["result"] == "check"
+
+
+def test_every_form_is_checked_before_the_first_delete():
+    for days in range(3):
+        site = Site(*THREE)
+        bad = [month(0), month(2), month(4)][days]
+
+        def change(path, body, bad=bad):
+            if path == "/budget/delete" and f'value="{bad}"' in body["html"]:
+                return {**body, "html": body["html"].replace('name="id"', 'name="x"')}
+            return body
+        site.change_page = change
+        text, is_error = site.remove("this_and_future", month(0))
+        assert is_error and "isn't for this budget" in text and not site.posts, text
+
+
+def test_a_form_that_changes_part_way_says_to_look_first():
+    site = Site(*THREE)
+    site.change_page = lambda path, body: ({**body, "html": body["html"].replace('name="id"', 'name="x"')}
+                                           if path == "/budget/delete" and site.posts else body)
+    text, is_error = site.remove("this_and_future", month(0))
+    assert not is_error and text.startswith("⚠️ Deleted 1 of 3") and "Look with list_budgets" in text
+    assert "same call again" not in text and len(site.posts) == 1
+
+
+@pytest.mark.parametrize("last_as_event", [False, True])
+def test_from_the_last_period_of_a_longer_entry(last_as_event):
+    site = Site(entry(month(-2), month(1)))
+    site.last_as_event = last_as_event
+    text, _ = site.remove("this_and_future", month(1))
+    assert text.startswith("🗑️") and site.runs() == [(month(-2), month(0), 30)], text
+    assert site.posts[0][1]["editMode"] == ("event" if last_as_event else "schedule_future")
+    site = Site(entry(month(-2), month(1)))  # not the last period: "event" would leave one
+    site.change_page = lambda path, body: ({**body, "html": body["html"].replace('value="schedule_future"', 'value="event"')}
+                                           if path == "/budget/delete" else body)
+    assert site.remove("this_and_future", month(0))[1] and not site.posts
 
 
 def test_a_part_that_changed_meanwhile_stops_the_rest():
@@ -526,7 +563,9 @@ def test_a_list_that_is_not_as_expected(old, new):
 
 
 def test_how_often_is_unknown():
-    site = Site(entry(month(0), every="blue moon"))
+    for every in ("blue moon", "0 months"):
+        site = Site(entry(month(0), every=every))
+        assert site.remove("one_period", month(0))[1]
     text, is_error = site.remove("one_period", month(0))
     assert is_error and "can't be told" in text and not site.posts
     assert site.remove()[0].startswith("🗑️")
@@ -539,6 +578,38 @@ def test_a_delete_that_cannot_be_read_back():
         site.fail = fail
         text, is_error = site.remove()
         assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "• 30.00" in text and "Don't send it again" in text, text
+
+
+def test_gone_from_the_list_is_not_enough():
+    """After a whole delete the other two signs must agree."""
+    for page in ("/apix/budgets", "/budget/add"):
+        site = Site(entry(month(0)))
+        still = site.answer("/apix/budgets", {}, None) if page == "/apix/budgets" else Site.ERROR
+        site.change_page = lambda path, body, page=page, still=still: still if path == page and site.posts else body
+        text, is_error = site.remove()
+        assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "don't agree" in text, text
+
+
+def test_a_later_period_of_a_budget_that_starts_late_in_a_month():
+    start = datetime.date(TODAY.year + 1, 1, 31)
+    site = Site(entry(start))
+    text, is_error = site.remove("one_period", start.replace(month=3))
+    assert is_error and "after the 28th" in text and not site.posts
+
+
+def test_the_shown_start_must_match_the_link():
+    site = Site(entry(month(0)))
+    site.change_page = lambda path, body: ({**body, "html": body["html"].replace(f"<td>\n{show(month(0))}", f"<td>\n{show(month(-1))}")}
+                                           if "html" in body else body)
+    text, is_error = site.remove()
+    assert is_error and "isn't as expected" in text and not site.posts
+
+
+def test_a_long_list_is_cut():
+    day = datetime.timedelta(days=1)
+    rows = [entry(TODAY + day * n, TODAY + day * n) for n in range(103)]
+    text, _ = Site(*rows).call("list_budgets", tag="Sample")
+    assert text.count("\n• ") == 100 and "Only the last 100" in text and f"from {TODAY + day * 102}" in text
 
 
 def test_a_delete_that_takes_too_much_or_too_little():

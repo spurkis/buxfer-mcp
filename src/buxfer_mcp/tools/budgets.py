@@ -36,6 +36,7 @@ async def web_budgets():
 # rollover. The list has all but the account and the type, which take one form per entry.
 
 FORMS_MAX = 12  # entries whose forms a list reads, and posts per call
+SHOWN_MAX = 100  # entries in a list
 
 def add_periods(entry, n):
     """The first day of the period n after an entry's first one."""
@@ -89,7 +90,8 @@ async def budget_of_tag(ref):
     return answer(f"📊 **Budget of one tag** ({len(entries)} {'entry' if len(entries) == 1 else 'entries'}, oldest first)",
                   [f"Tag: {name_of(tag)} (ID {ident(tag.get('id'))})",
                    *(format_entry(e, details.get(e["event_id"])) + ("" if e["event_id"] in details else " | type and account not read")
-                     for e in entries)],
+                     for e in entries[-SHOWN_MAX:])],
+                  len(entries) > SHOWN_MAX and f"ℹ️ Only the last {SHOWN_MAX} entries are shown. The older ones are in Buxfer.",
                   len(entries) > FORMS_MAX and f"ℹ️ The type and account take a request per entry, so only {FORMS_MAX} were read.",
                   unread and f"⚠️ Buxfer's form for {unread} of them wasn't as expected, so their type and account are unknown.")
 
@@ -315,7 +317,7 @@ def run_of(entry):
     return (entry["start"], entry["last"], entry["amount"], entry["rollover"], None if once else (entry["unit"], entry["size"]))
 
 class Unread(Problem):
-    """The budget couldn't be read between two deletes."""
+    """The budget or the next delete form couldn't be read between two deletes, or isn't as it was."""
 
 async def reread(tag, date):
     """The entry with this period, read again: a delete can change the others' ids."""
@@ -326,17 +328,24 @@ async def reread(tag, date):
         text, rows = explain(e) if not isinstance(e, StopIteration) else ("the next entry is no longer in Buxfer's list.", [])
         raise Unread(f"the budget couldn't be read again: {text}", rows) from None
 
-async def post_delete(tag, entry, date, apply_to, details, alone):
-    """Get Buxfer's delete form for a period, check it and post it. alone: whether it's the budget's one entry."""
+async def delete_form(entry, date, apply_to, alone):
+    """Buxfer's delete form for a period, checked: (token, action, fields). alone: whether it's the budget's one entry."""
     mode = MODES[apply_to]
-    only = entry["start"] == entry["last"] and (alone or apply_to != "whole_budget")
+    # When a single period is all there is to delete, the form may come back as "event", which then does the same
+    only = date == entry["last"] and (apply_to != "whole_budget" or (alone and entry["start"] == date))
     token, action, fields, html = await apix.get_form_page("/budget/delete", {
         "budgetId": entry["budget_id"], "eventId": entry["event_id"], "eventDate": date.isoformat(), "editMode": mode})
-    # An entry of a single period may come back as "event": that period is all there is to delete
     got = fields.get("editMode")
-    if fields.get("id") != entry["budget_id"] or apix.parse_day(fields.get("eventDate")) != date or not (
+    if apply_to == "whole_budget" and got == "event" and not only:
+        raise apix.BuxferError("Buxfer's form would delete only one period of this budget, not all of it. The person can "
+                               "delete the budget in Buxfer. Nothing was changed")
+    if str(action).split("?")[0] != DELETE_ACTION or fields.get("id") != entry["budget_id"] or apix.parse_day(fields.get("eventDate")) != date or not (
             got == mode or (only and got == "event")):
         raise apix.BuxferError("Buxfer's delete form isn't for this budget, period or choice; nothing was changed by it")
+    return token, action, fields
+
+async def post_delete(tag, entry, form, apply_to, details):
+    token, action, fields = form
     audit.write([tag.get("id")], before={f"{tag.get('id')} {entry['start']}": snapshot(entry, details)}, action="delete",
                 apply_to=apply_to)
     await send(action, DELETE_ACTION, token, fields)
@@ -380,14 +389,25 @@ async def website_delete_budget(ref, apply_to, date):
     was = {e["start"]: format_entry(e, details[e["start"]]) for e in touched}
     # Last first, so that the same call can be made again after a refusal
     steps = [entry] if apply_to in ("whole_budget", "one_period") else touched[::-1]
+    days = [date if step is entry and date else step["start"] for step in steps]
+    alone = len(entries) == 1
+    for step, day in list(zip(steps, days))[1:]:  # a form we don't know must stop it before the first delete, not after
+        await delete_form(step, day, apply_to, alone)
     done = []
-    for n, step in enumerate(steps):
-        day = date if step is entry and date else step["start"]
+    for n, (step, day) in enumerate(zip(steps, days)):
         try:
             now = await reread(tag, day) if done else step
             if done and (now["start"], now["amount"]) != (step["start"], step["amount"]):
                 raise Unread("Buxfer's list no longer has the next entry as it was.")
-            await post_delete(tag, now, day, apply_to, details[step["start"]], len(entries) == 1)
+            try:
+                form = await delete_form(now, day, apply_to, alone)
+            except (apix.SessionError, pacing.BusyError):
+                raise
+            except apix.BuxferError as e:
+                if not done:
+                    raise
+                raise Unread(*explain(e)) from None
+            await post_delete(tag, now, form, apply_to, details[step["start"]])
         except Exception as e:
             if not done:
                 raise
