@@ -11,6 +11,7 @@ keyring (never to stdout or a file). The last line of stdout is a JSON status.
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -22,6 +23,8 @@ from buxfer_mcp import credentials, default_browser
 LOGIN_URL = "https://www.buxfer.com/login"
 SESSION_URL = "https://www.buxfer.com/apix/session"
 TIMEOUT_SECONDS = 300
+# Buxfer's dashboard, which can show for a moment after the login, has a script that can start a sync by itself
+SYNC_REQUESTS = re.compile(r"^https?://[^/?#]+/w/sync/", re.IGNORECASE)
 
 
 def result(ok, message):
@@ -73,6 +76,13 @@ def launch(p, headless=False, args=()):
     raise RuntimeError(" | ".join(errors))
 
 
+def new_context(browser):
+    """A fresh, temporary profile that can't start or change a sync: signing in must not write to Buxfer."""
+    context = browser.new_context()
+    context.route(SYNC_REQUESTS, lambda route: route.abort())
+    return context
+
+
 def main():
     if not credentials.keyring_available():
         return result(False, "No OS keyring is available, so the session can't be stored safely. "
@@ -89,7 +99,7 @@ def main():
         except Exception as e:
             return result(False, f"Couldn't open a browser ({e}). Use a Chromium-based browser "
                                  "(Brave, Chrome, Edge) or run: .venv/bin/playwright install chromium")
-        context = browser.new_context()  # fresh, temporary profile
+        context = new_context(browser)
         page = context.new_page()
         page.goto(LOGIN_URL)
 

@@ -134,6 +134,7 @@ def test_tool_names():
     assert names == {"save_transaction", "list_accounts", "list_transactions", "count_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
                      "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
                      "save_tag", "delete_tags", "save_rule", "delete_rules", "save_repeat", "delete_repeat", "save_budget", "delete_budget",
+                     "sync_accounts", "check_sync",
                      "list_membership_payments", "download_membership_invoice", "download_transactions"}
 
 
@@ -143,7 +144,7 @@ def test_every_tool_has_hints():
         a = t.annotations
         assert a is not None, t.name
         if t.name in ("save_transaction", "delete_transactions", "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
-                      "save_tag", "delete_tags", "save_rule", "delete_rules", "save_repeat", "delete_repeat", "save_budget", "delete_budget"):
+                      "save_tag", "delete_tags", "save_rule", "delete_rules", "save_repeat", "delete_repeat", "save_budget", "delete_budget", "sync_accounts"):
             assert a.read_only_hint is False and a.destructive_hint is True, t.name
         elif t.name in ("sign_in", "download_membership_invoice", "download_transactions"):
             assert a.read_only_hint is False and a.destructive_hint is False

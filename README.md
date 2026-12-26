@@ -14,6 +14,7 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
 - **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
 - **List Accounts**: View all your Buxfer accounts with current balances and sync status.
+- **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
 - **List Budgets & Tags**: View your budgets and transaction tags.
@@ -158,6 +159,8 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 **What the limits do on budgets.** Turn on `budgets` in `BUXFER_WRITES`, and set `BUXFER_WRITE_TAGS` to the tags whose budgets Claude may touch: without it, that is every budget. A budget must pass the account limit as well, for every entry a delete touches. A budget that names no account is for all accounts, so it's refused while `BUXFER_WRITE_ACCOUNTS` lists only some. For now it's refused in any case, as it hasn't been tested yet. Deleting a tag also deletes its budget. That needs `tags`, not `budgets`, but while `BUXFER_WRITE_ACCOUNTS` lists only some accounts, every entry of the tag's budget must name one of them.
 
+**What the limits do on a sync.** Turn on `sync` in `BUXFER_WRITES`. Buxfer syncs every linked account at once and can't leave any out, so with `BUXFER_WRITE_ACCOUNTS` set, a sync starts only if every account that can sync is in it. The other limits have no effect on a sync: Buxfer's own rules still tag what comes in. `check_sync` only reads, so it always works. The sign-in window blocks Buxfer's own requests to start a sync.
+
 **What `BUXFER_ALLOW_RECONCILE=no` leaves alone.** A transaction that is already Reconciled can still be edited, and stays Reconciled unless you change its status. Rules already in Buxfer that set Reconciled still run. A statement file might carry a status of its own. In live tests, QIF and IIF files never brought in Reconciled transactions; JSON and OFX files haven't been tested. The server doesn't look for a status in the file: it counts the account's Reconciled transactions before and after an upload, and warns if there are more. That count can't see transactions dated after today.
 
 **What `BUXFER_ALLOW_DELETE=no` covers.** Besides the delete tools, it refuses `unsplit_transaction`, and `split_transaction` with fewer pieces than before, because a split's pieces are transactions too. Changing a record isn't a delete, so a rule can still be replaced, a tag renamed, or a tag taken off a transaction.
@@ -225,6 +228,8 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Show me all my Buxfer accounts"
 -   "What is the balance of my Checking account?"
 -   "List my accounts and their last sync times"
+-   "Sync my accounts"
+-   "Is the sync done, and which accounts need me to sign in to the bank?"
 
 ### Adding Transactions
 
@@ -322,7 +327,7 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 -   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
 -   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
--   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write, send or save files. [Details](docs/threat-model.md).
+-   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write, send or save files. That goes for `sync_accounts` too: nothing limits how many syncs it starts, one after another, and repeated failed sign-ins could lock a bank login. [Details](docs/threat-model.md).
 -   **Saved files**: A transactions file holds your financial records, and a membership invoice your name and email address. Neither is encrypted, and each stays until you delete it, so think before saving one in a shared or synced folder. A bank description that starts with `=` can run as a formula in a spreadsheet; Claude's answer warns when a CSV has such cells.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
