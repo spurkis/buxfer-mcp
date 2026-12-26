@@ -139,31 +139,71 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         logger.error(f"Error saving a tag: {e}")
         return failure(e)
 
+TRANSFERS_MAX = 500  # a tag's transfers are read one page at a time
+
 async def check_tag_uses(tags):
     """Before tags are deleted, which takes them off everything: with accounts limited, the transactions and repeating
-    transactions that have them must all be in allowed accounts. Buxfer's lists leave future-dated transactions out, so
-    those aren't checked."""
+    transactions that have them must all be in allowed accounts. Any doubt refuses, as a delete can't be undone.
+    Buxfer's lists leave future-dated transactions out, so those aren't checked."""
     if write_policy.all_accounts_allowed():
         return
     names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")}
     inside = [i for i, name in names.items() if write_policy.is_allowed(i, name)]
-    outside = [i for i in names if i not in inside]
-    repeats = await apix.fetch_items("reminders")
+    repeats = [(r, tag_ids(r)) for r in await apix.fetch_page_strictly("reminders", {})]
 
-    async def count(tag, ids):  # without ids Buxfer would count every account
-        return await apix.fetch_total({"tagId": tag.get("id"), "accountId": ",".join(ids)}) if ids else 0
+    def allowed(ids):
+        return bool(ids) and all(write_policy.is_allowed(i, names.get(i)) for i in ids)
 
     for tag in tags:
-        for r in repeats:
-            if str(tag.get("id")) in {str(t.get("id")) for t in r.get("tags") or [] if isinstance(t, dict)}:
-                ids = set().union(*(side_ids(r, side) for side in SIDES))
-                if not ids or not all(write_policy.is_allowed(i, names.get(i)) for i in ids):
-                    raise uses_refused("a repeating transaction", tag)
-        # A transfer with one side outside counts under both, so each side is counted by itself. A closed account may
-        # not be in the list of accounts: its transactions are missing from the allowed ones
-        total = await apix.fetch_total({"tagId": tag.get("id")})
-        if total and (await count(tag, outside) or await count(tag, inside) != total):
+        tag_id = str(tag.get("id"))
+        if not all(allowed(repeat_accounts(r)) for r, ids in repeats if tag_id in ids):
+            raise uses_refused("a repeating transaction", tag)
+        total = await count_uses(tag)
+        if not total:
+            continue
+        # Without ids Buxfer would count every account
+        if not inside or await count_uses(tag, inside) != total:
             raise uses_refused("transactions", tag)
+        # A transfer between an allowed account and another one counts as allowed
+        async for t in transfers(tag):
+            if not allowed({str(i) for i in writes.txn_accounts(t)}):
+                raise uses_refused("a transfer", tag)
+
+def repeat_accounts(r):
+    return set().union(*(side_ids(r, side) for side in SIDES))
+
+def tag_ids(r):
+    """The ids of a repeat's tags."""
+    tags = r.get("tags") or []
+    if not isinstance(tags, list) or not all(isinstance(t, dict) and t.get("id") for t in tags):
+        raise apix.BuxferError("The tags of a repeating transaction couldn't be read, so nothing was deleted")
+    return {str(t["id"]) for t in tags}
+
+async def count_uses(tag, accounts=()):
+    """How many transactions have the tag, in these accounts or in all. The total is 0 also for a page that can't be
+    read, so Buxfer's other list must then be empty too."""
+    params = {"tagId": tag.get("id"), **({"accountId": ",".join(accounts)} if accounts else {})}
+    count = await apix.fetch_total(params)
+    if not count:
+        listed = await apix.fetch_page_strictly("transactions", params)
+        if len(listed) >= apix.PAGE_SIZE or any(not t.get("isForecastTransaction") for t in listed):
+            raise apix.BuxferError("Buxfer's pages don't agree on whether this tag is used, so nothing was deleted",
+                                   rows=[tag_line(tag)])
+    return count
+
+async def transfers(tag):
+    """The transfers that have the tag."""
+    start = 1
+    while start <= TRANSFERS_MAX:
+        page = await apix.fetch_page_strictly("transactions", {"tagId": tag.get("id"), "navStart": start,
+                                                               "transactionType": apix.TYPE_CODES["transfer"]})
+        for t in page:
+            yield t
+        if len(page) < apix.PAGE_SIZE:
+            return
+        start += len(page)
+    raise Problem(f"This tag is on more than {TRANSFERS_MAX} transfers, too many to check against BUXFER_WRITE_ACCOUNTS. "
+                  "Nothing was changed", [tag_line(tag)])
 
 def uses_refused(what, tag):
     return write_policy.PolicyError(

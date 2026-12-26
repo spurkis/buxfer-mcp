@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials
+from buxfer_mcp import apix, credentials, tools
 
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
@@ -94,6 +94,11 @@ class Site:
         return self.ok(f'<div>Budget Details<table class="UIGrid UIItemList fullWidth">{html}</table>'
                        '<a href="/budget/edit?id=90&amp;editMode=schedule_future">Add Budget</a></div>')
 
+    def with_tag(self, query):
+        ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
+        return [t for t in self.tagged.get(str(query["tagId"]), []) if (ids is None or set(ids) & set(t))
+                and (str(query.get("transactionType")) != str(apix.TYPE_CODES["transfer"]) or len(t) == 2)]
+
     def answer(self, path, query, form):
         if path == "/apix/tags":
             return {"items": self.tags}
@@ -112,9 +117,14 @@ class Site:
                 "otherItems": [{"id": 1, "name": "Sample", "amounts": {}}]}
         if path == "/apix/reminders":
             return {"items": self.repeats}
+        if path == "/apix/transactions":
+            rows = [{"id": n, **({"account": {"id": int(t[0])}} if len(t) == 1 else
+                                 {"fromAccount": {"id": int(t[0])}, "toAccount": {"id": int(t[1])}})}
+                    for n, t in enumerate(self.with_tag(query))]
+            start = int(query["navStart"]) - 1
+            return {"items": rows[start:start + 10]}
         if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
-            ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
-            n = sum(ids is None or bool(set(ids) & set(t)) for t in self.tagged.get(str(query["tagId"]), []))
+            n = len(self.with_tag(query))
             return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
             return self.wizard(query)
@@ -735,6 +745,20 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
             for tags in (["1"], ["2", "1"]):
                 text, is_error = s.call("delete_tags", tags=tags)
                 assert is_error and "takes it off everything" in text and not s.posts, text
+        s = site(*[["11", "11"]] * 14, ["11", "99"])  # the last transfer is on the second page
+        assert "a transfer outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+        for path, answer in (("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')),
+                             ("/apix/transactions", {}), ("/apix/reminders", {}),
+                             *(("/apix/reminders", {"items": [{"accountId": 12, "tags": t}]})
+                               for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}]))):
+            for used in ([["12"]], [["11"]]):  # an answer that can't be read
+                s = site(*used)
+                s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
+                assert s.call("delete_tags", tags=["1"])[1] and not s.posts, (path, answer)
+        many = site(*[["11", "11"]] * 11)
+        with patch.object(tools.tags, "TRANSFERS_MAX", 10):
+            assert "too many to check" in many.call("delete_tags", tags=["1"])[0] and not many.posts
+        assert many.call("delete_tags", tags=["1"])[0].startswith("🗑️")
         failing = site(["11"])
         failing.fail = broken("/a/transactions", 0)
         assert failing.call("delete_tags", tags=["1"])[1] and not failing.posts

@@ -103,6 +103,15 @@ async def fetch_items(path, params=None):
     return data.get("items", []) or []
 
 
+async def fetch_page_strictly(path, params):
+    """One page's items, for a check that must not take an answer we don't know for an empty list."""
+    data = await apix_get(path, {"navStart": 1, **params})
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise BuxferError(f"Buxfer's /apix/{path} answer wasn't as expected; the website may have changed")
+    return items
+
+
 async def fetch_budgets():
     """The current period's budgets: (budgetedItems, otherItems)."""
     data = await apix_get("budgets")
