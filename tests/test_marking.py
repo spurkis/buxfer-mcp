@@ -784,3 +784,5 @@ def test_a_write_that_cannot_be_checked_is_a_warning_before_its_block():
     assert text.startswith("⚠️ Buxfer accepted this") and text.index("Don't send it again") < text.index("<buxfer-data")
     assert writes.unchecked(formatting.Problem("x"), "Look.") == ("⚠️ Buxfer accepted this, but it couldn't be checked: x"
                                                                   "\n\nDon't send it again. Look.")
+    for text in ("x; nothing was changed", "x. Nothing was deleted."):
+        assert writes.unchecked(formatting.Problem(text), "Look.") == writes.unchecked(formatting.Problem("x"), "Look.")

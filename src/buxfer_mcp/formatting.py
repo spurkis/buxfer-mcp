@@ -92,6 +92,14 @@ def explain(error):
         return str(error), list(error.rows)
     return f"unexpected {type(error).__name__}.", [f"Details: {quote(error)}"] if str(error) else []
 
+NO_CHANGE = re.compile(r"[;.] nothing was (?:changed|deleted|saved)\.?$", re.I)
+
+def explain_sent(error):
+    """explain, for an error that came after a write was sent: without its "nothing was changed", which was only about
+    the step that failed."""
+    text, rows = explain(error)
+    return NO_CHANGE.sub("", text), rows
+
 def failure(error, mark="❌ Error:"):
     """A failed call's answer."""
     text, rows = explain(error)

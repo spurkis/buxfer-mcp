@@ -212,5 +212,5 @@ Agents vary, so one pass is a sanity check, not proof.
 - Whether a JSON or OFX statement can bring in transactions as Reconciled (QIF and IIF don't: see [website-api.md](website-api.md)). With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
-- Budgets for all accounts (see [ADR 0005](ADR/0005-budgets.md)); changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.
+- Changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.
 - `delete_tags`: what it does to rules, a tag that isn't under another one, a tag on more than 500 transactions, and a transfer to an account that Buxfer doesn't list. The limits on accounts and tags passed live.

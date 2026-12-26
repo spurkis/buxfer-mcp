@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, audit, public_api, write_policy
 from .app import logger
-from .formatting import Problem, answer, explain, quote, quote_memo, word
+from .formatting import Problem, answer, explain_sent, quote, quote_memo, word
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -209,14 +209,14 @@ def unchecked(error, look, rows=(), *notes):
     an agent that takes it for a failure would send the write again. rows: more lines for the block."""
     audit.done(matches=False)
     logger.warning(f"Read-back failed: {type(error).__name__}")
-    text, own = explain(error)
+    text, own = explain_sent(error)
     return answer(f"⚠️ Buxfer accepted this, but it couldn't be checked: {text}\n\nDon't send it again. {look}",
                   [*own, *rows], *notes)
 
 def stopped(total, line, error, deleted):
     """The answer when a bulk delete stops part-way. deleted: what was said of the ones already deleted."""
     count = len(deleted)
-    text, own = explain(error)
+    text, own = explain_sent(error)
     left = total - count - 1
     return answer(f"❌ Stopped after deleting {count} of {total}: {text}",
                   ["Stopped at:", line, *own, *(["Already deleted:", *deleted] if deleted else [])],

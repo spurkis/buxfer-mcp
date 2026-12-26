@@ -197,7 +197,8 @@ Seen live on test tags, 2026-12-25.
 - A once-only budget has "never" under Repeat Until, `periodUnit` `never` and `stopDate` equal to its start.
 - Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budget.
   - `event` removes one period. `schedule_future` removes a period and the later ones **within its entry only**; later entries stay. `schedule_all` removes everything, but the form's address needs `eventId` and `eventDate`: Buxfer's own Delete All link has neither and gave an error. For a once-only budget the form has two hidden `editMode` fields, `schedule_all` and then `event`, and posting `event` deletes the budget.
-- **To confirm:** a budget for all accounts.
+- **A budget saved with a blank account** is accepted, and its edit form (`event` and `schedule_future`) has no account selected, no "No account" choice and an `accountId` without a value. Nothing on the page says "all accounts".
+- **To confirm:** how a budget shows whose account was closed. It might look the same.
 
 ## Sync (website)
 

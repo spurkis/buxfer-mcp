@@ -3,7 +3,7 @@ from pydantic import Field
 
 from .. import apix, audit, credentials, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import answer, explain, failure, fmt_amount, ident, name_of, quote
+from ..formatting import answer, explain_sent, failure, fmt_amount, ident, name_of, quote
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
 from ..website import web_txn, with_source
@@ -84,7 +84,7 @@ def split_lost(error, was):
     """The old split is gone and the new one failed: say so, and what the old pieces were."""
     now = ("the transaction may be whole or split" if isinstance(error, apix.UnsureError)
            else "the transaction is whole again")
-    text, rows = explain(error)
+    text, rows = explain_sent(error)
     return apix.BuxferError(f"The old split was removed, but splitting it again failed, so {now}: {text}", [*rows, *was])
 
 async def website_set_split(tid, pieces):
