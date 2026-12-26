@@ -113,7 +113,7 @@ class Site:
         if path == "/apix/reminders":
             return {"items": self.repeats}
         if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
-            ids = query["accountId"].split(",") if "accountId" in query else None
+            ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
             n = sum(ids is None or bool(set(ids) & set(t)) for t in self.tagged.get(str(query["tagId"]), []))
             return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
