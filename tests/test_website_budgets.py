@@ -124,7 +124,7 @@ class Site:
                                  {"fromAccount": {"id": int(t[0])}, "toAccount": {"id": int(t[1])}})}
                     for n, t in enumerate(self.with_tag(query))]
             start = int(query["navStart"]) - 1
-            return {"items": rows[start:start + 10]}
+            return {"items": rows[start:start + (10 if start == 0 else 50)]}
         if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
             n = len(self.with_tag(query)) + self.miscounted
             return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
@@ -746,7 +746,7 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
                   site(repeats=[{}])):  # no account to be read
             for tags in (["1"], ["2", "1"]):
                 text, is_error = s.call("delete_tags", tags=tags)
-                assert is_error and "takes it off everything" in text and not s.posts, text
+                assert is_error and "changes everything that has it" in text and not s.posts, text
         s = site(*[["11"]] * 14, ["11", "99"])  # the last one is on the second page
         assert "a transaction outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
         for path, answer in (("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')),
@@ -758,6 +758,9 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
                 s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
                 text, is_error = s.call("delete_tags", tags=["1"])
                 assert is_error and "Nothing was deleted" in text and not s.posts, (path, answer)
+        for n in (9, 10, 11, 39, 60, 61, 150):  # pages of 10, then of 50
+            s = site(*[["11"]] * n)
+            assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️"), n
         for wrong in (-1, 1):
             s = site(["11"], ["11"])
             s.miscounted = wrong

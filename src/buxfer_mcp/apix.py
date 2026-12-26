@@ -25,7 +25,7 @@ SIGN_IN_MESSAGE = (
     "Ask Claude to sign in with sign_in."
 )
 
-PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
+PAGE_SIZE = 10      # /apix/transactions returns 10 on its first page, whatever is asked, and up to 50 on a later one
 
 # transactionType codes the website's filters and forms use
 TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
@@ -119,7 +119,7 @@ async def fetch_budgets():
 
 
 async def fetch_transactions(params, limit, start=1):
-    """Up to limit transactions from navStart=start, 10 per request, one request at a time.
+    """Up to limit transactions from navStart=start, 10 or more per request, one request at a time.
 
     Returns (items, more): more is True when Buxfer may have further matches.
     The website gives no overall total."""
