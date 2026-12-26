@@ -100,6 +100,14 @@ async def check_tag_budgets(tags):
                 raise write_policy.PolicyError(f"Deleting a tag deletes its budget too, and nothing was changed. {e}",
                                                [*row, *e.rows]) from None
 
+SIDES = ("account", "fromAccount", "toAccount")
+
+def side_ids(r, side):
+    """The account ids a repeat has on one side, from the account itself and the id beside it."""
+    account = r.get(side)
+    found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
+    return {str(i) for i in found if i not in (None, "", 0, "0")}
+
 def txn_accounts(t):
     """Account ids a website transaction touches."""
     ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}

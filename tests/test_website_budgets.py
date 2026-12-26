@@ -60,6 +60,7 @@ class Site:
         self.budgets = {"1": self.number(entries)} if entries else {}
         self.others = {str(i): amount for i, amount in others}   # other tags' budgets this month
         self.requests, self.posts, self.next_id = [], [], 900
+        self.repeats, self.tagged = [], {}
         self.fail = lambda site, path, n: None        # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
@@ -109,6 +110,12 @@ class Site:
             return {"budgetedItems": [{"id": int(i), "name": names.get(i, "Another"), "amounts": {
                 "budgeted": {"amount": a}, "activity": {"amount": len(self.requests)}}} for i, a in now.items()],
                 "otherItems": [{"id": 1, "name": "Sample", "amounts": {}}]}
+        if path == "/apix/reminders":
+            return {"items": self.repeats}
+        if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
+            ids = query["accountId"].split(",") if "accountId" in query else None
+            n = sum(ids is None or bool(set(ids) & set(t)) for t in self.tagged.get(str(query["tagId"]), []))
+            return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
             return self.wizard(query)
         if path == "/budget/edit" and "tagId" in query:
@@ -711,6 +718,35 @@ def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
     site = Site(entry(month(0), account="12"))
     assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and "/budget/edit" not in site.requests
+
+
+def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
+    def site(*tagged, repeats=()):
+        s = Site()
+        s.tagged = {"1": tagged}
+        s.repeats = [{"id": 5, "tags": [{"id": 1}], **r} for r in repeats]
+        return s
+    for limit in ("Sample Account", "11"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for s in (site(["11"], ["12"]), site(["11", "12"]),  # the second is a transfer to the other account
+                  site(["99"]),  # an account that Buxfer doesn't list
+                  site(repeats=[{"accountId": 12}]), site(repeats=[{"fromAccount": {"id": 11}, "toAccount": {"id": 12}}]),
+                  site(repeats=[{}])):  # no account to be read
+            for tags in (["1"], ["2", "1"]):
+                text, is_error = s.call("delete_tags", tags=tags)
+                assert is_error and "takes it off everything" in text and not s.posts, text
+        failing = site(["11"])
+        failing.fail = broken("/a/transactions", 0)
+        assert failing.call("delete_tags", tags=["1"])[1] and not failing.posts
+        s = site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}])
+        assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️")
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Nothing here")  # no allowed account must not mean all of them
+    for account in ("11", "99"):
+        s = site([account])
+        assert s.call("delete_tags", tags=["1"])[1] and not s.posts
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    s = site(["12"], repeats=[{"accountId": 12}])
+    assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️") and "/a/transactions" not in s.requests
 
 
 def test_deletes_off_and_budgets_off(monkeypatch):

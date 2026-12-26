@@ -213,3 +213,4 @@ Agents vary, so one pass is a sanity check, not proof.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
 - `save_budget` and `delete_budget`: the live checks of [ADR 0005](ADR/0005-budgets.md). Budgets for all accounts, which both refuse until then.
+- `delete_tags` with `BUXFER_WRITE_ACCOUNTS` set: refused for a tag on a transaction, a transfer, a repeating transaction or a budget outside those accounts, allowed for one used only inside them.

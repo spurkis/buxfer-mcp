@@ -6,7 +6,7 @@ from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, name_of, quote
 from ..inputs import joined
 from ..website import website_or_public, with_note, with_source
-from ..writes import DELETE_MAX, confirm_items, split_refs
+from ..writes import DELETE_MAX, SIDES, confirm_items, side_ids, split_refs
 
 def format_tag(tag):
     text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
@@ -139,6 +139,37 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         logger.error(f"Error saving a tag: {e}")
         return failure(e)
 
+async def check_tag_uses(tags):
+    """Before tags are deleted, which takes them off everything: with accounts limited, the transactions and repeating
+    transactions that have them must all be in allowed accounts. Buxfer's lists leave future-dated transactions out, so
+    those aren't checked."""
+    if write_policy.all_accounts_allowed():
+        return
+    names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")}
+    inside = [i for i, name in names.items() if write_policy.is_allowed(i, name)]
+    outside = [i for i in names if i not in inside]
+    repeats = await apix.fetch_items("reminders")
+
+    async def count(tag, ids):  # without ids Buxfer would count every account
+        return await apix.fetch_total({"tagId": tag.get("id"), "accountId": ",".join(ids)}) if ids else 0
+
+    for tag in tags:
+        for r in repeats:
+            if str(tag.get("id")) in {str(t.get("id")) for t in r.get("tags") or [] if isinstance(t, dict)}:
+                ids = set().union(*(side_ids(r, side) for side in SIDES))
+                if not ids or not all(write_policy.is_allowed(i, names.get(i)) for i in ids):
+                    raise uses_refused("a repeating transaction", tag)
+        # A transfer with one side outside counts under both, so each side is counted by itself. A closed account may
+        # not be in the list of accounts: its transactions are missing from the allowed ones
+        total = await apix.fetch_total({"tagId": tag.get("id")})
+        if total and (await count(tag, outside) or await count(tag, inside) != total):
+            raise uses_refused("transactions", tag)
+
+def uses_refused(what, tag):
+    return write_policy.PolicyError(
+        f"Deleting a tag takes it off everything that has it. This one is on {what} outside the accounts that "
+        f"BUXFER_WRITE_ACCOUNTS allows ({write_policy.HOW_TO}). Nothing was changed.", [tag_line(tag)])
+
 async def website_delete_tags(refs, ctx):
     write_policy.check_delete("tags")
     by_name, tags = await tags_by_name()
@@ -149,6 +180,7 @@ async def website_delete_tags(refs, ctx):
     if parents:
         raise Problem("A tag has tags under it: delete or move them first", [tag_line(parents[0])])
     await writes.check_tag_budgets(found)
+    await check_tag_uses(found)
     lines = [tag_line(t) for t in found]
     note = ""
     if len(found) > 1:
@@ -183,7 +215,7 @@ async def website_delete_tags(refs, ctx):
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets; needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets, transactions and repeating transactions; needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
     try:
         refs = split_refs(joined(tags))
