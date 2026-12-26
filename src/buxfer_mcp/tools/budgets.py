@@ -62,21 +62,26 @@ async def budget_of_tag(ref):
     if entries is None:
         return answer("ℹ️ Buxfer shows no budget for this tag.", [f"Tag: {name_of(tag)}"],
                       "Buxfer gives the same answer when something goes wrong on its side.")
-    details, unread = {}, 0
+    details, unread, blank = {}, 0, set()
     for entry in sorted(entries, key=lambda e: (not is_current(e), e["start"]))[:FORMS_MAX]:
         try:
             details[entry["event_id"]] = await apix.fetch_budget_details(entry, tag.get("id"))
         except (apix.SessionError, pacing.BusyError):
             raise
+        except apix.NoAccountShown:
+            blank.add(entry["event_id"])
         except ValueError as e:
             logger.warning(f"Couldn't read a budget entry's form: {type(e).__name__}")
             unread += 1
     return answer(f"📊 **Budget of one tag** ({len(entries)} {'entry' if len(entries) == 1 else 'entries'}, oldest first)",
                   [f"Tag: {name_of(tag)} (ID {ident(tag.get('id'))})",
-                   *(format_entry(e, details.get(e["event_id"])) + ("" if e["event_id"] in details else " | type and account not read")
+                   *(format_entry(e, details.get(e["event_id"])) + ("" if e["event_id"] in details else " | no account shown" if e["event_id"] in blank
+                                                                      else " | type and account not read")
                      for e in entries[-SHOWN_MAX:])],
                   len(entries) > SHOWN_MAX and f"ℹ️ Only the last {SHOWN_MAX} entries are shown. The older ones are in Buxfer.",
                   len(entries) > FORMS_MAX and f"ℹ️ The type and account take a request per entry, so only {FORMS_MAX} were read.",
+                  blank and "ℹ️ Where no account is shown, the budget may be for all accounts, or its account may be closed: Buxfer's "
+                            "form doesn't say which. Such a budget can be changed only in Buxfer.",
                   unread and f"⚠️ Buxfer's form for {unread} of them wasn't as expected, so their type and account are unknown.")
 
 @tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
@@ -114,12 +119,8 @@ NO_ACCOUNT = ("A budget that names no account, and so is for all accounts, can't
               "don't show for certain which budgets are for all accounts. The person can do it in Buxfer. {}Nothing was changed")
 
 def check_account(account_id, name, doing, hint=""):
-    """Check an entry's account against the limits. "" or "0" is none, which needs every account allowed."""
+    """Check an entry's account against the limits. "" or "0" is none, refused with any limit: write_policy.check skips it."""
     if account_id in ("", "0"):
-        if not write_policy.all_accounts_allowed():
-            raise write_policy.PolicyError(
-                "A budget that names no account is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some "
-                f"({write_policy.HOW_TO}). {hint}Nothing was changed.")
         raise Problem(NO_ACCOUNT.format(doing, hint))
     write_policy.check({account_id: name}, "budgets")
 

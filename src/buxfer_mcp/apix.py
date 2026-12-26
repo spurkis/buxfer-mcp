@@ -170,6 +170,10 @@ class BuxferError(Problem):
     """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
 
 
+class NoAccountShown(BuxferError):
+    """A budget entry's edit form is as expected, but has no account selected."""
+
+
 class UnsureError(BuxferError):
     """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, so
     nothing sends the write again through the public API."""
@@ -624,7 +628,7 @@ async def fetch_budget_edit(entry, tag_id, date, mode):
         raise BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
     chosen = [(value, label) for value, label, on in parse_choices(html).get("accountId", ()) if on]
     if not chosen and not fields.get("accountId"):
-        raise BuxferError("Buxfer's edit form shows no account for a budget entry. It may be for all accounts, or its account "
+        raise NoAccountShown("Buxfer's edit form shows no account for a budget entry. It may be for all accounts, or its account "
                           "may be closed: that can't be told here. The person can change it in Buxfer; nothing was changed")
     if len(chosen) != 1 or not chosen[0][0].isdecimal() or chosen[0][0] != fields.get("accountId"):
         raise BuxferError("The account of a budget entry can't be told from Buxfer's edit form; nothing was changed")

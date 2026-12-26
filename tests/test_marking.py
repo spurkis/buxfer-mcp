@@ -15,6 +15,7 @@ import pytest
 from mcp.client import Client
 
 from buxfer_mcp import apix, credentials, formatting, public_api, server, tools, writes
+from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
 from test_hardening import call
 from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_txn
@@ -786,3 +787,15 @@ def test_a_write_that_cannot_be_checked_is_a_warning_before_its_block():
                                                                   "\n\nDon't send it again. Look.")
     for text in ("x; nothing was changed", "x. Nothing was deleted."):
         assert writes.unchecked(formatting.Problem(text), "Look.") == writes.unchecked(formatting.Problem("x"), "Look.")
+
+
+@pytest.mark.parametrize("say", [
+    lambda e: writes.stopped(3, "• one", e, []),
+    lambda e: budget_tools.part_done(e, {"name": "Sample"}, "delete", ["• one"], "• two", [], "2030-01-01"),
+    lambda e: str(split_tools.split_lost(e, [])),
+    lambda e: repeat_tools.part_deleted(e, "2030-01-01", "2030-02-01", {}, "Look."),
+], ids=["stopped", "budget", "split", "repeat"])
+def test_a_later_step_does_not_say_nothing_was_changed(say):
+    """Other steps were already saved."""
+    text = say(formatting.Problem("the form is odd; nothing was changed"))
+    assert "the form is odd" in text and "nothing was changed" not in text

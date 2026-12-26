@@ -86,7 +86,7 @@ Every check passes, for every entry that will be touched, before the first form 
 | `BUXFER_ALLOW_DELETE=no` | | | refused, one period included |
 
 - **They add up:** a budget must pass the account limit and the tag limit. Neither makes up for the other.
-- **A budget for all accounts is refused,** whatever the limits: see [below](#no-budgets-for-all-accounts). With `BUXFER_WRITE_ACCOUNTS` set to some accounts the refusal names that setting, as `write_policy.check` skips an empty account id.
+- **A budget for all accounts is refused,** whatever the limits: see [below](#no-budgets-for-all-accounts). The refusal doesn't name `BUXFER_WRITE_ACCOUNTS`, as a wider limit wouldn't help.
 - **An account that can't be read** stops the write, with accounts limited or not (safeguard 4).
 - **No limit of its own.** There is no `BUXFER_WRITE_BUDGETS`: a budget has no name, and the tag already says which one is meant.
 
