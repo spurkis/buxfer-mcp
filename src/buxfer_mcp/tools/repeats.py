@@ -7,9 +7,7 @@ from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain, failure, fmt_amount, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import find_by_name, with_source
-from ..writes import check_amount, check_policy, check_tags, compare, diffs_note, web_date
-
-SIDES = ("account", "fromAccount", "toAccount")
+from ..writes import SIDES, check_amount, check_policy, check_tags, compare, diffs_note, side_ids, web_date
 
 def types_of(r):
     """What a repeat's `type` (a word) and `transactionType` (the form's code) say, as words. They should agree."""
@@ -19,12 +17,6 @@ def types_of(r):
 
 def type_of(r):
     return next((t for t in types_of(r) if t in apix.TYPE_CODES), r.get("type"))
-
-def side_ids(r, side):
-    """The account ids a repeat has on one side, from the account itself and the id beside it."""
-    account = r.get(side)
-    found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
-    return {str(i) for i in found if i not in (None, "", 0, "0")}
 
 def side_empty(r, side):
     """Whether Buxfer says that a side has no account: a key without a value. A one-sided transfer has null as the

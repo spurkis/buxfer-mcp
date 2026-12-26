@@ -190,6 +190,25 @@ def test_delete_tag_with_children_is_refused_unless_both_go():
     assert out.startswith("🗑️ Deleted 2 tags") and "budgets are deleted" in asked[0]
 
 
+def test_deleting_a_tag_needs_the_one_above_it_allowed(monkeypatch):
+    """Buxfer gives its transactions that tag."""
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample / *, Other")
+    site = Site()
+    out = site.call(tools.tags.delete_tags, "Sample / Sub")
+    assert out.startswith("🔒") and "It is under: " in out and site.posts == []
+    assert "transactions lose them:" in site.call(tools.tags.delete_tags, "Other")
+    site.tags = [t for t in site.tags if t["id"] != 1]  # the one above isn't listed
+    assert site.call(tools.tags.delete_tags, "2").startswith("🔒") and len(site.posts) == 1
+    site = Site()
+    for tag in site.tags:
+        del tag["parentId"]
+    assert "Nothing was deleted" in site.call(tools.tags.delete_tags, "Sample / Sub") and site.posts == []
+    assert site.call(tools.tags.delete_tags, "Other").startswith("🗑️")
+    monkeypatch.setenv("BUXFER_WRITE_TAGS", "Sample, Sample / *")
+    out = Site().call(tools.tags.delete_tags, "Sample / Sub")
+    assert out.startswith("🗑️") and "get the tag above instead" in out
+
+
 def test_delete_tags_not_confirmed():
     site = Site()
     ctx, _ = fake_ctx(confirm=False)

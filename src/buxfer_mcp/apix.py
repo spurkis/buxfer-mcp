@@ -25,7 +25,7 @@ SIGN_IN_MESSAGE = (
     "Ask Claude to sign in with sign_in."
 )
 
-PAGE_SIZE = 10      # /apix/transactions returns 10 per page, whatever is asked
+PAGE_SIZE = 10      # /apix/transactions returns 10 on its first page, whatever is asked, and up to 50 on a later one
 
 # transactionType codes the website's filters and forms use
 TYPE_CODES = {"expense": 3, "income": 4, "transfer": 6, "refund": 9}
@@ -103,6 +103,15 @@ async def fetch_items(path, params=None):
     return data.get("items", []) or []
 
 
+async def fetch_page_strictly(path, params):
+    """One page's items, for a check that must not take an answer we don't know for an empty list."""
+    data = await apix_get(path, {"navStart": 1, **params})
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise BuxferError(f"Buxfer's /apix/{path} answer wasn't as expected; the website may have changed")
+    return items
+
+
 async def fetch_budgets():
     """The current period's budgets: (budgetedItems, otherItems)."""
     data = await apix_get("budgets")
@@ -110,7 +119,7 @@ async def fetch_budgets():
 
 
 async def fetch_transactions(params, limit, start=1):
-    """Up to limit transactions from navStart=start, 10 per request, one request at a time.
+    """Up to limit transactions from navStart=start, 10 or more per request, one request at a time.
 
     Returns (items, more): more is True when Buxfer may have further matches.
     The website gives no overall total."""
@@ -642,6 +651,12 @@ async def fetch_budget_form(choices):
     if body.get("status") != "OK" or str(action).split("?")[0] != BUDGET_SAVE or not body.get("authToken"):
         return None
     return body["authToken"], action, fields, body["html"]
+
+
+async def offers_new_budget(tag_name):
+    """Whether the wizard would let this tag have a new budget, which it does only when it has none. Changes nothing."""
+    return await fetch_budget_form({"startDate": datetime.date.today().replace(day=1).isoformat(), "inputType": "expense",
+                                    "tagName": tag_name, "periodUnit": "2", "budgetedAmount": "1.00"}) is not None
 
 
 # === Sync. See docs/website-api.md, "Sync". ===

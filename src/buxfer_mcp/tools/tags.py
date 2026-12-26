@@ -6,7 +6,7 @@ from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, name_of, quote
 from ..inputs import joined
 from ..website import website_or_public, with_note, with_source
-from ..writes import DELETE_MAX, confirm_items, split_refs
+from ..writes import DELETE_MAX, SIDES, confirm_items, side_ids, split_refs
 
 def format_tag(tag):
     text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
@@ -139,19 +139,114 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         logger.error(f"Error saving a tag: {e}")
         return failure(e)
 
+USES_MAX = 500  # a tag's transactions are read 10 to 50 at a time
+
+async def check_tag_uses(tags):
+    """Before tags are deleted, which takes them off everything: with accounts limited, the transactions and repeating
+    transactions that have them must all be in allowed accounts. Any doubt refuses, as a delete can't be undone.
+    Buxfer's lists leave out future-dated transactions, and split ones whose tag is on the whole and not on a piece, so
+    those aren't checked."""
+    if write_policy.all_accounts_allowed():
+        return
+    names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")}
+    repeats = [(repeat_accounts(r), tag_ids(r)) for r in await apix.fetch_page_strictly("reminders", {})]
+
+    def allowed(ids):
+        return bool(ids) and all(write_policy.is_allowed(i, names.get(i)) for i in ids)
+
+    for tag in tags:
+        if not all(allowed(accounts) for accounts, ids in repeats if str(tag.get("id")) in ids):
+            raise uses_refused("a repeating transaction", tag)
+        for t in await tagged_transactions(tag):
+            if not allowed({str(i) for i in writes.txn_accounts(t)}):
+                raise uses_refused("a transaction", tag)
+
+def check_parent_tags(found, tags):
+    """Before tags are deleted: Buxfer gives a deleted tag's transactions the tag it was under, so that one must be
+    allowed as well."""
+    if write_policy.allowed_tags() is None:
+        return
+    by_id = {str(t.get("id")): t for t in tags}
+    for tag in found:
+        if "parentId" not in tag and " / " in str(tag.get("name")):
+            raise apix.BuxferError("Buxfer doesn't say whether this tag is under another one, which would then need to be "
+                                   "allowed too. Nothing was deleted.", rows=[tag_line(tag)])
+        if is_nested(tag):
+            parent = by_id.get(str(tag.get("parentId")))
+            if not parent or not write_policy.tag_allowed(parent.get("name")):
+                raise write_policy.PolicyError(
+                    "Buxfer gives the transactions of a deleted tag the tag it was under, and BUXFER_WRITE_TAGS doesn't "
+                    f"allow that one ({write_policy.HOW_TO}). Nothing was changed.",
+                    [f"To delete: {tag_line(tag)}", *([f"It is under: {tag_line(parent)}"] if parent else [])])
+
+def is_nested(tag):
+    return tag.get("parentId") not in (None, "", 0, "0", -1, "-1")
+
+def what_happens(tags):
+    """What a delete does to the transactions, for the confirmation and the answer."""
+    nested = sum(map(is_nested, tags))
+    if not nested:
+        return "Their transactions lose them"
+    if nested == len(tags):
+        return "Their transactions get the tag above instead"
+    return "Their transactions lose them, or get the tag above instead where there is one"
+
+def not_checked():
+    """What check_tag_uses can't see, for the person who approves the delete."""
+    return "" if write_policy.all_accounts_allowed() else (
+        "Not checked against BUXFER_WRITE_ACCOUNTS, as Buxfer doesn't list them: transactions with a future date, and "
+        "split ones that had the tag before the split.")
+
+def repeat_accounts(r):
+    return set().union(*(side_ids(r, side) for side in SIDES))
+
+def tag_ids(r):
+    """The ids of a repeat's tags. One without tags has an empty list."""
+    tags = r.get("tags")
+    if not isinstance(tags, list) or not all(isinstance(t, dict) and t.get("id") for t in tags):
+        raise apix.BuxferError("The tags of a repeating transaction couldn't be read.")
+    return {str(t["id"]) for t in tags}
+
+async def tagged_transactions(tag):
+    """Every transaction that has the tag. As many as the total on Buxfer's own list page, or it's refused: one of the
+    two may have been cut short or changed."""
+    total = await apix.fetch_total({"tagId": tag.get("id")})
+    found, page, start = [], None, 1
+    while total <= USES_MAX and start <= USES_MAX + apix.PAGE_SIZE and (page is None or len(page) >= apix.PAGE_SIZE):
+        page = await apix.fetch_page_strictly("transactions", {"tagId": tag.get("id"), "navStart": start})
+        found += page
+        start += len(page)  # the first page has 10, a later one up to 50
+    if total > USES_MAX:
+        raise Problem(f"This tag is on more than {USES_MAX} transactions, too many to check against "
+                      "BUXFER_WRITE_ACCOUNTS. The person can delete it in Buxfer.", [tag_line(tag)])
+    if len({t.get("id") for t in found if not t.get("isForecastTransaction")}) != total:
+        raise apix.BuxferError("Buxfer's pages don't agree on how many transactions have this tag.", rows=[tag_line(tag)])
+    return found
+
+def uses_refused(what, tag):
+    return write_policy.PolicyError(
+        f"Deleting a tag changes everything that has it. This one is on {what} outside the accounts that "
+        f"BUXFER_WRITE_ACCOUNTS allows ({write_policy.HOW_TO}). Nothing was changed.", [tag_line(tag)])
+
 async def website_delete_tags(refs, ctx):
     write_policy.check_delete("tags")
     by_name, tags = await tags_by_name()
     found = [find_tag(by_name, tags, r) for r in refs]
     write_policy.check_tags([t.get("name") for t in found])
+    check_parent_tags(found, tags)
     ids = {str(t.get("id")) for t in found}
     parents = [t for t in found if any(str(c.get("parentId")) == str(t.get("id")) and str(c.get("id")) not in ids for c in tags)]
     if parents:
         raise Problem("A tag has tags under it: delete or move them first", [tag_line(parents[0])])
+    try:
+        await writes.check_tag_budgets(found)
+        await check_tag_uses(found)
+    except Problem as e:
+        raise apix.BuxferError(f"Nothing was deleted: the check of where the tags are used failed. {e}", rows=e.rows) from None
     lines = [tag_line(t) for t in found]
     note = ""
     if len(found) > 1:
-        go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? Their transactions lose them and their budgets are deleted.", lines)
+        go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? {what_happens(found)}, and their budgets are deleted. {not_checked()}".rstrip(), lines)
         if not go:
             return "🛑 Not confirmed, so nothing was deleted."
     # children before parents
@@ -169,7 +264,7 @@ async def website_delete_tags(refs, ctx):
             return with_note(note, writes.stopped(len(found), line, e, deleted))
         deleted.append(line)
     done = (f"🗑️ Deleted {len(deleted)} tag{'s' if len(deleted) != 1 else ''} (this can't be undone; "
-            "their transactions lost them and their budgets were deleted):")
+            f"their budgets went too). {what_happens(found)}:")
     try:
         _, after = await tags_by_name()
     except Exception as e:
@@ -178,11 +273,11 @@ async def website_delete_tags(refs, ctx):
     if left:
         raise apix.BuxferError(f"Buxfer still shows {len(left)} of these {len(lines)} tags after the delete",
                                ["Asked to delete:", *lines, "Still there:", *left])
-    return note + answer(done, lines)
+    return note + answer(done, lines, not_checked())
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
 async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer removes the tag from every transaction and deletes its budgets. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead, which BUXFER_WRITE_TAGS must allow too. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
     try:
         refs = split_refs(joined(tags))

@@ -606,6 +606,18 @@ def refused_budget(x):
         return budget_site(x, budget_entry(month(0))).remove(tag="1")[0]
 
 
+def refused_tag_with_a_budget(x):
+    with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="Something else"):
+        return budget_site(x, budget_entry(month(0))).call("delete_tags", tags=["1"])[0]
+
+
+def refused_tag_in_other_accounts(x):
+    site = budget_site(x)
+    site.tagged = {"1": [["12"]]}
+    with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="Something else"):
+        return site.call("delete_tags", tags=["1"])[0]
+
+
 def budget_of_unknown_periods(x):
     return budget_site(x, budget_entry(month(0), every=x)).remove("one_period", month(0), tag="1")[0]
 
@@ -655,7 +667,8 @@ SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, 
              change_repeat_warning, change_repeat_in_part, delete_repeat, skip_repeat,
              delete_repeat_warning, refused_repeat, calendar_date, budget_of_a_tag, no_budget, create_budget,
              create_budget_warning, create_budget_unread, second_budget, delete_budget, delete_budget_warning,
-             delete_budget_in_part, refused_budget, budget_of_unknown_periods,
+             delete_budget_in_part, refused_budget, refused_tag_with_a_budget,
+             refused_tag_in_other_accounts, budget_of_unknown_periods,
              change_budget, change_budget_warning, change_budget_in_part, unchanged_budget,
              check_sync, check_sync_list_error, refused_sync, sync_not_continued]
 

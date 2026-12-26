@@ -73,6 +73,41 @@ async def check_policy(ids, public=False, kind="transactions"):
         names = {str(i.get("id")): i.get("name") for i in items}
     write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
+async def check_tag_budgets(tags):
+    """Before tags are deleted, which deletes their budgets too: with accounts limited, every budget entry must name an
+    allowed account, or the account limit could be got around by deleting the tag."""
+    if write_policy.all_accounts_allowed():
+        return
+    listed = {str(b.get("id")) for b in (await apix.fetch_budgets())[0]}
+    names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")} if write_policy.needs_names() else {}
+    for tag in tags:
+        row = [f"Tag: {quote(tag.get('name'))}"]
+        entries = await apix.fetch_budget_entries(tag.get("id"))
+        if entries is None:  # a general error, so two more signs must agree that there's no budget
+            if str(tag.get("id")) in listed or not await apix.offers_new_budget(tag.get("name")):
+                raise Problem("Deleting a tag deletes its budget too, and Buxfer's pages don't agree on whether this tag "
+                              "has one.", row)
+            continue
+        for entry in entries:
+            account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
+            if account == "0":
+                raise write_policy.PolicyError(
+                    "Deleting a tag deletes its budget too. This tag's budget names no account, so it's for all accounts, "
+                    f"and BUXFER_WRITE_ACCOUNTS allows only some ({write_policy.HOW_TO}). Nothing was changed.", row)
+            try:
+                write_policy.check({account: names.get(account)}, "tags")
+            except write_policy.PolicyError as e:
+                raise write_policy.PolicyError(f"Deleting a tag deletes its budget too, and nothing was changed. {e}",
+                                               [*row, *e.rows]) from None
+
+SIDES = ("account", "fromAccount", "toAccount")
+
+def side_ids(r, side):
+    """The account ids a repeat has on one side, from the account itself and the id beside it."""
+    account = r.get(side)
+    found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
+    return {str(i) for i in found if i not in (None, "", 0, "0")}
+
 def txn_accounts(t):
     """Account ids a website transaction touches."""
     ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}

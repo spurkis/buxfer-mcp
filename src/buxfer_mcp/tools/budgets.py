@@ -627,9 +627,7 @@ async def read_deleted(tag, tags, entries, entry, date, apply_to, was, before):
     listed, after = await budgeted(tag, tags)
     if not expected and left is None:
         # The error for "no budget" proves little, so the wizard must agree
-        form = await apix.fetch_budget_form({"startDate": datetime.date.today().replace(day=1).isoformat(), "inputType": "expense",
-                                             "tagName": tag.get("name"), "periodUnit": "2", "budgetedAmount": "1.00"})
-        if listed or not form:
+        if listed or not await apix.offers_new_budget(tag.get("name")):
             raise Problem("Buxfer's pages don't agree on whether the budget is gone.")
     left = left or []
     others = others_changed(before, after)

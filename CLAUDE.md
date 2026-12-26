@@ -106,7 +106,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Status + Account
 - Any combination supported by API
 
-**API Endpoint**: `GET /apix/transactions` (website, 10 per request; up to `limit` per call), `GET /api/transactions` (fallback, 100 per page)
+**API Endpoint**: `GET /apix/transactions` (website, 10 to 50 per request; up to `limit` per call), `GET /api/transactions` (fallback, 100 per page)
 
 #### 4. count_transactions
 **Purpose**: Count transactions by status, and by account with `by_account=true` (up to three more requests per account)
@@ -239,7 +239,7 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 ## Limitations and Constraints
 
 ### API Limitations
-- 10 transactions per request on the website, 100 on the public API
+- 10 to 50 transactions per request on the website, 100 on the public API
 - Token may expire (require refresh)
 - Rate limiting may apply (not documented); a 429 or 503 pauses every request (`pacing.py`)
 
@@ -372,7 +372,7 @@ Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 - List accounts: < 1 second
 - Add transaction: < 2 seconds
 - List transactions (100): < 2 seconds
-- List transactions on the website: 10 per request, one request at a time
+- List transactions on the website: 10 to 50 per request, one request at a time
 
 ## Maintenance
 

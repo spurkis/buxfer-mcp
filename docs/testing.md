@@ -10,7 +10,7 @@ The fakes should copy what Buxfer really does, and cover at least:
 
 - The add form (`GET /transaction/add?__mode=async`): JSON with a minimal `html` form and an `authToken`.
 - Posting it (`POST /w/transaction/add?__mode=async`): `status=OK` for valid input, and `status=ERROR` with Buxfer's exact messages for a memo over 1,000 characters, a date before 1980, a negative amount, and a transfer with neither account. The request must carry `__authToken`, `x-requested-with` and `periodUnit=never`.
-- Reading back (`GET /apix/transactions`): pages of 10 with a per-page `numTotalItems`, a transfer (`fromAccount` and `toAccount`), a one-sided transfer, a zero amount, and no future rows unless the query has `keywords`, even with a date range. A keyword search may miss a row for about a second after it's saved.
+- Reading back (`GET /apix/transactions`): a first page of 10 and later ones of up to 50, with a per-page `numTotalItems`, a transfer (`fromAccount` and `toAccount`), a one-sided transfer, a zero amount, and no future rows unless the query has `keywords`, even with a date range. A keyword search may miss a row for about a second after it's saved.
 - The edit form (`GET /transaction/edit?id=&__mode=async`): `url`, `memo`, `status` and a future date; and the generic error page for an unknown id.
 - A busy Buxfer: 429 and 503, with and without `Retry-After`, at each step of a save. Real Buxfer has not been seen to send either. A fake clock (`tests/test_pacing.py`) keeps these from waiting.
 - An expired session: Buxfer's generic "Sorry, an error was encountered" page, which the server must report as a sign-in problem, not a failed write.
@@ -213,3 +213,4 @@ Agents vary, so one pass is a sanity check, not proof.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
 - Budgets for all accounts, which `save_budget` and `delete_budget` refuse until then (check 18 of [ADR 0005](ADR/0005-budgets.md)); changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.
+- `delete_tags`: what it does to rules, a tag that isn't under another one, a tag on more than 500 transactions, and a transfer to an account that Buxfer doesn't list. The limits on accounts and tags passed live.

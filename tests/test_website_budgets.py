@@ -65,6 +65,7 @@ class Site:
         self.budgets = {"1": self.number(entries)} if entries else {}
         self.others = {str(i): amount for i, amount in others}   # other tags' budgets this month
         self.requests, self.posts, self.next_id = [], [], 900
+        self.repeats, self.tagged, self.miscounted = [], {}, 0
         self.fail = lambda site, path, n: None        # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
@@ -98,6 +99,11 @@ class Site:
         return self.ok(f'<div>Budget Details<table class="UIGrid UIItemList fullWidth">{html}</table>'
                        '<a href="/budget/edit?id=90&amp;editMode=schedule_future">Add Budget</a></div>')
 
+    def with_tag(self, query):
+        ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
+        return [t for t in self.tagged.get(str(query["tagId"]), []) if (ids is None or set(ids) & set(t))
+                and (str(query.get("transactionType")) != str(apix.TYPE_CODES["transfer"]) or len(t) == 2)]
+
     def answer(self, path, query, form):
         if path == "/apix/tags":
             return {"items": self.tags}
@@ -114,10 +120,25 @@ class Site:
             return {"budgetedItems": [{"id": int(i), "name": names.get(i, "Another"), "amounts": {
                 "budgeted": {"amount": a}, "activity": {"amount": len(self.requests)}}} for i, a in now.items()],
                 "otherItems": [{"id": 1, "name": "Sample", "amounts": {}}]}
+        if path == "/apix/reminders":
+            return {"items": self.repeats}
+        if path == "/apix/transactions":
+            if "," in str(query.get("accountId", "")):  # only the list page takes several accounts
+                return {"error": {"message": "Sorry, an error was encountered."}}
+            rows = [{"id": n, **({"account": {"id": int(t[0])}} if len(t) == 1 else
+                                 {"fromAccount": {"id": int(t[0])}, "toAccount": {"id": int(t[1])}})}
+                    for n, t in enumerate(self.with_tag(query))]
+            start = int(query["navStart"]) - 1
+            return {"items": rows[start:start + (10 if start == 0 else 50)]}
+        if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
+            n = len(self.with_tag(query)) + self.miscounted
+            return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
             return self.wizard(query)
         if path == "/budget/edit" and "tagId" in query:
             return self.details_list(query["tagId"])
+        if path == "/tag/delete":
+            return self.ok(f'<form action="/w/tag/delete">{hidden({"id": query["id"]})}</form>')
         if path in ("/budget/edit", "/budget/delete"):
             tag_id, e = next(((t, e) for t, es in self.budgets.items() for e in es if e["id"] == query["eventId"]))
             single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
@@ -150,6 +171,9 @@ class Site:
                 rollover=form["isRolledOver"] == "on", account=form["accountId"], type=form["inputType"], every=CODES[unit][0])])
         elif path == "/w/budget/delete":
             self.delete(form)
+        elif path == "/w/tag/delete":
+            self.tags = [t for t in self.tags if str(t["id"]) != form["id"]]
+            self.budgets.pop(form["id"], None)
         else:
             raise AssertionError(path)
         self.after_post(self, form)
@@ -926,6 +950,90 @@ def test_limits_on_tags_and_accounts(monkeypatch):
         # an entry that isn't touched may have another account
         site = Site(entry(month(0), month(1), account="12"), entry(month(2)))
         assert site.remove("this_and_future", month(2))[0].startswith("🗑️")
+
+
+def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
+    """A tag's budget goes with it, so the same accounts must be allowed."""
+    def answer(site, tags=("1",)):
+        text, is_error = site.call("delete_tags", tags=list(tags))
+        assert is_error and "Deleting a tag deletes its budget too" in text and not site.posts, text
+        return text
+    for limit in ("Sample Account", "11"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for bad in ({"account": "12"}, {"account": "0"}):  # past and future entries count too
+            assert "BUXFER_WRITE_ACCOUNTS" in answer(Site(entry(month(-3), month(-2)), entry(month(3), **bad)))
+        assert "BUXFER_WRITE_ACCOUNTS" in answer(Site(entry(month(0), account="12")), ("2", "1"))
+        broken_wizard, listed = Site(), Site(others=[(1, 5)])
+        broken_wizard.change_page = lambda path, body: Site.ERROR if path == "/budget/add" else body
+        assert "don't agree" in answer(broken_wizard) and "don't agree" in answer(listed)
+        for page in ("/budget/edit", "/apix/budgets"):
+            site = Site(entry(month(0)))
+            site.fail = broken(page, 0)
+            assert site.call("delete_tags", tags=["1"])[1] and not site.posts
+        for site in (Site(entry(month(0))), Site()):
+            assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and site.posts[0][0] == "/w/tag/delete"
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    site = Site(entry(month(0), account="12"))
+    assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and "/budget/edit" not in site.requests
+
+
+def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
+    def site(*tagged, repeats=()):
+        s = Site()
+        s.tagged = {"1": tagged}
+        s.repeats = [{"id": 5, "tags": [{"id": 1}], **r} for r in repeats]
+        return s
+    for limit in ("Sample Account", "11"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for s in (site(["11"], ["12"]), site(["11", "12"]),  # the second is a transfer to the other account
+                  site(["99"]),  # an account that Buxfer doesn't list
+                  site(repeats=[{"accountId": 12}]), site(repeats=[{"fromAccount": {"id": 11}, "toAccount": {"id": 12}}]),
+                  site(repeats=[{}])):  # no account to be read
+            for tags in (["1"], ["2", "1"]):
+                text, is_error = s.call("delete_tags", tags=tags)
+                assert is_error and "changes everything that has it" in text and not s.posts, text
+        s = site(*[["11"]] * 14, ["11", "99"])  # the last one is on the second page
+        assert "a transaction outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+        for path, answer in (("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')),
+                             ("/apix/transactions", {}), ("/apix/reminders", {}),
+                             *(("/apix/reminders", {"items": [{"accountId": 12, "tags": t}]})
+                               for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}], None))):
+            for used in ([["12"]], [["11"]]):  # an answer that can't be read
+                s = site(*used)
+                s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
+                text, is_error = s.call("delete_tags", tags=["1"])
+                assert is_error and "Nothing was deleted" in text and not s.posts, (path, answer)
+        for n in (9, 10, 11, 39, 60, 61, 150):  # pages of 10, then of 50
+            s = site(*[["11"]] * n)
+            assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️"), n
+        for wrong in (-1, 1):
+            s = site(["11"], ["11"])
+            s.miscounted = wrong
+            assert "don't agree on how many" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+        same_page = site(*[["11"]] * 20)  # Buxfer gives the first page again
+        first = [{"id": n, "account": {"id": 11}} for n in range(10)]
+        pages = iter([first, first, []])
+        same_page.change_page = lambda p, body: {"items": next(pages)} if p == "/apix/transactions" else body
+        assert "don't agree on how many" in same_page.call("delete_tags", tags=["1"])[0] and not same_page.posts
+        for n in (10, 11, 20):
+            many = site(*[["11"]] * n)
+            with patch.object(tools.tags, "USES_MAX", 10):
+                text = many.call("delete_tags", tags=["1"])[0]
+            assert ("🗑️" in text) if n == 10 else ("too many to check" in text and not many.posts), text
+        failing = site(["11"])
+        failing.fail = broken("/a/transactions", 0)
+        assert failing.call("delete_tags", tags=["1"])[1] and not failing.posts
+        s = site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}, {"tags": []}])
+        text = s.call("delete_tags", tags=["1"])[0]
+        assert text.startswith("🗑️") and "Not checked against BUXFER_WRITE_ACCOUNTS" in text
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Nothing here")  # no allowed account must not mean all of them
+    for account in ("11", "99"):
+        s = site([account])
+        assert s.call("delete_tags", tags=["1"])[1] and not s.posts
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    s = site(["12"], repeats=[{"accountId": 12}])
+    text = s.call("delete_tags", tags=["1"])[0]
+    assert text.startswith("🗑️") and "Not checked" not in text and "/a/transactions" not in s.requests
 
 
 def test_deletes_off_and_budgets_off(monkeypatch):
