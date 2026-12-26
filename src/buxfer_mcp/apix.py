@@ -3,6 +3,7 @@
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
+import calendar
 import datetime
 import re
 import urllib.parse
@@ -431,6 +432,211 @@ async def fetch_repeat_dates(repeat_id, offset):
                               "have changed", [f"Date: {quote(raw)}"])
         dates[date] = raw
     return dates
+
+
+# === Budgets. See docs/website-api.md, "Budgets". ===
+
+BUDGET_ADD, BUDGET_EDIT, BUDGET_SAVE = "/budget/add", "/budget/edit", "/w/budget/save"
+NO_BUDGET = "Sorry, an error was encountered. Please contact support@buxfer.com for help."
+BUDGET_COLUMNS = ("Budgeted", "", "Start", "Repeat Until", "")  # the unnamed ones: how often, and the links
+ROLLOVER = "Rollover"  # a third column, there only when some entry has rollover on
+EVERY_RE = re.compile(r"per (?:([1-9]\d{0,2}) )?(day|week|month|year)s?")
+
+
+def add_periods(entry, n):
+    """The first day of the period n after an entry's first one."""
+    start, size = entry["start"], entry["size"] * n
+    if entry["unit"] in ("day", "week"):
+        return start + datetime.timedelta(days=size * (7 if entry["unit"] == "week" else 1))
+    year, month = divmod(start.year * 12 + start.month - 1 + size * (12 if entry["unit"] == "year" else 1), 12)
+    return datetime.date(year, month + 1, min(start.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def period_at(entry, date):
+    """(first day of the entry's period that has this date, first day of the next one)."""
+    n = 0
+    while add_periods(entry, n + 1) <= date:
+        n += 1
+    return add_periods(entry, n), add_periods(entry, n + 1)
+
+
+class _TableParser(HTMLParser):
+    """The rows of the tables with class UIItemList: [[(text, [links])]], one list of rows per table."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.depth, self.cell = [], 0, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table":
+            if self.depth or "UIItemList" in (a.get("class") or "").split():
+                self.depth += 1
+            if self.depth == 1:
+                self.tables.append([])
+        elif self.depth == 1 and tag == "tr":
+            self.tables[-1].append([])
+        elif self.depth == 1 and tag in ("th", "td") and self.tables[-1]:
+            self.cell = ["", []]
+            self.tables[-1][-1].append(self.cell)
+        elif tag == "a" and self.cell is not None and a.get("href"):
+            self.cell[1].append(a["href"])
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self.depth:
+            self.depth -= 1
+        if self.depth == 1 and tag in ("th", "td", "tr") or not self.depth:
+            self.cell = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell[0] += data
+
+
+def _budget_entry(names, row):
+    """One row of a budget's list. ValueError for anything that isn't as we know it."""
+    if len(row) != len(names):
+        raise ValueError
+    texts = [" ".join(text.split()) for text, _ in row]
+    if not re.fullmatch(r"\d[\d,]*(\.\d+)?", texts[0], re.ASCII):
+        raise ValueError
+    links = {}
+    for link in row[-1][1]:
+        url = urllib.parse.urlsplit(link)
+        links[url.path] = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+    edit, delete = links[BUDGET_EDIT], links["/budget/delete"]
+    same = [(edit[a], delete[b]) for a, b in (("id", "budgetId"), ("eventId", "eventId"), ("eventDate", "eventDate"))]
+    if any(a != b for a, b in same) or not (edit["id"].isdecimal() and edit["eventId"].isdecimal()):
+        raise ValueError
+    start, until = parse_day(texts[-3]), texts[-2]
+    if not start or start != parse_day(edit["eventDate"]):
+        raise ValueError
+    last = None if until == "forever" else start if until == "never" else parse_day(until)
+    if until != "forever" and (not last or last < start):
+        raise ValueError
+    rollover = {"": False, "\u2713": True}[texts[2]] if len(names) > len(BUDGET_COLUMNS) else False
+    every = EVERY_RE.fullmatch(texts[1])
+    entry = {"budget_id": edit["id"], "event_id": edit["eventId"], "amount": float(texts[0].replace(",", "")),
+             "every": texts[1], "size": int(every[1] or 1) if every else 0, "unit": every[2] if every else "",
+             "start": start, "last": last, "once": until == "never", "rollover": rollover}
+    if last and entry["unit"]:  # Buxfer writes the last period as its first day, or as the day before a deleted one
+        entry["last"] = period_at(entry, last)[0]
+    return entry
+
+
+def parse_budget_list(html):
+    """The entries in a budget's details list, oldest first. BuxferError when the list isn't exactly as we know it: a
+    renamed Rollover column, taken for none, would turn rollover off without a word."""
+    p = _TableParser()
+    p.feed(html if isinstance(html, str) else "")
+    try:
+        (head, *rows), = p.tables
+        names = tuple(" ".join(text.split()) for text, _ in head)
+        if names not in (BUDGET_COLUMNS, (*BUDGET_COLUMNS[:2], ROLLOVER, *BUDGET_COLUMNS[2:])) or not rows:
+            raise ValueError
+        entries = [_budget_entry(names, row) for row in rows]
+        if len({e["budget_id"] for e in entries}) != 1 or len({e["start"] for e in entries}) != len(entries):
+            raise ValueError
+    except (ValueError, KeyError):
+        raise BuxferError("Buxfer's list of this budget's entries isn't as expected; the website may have changed") from None
+    return sorted(entries, key=lambda e: e["start"])
+
+
+async def fetch_budget_entries(tag_id):
+    """The entries of a tag's budget, oldest first. None for the general error that Buxfer gives for a tag without
+    one: by itself that proves little, as a real fault may look the same."""
+    body = await _site_request("GET", BUDGET_EDIT, {"tagId": tag_id})
+    if body.get("status") != "OK":
+        message = str(body.get("mesg") or "").strip()
+        if message == NO_BUDGET:
+            return None
+        if "log in" in message.lower() or "login" in message.lower():
+            raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
+        raise BuxferError(f"Buxfer {BUDGET_EDIT} returned an error", says=message)
+    return parse_budget_list(body.get("html"))
+
+
+class _ChoicesParser(HTMLParser):
+    """The choices of Buxfer's own dropdowns: {field name: [(value, label, whether it's selected)]}."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.choices, self.depth, self.name, self.found, self.option = {}, 0, None, [], None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        if tag == "input" and self.depth and not self.name:
+            self.name = a.get("name")
+        if tag != "div":
+            return
+        if self.depth:
+            self.depth += 1
+        elif "UIDropdown" in classes:
+            self.depth, self.name, self.found, self.option = 1, a.get("name"), [], None
+        if self.depth and "realOption" in classes:
+            self.option = [a.get("value") or "", "", "selected" in classes, self.depth]
+            self.found.append(self.option)
+
+    def handle_endtag(self, tag):
+        if tag != "div" or not self.depth:
+            return
+        if self.option and self.depth == self.option[3]:
+            self.option = None
+        self.depth -= 1
+        if not self.depth and self.name:
+            self.choices[self.name] = [(v, " ".join(label.split()), on) for v, label, on, _ in self.found]
+
+    def handle_data(self, data):
+        if self.option:
+            self.option[1] += data
+
+
+def parse_choices(html):
+    p = _ChoicesParser()
+    p.feed(html if isinstance(html, str) else "")
+    return p.choices
+
+
+async def fetch_budget_details(entry, tag_id):
+    """What only an entry's edit form has: {"type", "account_id" ("0" for none), "account"}. BuxferError when the form
+    isn't for this entry, or its account can't be told: nothing selected, as for a closed account, isn't none."""
+    _, action, fields, html = await get_form_page(BUDGET_EDIT, {
+        "id": entry["budget_id"], "eventId": entry["event_id"], "eventDate": entry["start"].isoformat(),
+        "editMode": "schedule_future"})
+    try:
+        amount = float(str(fields.get("budgetedAmount")).replace(",", ""))
+    except ValueError:
+        amount = None
+    if (str(action).split("?")[0] != BUDGET_SAVE or fields.get("budgetId") != entry["budget_id"]
+            or fields.get("tagId") != str(tag_id) or parse_day(fields.get("eventDate")) != entry["start"]
+            or amount is None or abs(amount - entry["amount"]) > 0.005
+            or fields.get("inputType") not in ("expense", "income")):
+        raise BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
+    chosen = [(value, label) for value, label, on in parse_choices(html).get("accountId", ()) if on]
+    if len(chosen) != 1 or not chosen[0][0].isdecimal() or chosen[0][0] != fields.get("accountId"):
+        raise BuxferError("The account of a budget entry can't be told from Buxfer's edit form; nothing was changed")
+    return {"type": fields["inputType"], "account_id": chosen[0][0], "account": chosen[0][1]}
+
+
+async def fetch_budget_start():
+    """The start that Buxfer's Add Budget wizard gives a new budget: the first of this month."""
+    _, action, fields = await get_form(BUDGET_ADD)
+    start = parse_day(fields.get("startDate"))
+    if str(action).split("?")[0] != BUDGET_ADD or not start:
+        raise BuxferError("Buxfer's form for a new budget isn't as expected; nothing was changed")
+    return start
+
+
+async def fetch_budget_form(choices):
+    """The wizard's last step, with these choices made: (token, action, fields, html). None when it answers with
+    something else, as it does for a tag that has a budget: then it shows that budget's list."""
+    body = await _site_request("GET", BUDGET_ADD, {"isRolledOver": "false", "isTagPreselected": "false", "accountId": "",
+                                                   "stage": "accountId", "previousStage": "budgetedAmount", **choices})
+    action, fields = parse_form(body.get("html"))
+    if body.get("status") != "OK" or str(action).split("?")[0] != BUDGET_SAVE or not body.get("authToken"):
+        return None
+    return body["authToken"], action, fields, body["html"]
 
 
 # === Sync. See docs/website-api.md, "Sync". ===

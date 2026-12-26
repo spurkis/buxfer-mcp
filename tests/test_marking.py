@@ -18,6 +18,7 @@ from buxfer_mcp import apix, credentials, formatting, public_api, server, tools,
 
 from test_hardening import call
 from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_txn
+from test_website_budgets import THREE, Site as BudgetSite, entry as budget_entry, month, refuse
 from test_website_deletes import Site as DeleteSite, txn
 from test_website_tags_rules import RA, RF, Site as TagSite
 from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
@@ -524,6 +525,71 @@ def calendar_date(x):
     return site.remove(date=str(LATER))[0]
 
 
+def budget_site(x, *entries, others=()):
+    """The tag, the accounts and how often come from Buxfer. Tag 2 is another tag with a budget."""
+    site = BudgetSite(*entries, tags=[{"id": 1, "name": x}, {"id": 2, "name": f"{x} 2"}], others=others)
+    site.accounts = [{"id": 11, "name": x}]
+    return site
+
+
+def budget_of_a_tag(x):
+    return budget_site(x, budget_entry(month(0), month(0)), budget_entry(month(1), every=x)).call("list_budgets", tag="1")[0]
+
+
+def no_budget(x):
+    return budget_site(x).call("list_budgets", tag="1")[0]
+
+
+def create_budget(x):
+    return budget_site(x).save(tag="1")[0]
+
+
+def create_budget_warning(x):
+    """Another amount than asked, how often unknown, and another tag's budget changed."""
+    site = budget_site(x, others=[(2, 50)])
+
+    def after(site, form):
+        site.budgets["1"][0].update(amount=31, every=x)
+        site.others["2"] = 60
+    site.after_post = after
+    return site.save(tag="1")[0]
+
+
+def create_budget_unread(x):
+    site = budget_site(x)
+    site.after_post = lambda s, form: s.budgets.clear()
+    return site.save(tag="1")[0]
+
+
+def second_budget(x):
+    return budget_site(x, budget_entry(month(2), every=x)).save(tag="1")[0]
+
+
+def delete_budget(x):
+    return budget_site(x, budget_entry(month(-1))).remove("this_and_future", month(0), tag="1")[0]
+
+
+def delete_budget_warning(x):
+    site = budget_site(x, *THREE, others=[(2, 50)])
+    site.after_post = lambda s, form: (s.budgets["1"].pop(), s.others.pop("2"))
+    return site.remove("one_period", month(2), tag="1")[0]
+
+
+def delete_budget_in_part(x):
+    site = budget_site(x, *THREE)
+    site.fail = refuse("/w/budget/delete", 2)
+    return site.remove("this_and_future", month(0), tag="1")[0]
+
+
+def refused_budget(x):
+    with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="Something else"):
+        return budget_site(x, budget_entry(month(0))).remove(tag="1")[0]
+
+
+def budget_of_unknown_periods(x):
+    return budget_site(x, budget_entry(month(0), every=x)).remove("one_period", month(0), tag="1")[0]
+
+
 def sync_site(x):
     site = SyncSite(sync_account(11, name=x, lastSynced=x), sync_account(12, name=x))
     site.lists = {4: [([(11, x), (12, x)], x)], 3: [([(12, x)], x)]}
@@ -567,7 +633,10 @@ SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, 
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
              upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, change_repeat,
              change_repeat_warning, change_repeat_in_part, delete_repeat, skip_repeat,
-             delete_repeat_warning, refused_repeat, calendar_date, check_sync, check_sync_list_error, refused_sync, sync_not_continued]
+             delete_repeat_warning, refused_repeat, calendar_date, budget_of_a_tag, no_budget, create_budget,
+             create_budget_warning, create_budget_unread, second_budget, delete_budget, delete_budget_warning,
+             delete_budget_in_part, refused_budget, budget_of_unknown_periods,
+             check_sync, check_sync_list_error, refused_sync, sync_not_continued]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
@@ -648,7 +717,9 @@ CALLS = {
     "delete_rules": {"rule_ids": "1"}, "split_transaction": {"transaction_id": "7", "pieces": [{"amount": "6"}, {"amount": "4"}]},
     "unsplit_transaction": {"transaction_id": "7"},
     "upload_statement": {"account_id": "11", "content": "x", "file_name": "s.ofx"},
-    "save_repeat": NEW, "delete_repeat": {"repeat_id": "5", "apply_to": "this_and_future"}}
+    "save_repeat": NEW, "delete_repeat": {"repeat_id": "5", "apply_to": "this_and_future"},
+    "save_budget": {"tag": "1", "amount": 30, "period": "month", "account_id": "11"},
+    "delete_budget": {"tag": "1", "apply_to": "whole_budget"}}
 
 
 @pytest.mark.parametrize("name", CALLS)

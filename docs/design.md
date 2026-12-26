@@ -60,10 +60,10 @@ Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `act
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 5.1 | Create |  | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
-| ✅ | 5.2 | Read | `list_budgets` (public API) | ✅ `budgets` | ✅ `/apix/budgets` |
+| ✅ | 5.1 | Create | `save_budget` (website) | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
+| ✅ | 5.2 | Read | `list_budgets` | ✅ `budgets` | ✅ `/apix/budgets`: this month’s amounts <br> ✅ `/budget/edit?tagId=`: one tag’s budget, past and future |
 | ✅ | 5.3 | Update |  | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent, and the form doesn’t show when it’s on |
-| ✅ | 5.4 | Delete |  | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
+| ✅ | 5.4 | Delete | `delete_budget` (website) | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
 
 ### 6. Sync Accounts
 Fields: *n/a*
@@ -204,6 +204,9 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 - **Say which dates** ([ADR 0004](ADR/0004-repeating-transactions.md)). `delete_repeat` and changes with `save_repeat` need `apply_to`: one date, or that date and all later ones. There is no default. The date must be the next one, or a later one that Buxfer's calendar shows, up to 12 months ahead: Buxfer opens its form for any date. Only the calendar's links are read.
 - **Say what a repeat does by itself.** A new repeat adds its transactions unless `auto_add=false`, and the answer says which it is, as read from Buxfer's edit form. All three account fields are always set, as Buxfer's form starts each on a real account.
 - **Change every part of a repeat.** Skipping a date, or changing one by itself, splits a repeat into parts under one id, and Buxfer saves a change only to the part that has its date. So `save_repeat` with `this_and_future` walks through the parts (a part's edit form has its last date, and the calendar the one after it), checks the limits for all of them, then sends one save each, at most 12 per call. A part that is already as asked isn't sent. Fields that weren't asked for are posted as Buxfer's form had them, and an account that the form starts on must be the repeat's own. A date alone in its part gets only Buxfer's whole-schedule form, which the server never sends, so the answer names such dates and leaves them. A change to the schedule itself is refused when later dates are in another part. Afterwards the forms, the calendar, a date before and one far ahead are read and compared.
+- **Never replace a budget** ([ADR 0005](ADR/0005-budgets.md)). A tag has one budget, and Buxfer replaces it without a word when another is saved. So `save_budget` only creates when three signs agree that the tag has none: this month's budgets, the tag's own list of entries, and the last step of Buxfer's wizard. An answer we don't know counts as a budget. The new one is read back, and the budgeted amounts of other tags are compared before and after.
+- **Say which periods of a budget.** `delete_budget` needs `apply_to`: one period, that period and all later ones, or the whole budget. There is no default, and a past period or a date in the middle of one is refused. A budget is a row of entries, and Buxfer deletes from only one of them, so the server first checks Buxfer's form for each of them, then deletes the last entry first, one request each, at most 12 in a call, and reads the list again in between. What is left is compared with what should be.
+- **Know a budget's account.** Only an entry's own form has it. A form with no account selected, or for another budget, tag or amount, stops the write. A budget that names no account is for all accounts: it's refused when `BUXFER_WRITE_ACCOUNTS` lists only some, and for now always, until it has been tried live.
 - **Delete every part of a repeat.** Buxfer also deletes only the part that has the date. So `delete_repeat` with `this_and_future` looks for what's left after each delete, in the list and 12 months ahead in the calendar, and deletes the next part too, at most 12 in a call. Buxfer's delete form has no choice for the last date of a part, and only then is that single date deleted instead. The next part may follow without a gap, when that date was changed by itself. It says "deleted" or "ended" only when nothing is left there. Each part gets its own limit check: the list shows only the current one, so for another part the name, accounts and tags come from its edit form. If a later part can't be deleted, the answer is a ⚠️ that says from which date to call again.
 - **Compare every repeat before and after.** Buxfer's replies don't say what a write did, so the whole list is read on both sides of it. A new repeat must be the only new one, a deleted one must be gone, and for a skipped or later date the calendar must have lost only what was asked, from the next date's month to the first month with a later date (one request per month, before and after). When the calendar can't be compared for the next date, it's still skipped, and the answer says that the other dates weren't checked. Any other repeat that changed is a warning.
 - **Start a sync once, and say so only when it's certain** ([ADR 0006](ADR/0006-sync-accounts.md)). `sync_accounts` starts Buxfer's Sync All and returns; it never waits for the end.
@@ -291,7 +294,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** reads use the website API.
-- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`), `count_transactions`, `list_rules` and everything for repeats and syncs ask the person to sign in.
+- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`), `count_transactions`, `list_rules`, one tag's budget, budget writes and everything for repeats and syncs ask the person to sign in.
 - **Neither:** tools ask the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `sign_in` explains how to install it; everything else works.
@@ -301,6 +304,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 All set `readOnlyHint`.
 
 - `list_accounts`, `list_tags`, `list_budgets`: one website request each (`/apix/accounts`, `/apix/tags`, `/apix/budgets`).
+- `list_budgets(tag)`: that tag's own budget, past and future periods included. One request for the entries and one for each entry's account and type, for at most 12. Website only.
 - `list_repeats(search="", start=1)`: repeating transactions (`/apix/reminders`). Website only.
 - `list_rules(search="", start=1)`: all rules (`/apix/rules`). Website only.
 - `list_tags`, `list_rules` and `list_repeats` also take `start`, and `search` for part of a name or text.

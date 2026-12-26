@@ -119,6 +119,10 @@ YesNo = Annotated[bool | None, BeforeValidator(_yes_no)]  # None: left out
 ApplyTo = choice("one_date", "this_and_future", default=None)
 ApplyToChange = choice("one_date", "this_and_future")  # "": left out, for a new repeat
 
+BudgetPeriod = choice("week", "two_weeks", "month", "year", "once", default=None)
+BudgetType = choice("expense", "income", default="expense")
+ApplyToBudget = choice("one_period", "this_and_future", "whole_budget", default=None)
+
 UploadType = choice("auto", "ofx", "qfx", "csv", "qif", "iif", "json", default="auto")
 
 FileFormat = choice("csv", "ofx", "qif", default="csv")

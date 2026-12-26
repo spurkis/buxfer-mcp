@@ -18,6 +18,7 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
 - **List Budgets & Tags**: View your budgets and transaction tags.
+- **Budgets**: See all of one tag's budget, past and future periods included, create a budget for a tag that has none, and delete one period, a period and all later ones, or the whole budget. A tag has only one budget, and Claude can't replace it by creating another. An existing budget can't be changed here yet, only in Buxfer, and a budget must name an account.
 - **Repeating Transactions**: List them, create one, change it, skip one of its dates, or delete it. A change is for one date, or for a date and all later ones. A new one adds its transactions by itself on each date unless you ask for a reminder only. A date you changed by itself can't be changed a second time here, only in Buxfer.
 - **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
 - **Download Transactions**: Save a period's transactions as a CSV, OFX or QIF file, for a spreadsheet, other software or a backup. Claude gets the file's place and the number of rows, not its contents.
@@ -141,10 +142,10 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | --- | --- | --- |
 | `BUXFER_WRITES` | which kinds of write are on: `on` (or `yes`, `true`, `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` (or `no`, `false`) or unset: none | off |
 | `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them, and any transfer source or destination it sets must be one of them too | every account |
-| `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
+| `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, and the tags whose budgets they may create or delete, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
 | `BUXFER_WRITE_REPEATS` | the repeating transactions that writes may create, change or delete (a new name must match too), comma-separated: names, `*` patterns or ids, matched like accounts. An entry of digits only is an id. `all` or `*` means every one | every repeating transaction |
 | `BUXFER_ALLOW_RECONCILE` | `no` (or `false`, `off`): Claude can't set a transaction's status to Reconciled, nor save a rule that does. Uploads are only checked afterwards (below). `yes`, `true` and `on` allow it | yes |
-| `BUXFER_ALLOW_DELETE` | `no` (or `false`, `off`): nothing can be deleted: transactions, tags, rules, repeating transactions (one date included) or the pieces of a split. `yes`, `true` and `on` allow it | yes |
+| `BUXFER_ALLOW_DELETE` | `no` (or `false`, `off`): nothing can be deleted: transactions, tags, rules, repeating transactions (one date included), budgets (one period included) or the pieces of a split. `yes`, `true` and `on` allow it | yes |
 | `BUXFER_BULK_MAX_WITHOUT_DIALOG` | how many items one bulk edit or delete may take when the app can't show the server's confirmation dialog (the Claude desktop app, today). Larger jobs are split, so you approve each part | 5 |
 | `BUXFER_AUDIT_LOG` | the folder for the log of writes (a full path), or `off` | your system's log folder |
 | `BUXFER_AUDIT_LOG_VALUES` | `on` also logs the values before and after: amounts, descriptions, memos, tags | off |
@@ -155,6 +156,8 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 **What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, list such a tag again to keep it. When splitting a transaction, or changing its pieces, put such a tag on at least one piece. Removing the splits is refused if such a tag is only on the pieces. Deleting a transaction needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file (tested with QIF only, so check the tags after uploading another kind), and changing a transaction's tags needs the website session. Buxfer's own rules can still tag new transactions.
 
 **What the limits do on repeating transactions.** Turn on `repeats` in `BUXFER_WRITES`. A repeating transaction must then pass every limit: its name or id, every account on it and every tag on it. For a change, that goes for what it has now and what it would have. Buxfer adds its transactions from then on, even if `transactions` is off. Names aren't unique, so a name in `BUXFER_WRITE_REPEATS` allows every repeating transaction that has it; `BUXFER_WRITE_ACCOUNTS` is the stronger limit. A new one has no id yet, so with only ids listed none can be created. A name with a comma needs a `*` pattern or the id.
+
+**What the limits do on budgets.** Turn on `budgets` in `BUXFER_WRITES`, and set `BUXFER_WRITE_TAGS` to the tags whose budgets Claude may touch: without it, that is every budget. A budget must pass the account limit as well, for every entry a delete touches. A budget that names no account is for all accounts, so it's refused while `BUXFER_WRITE_ACCOUNTS` lists only some. For now it's refused in any case, as it hasn't been tested yet. Deleting a tag also deletes its budget, and needs only `tags`.
 
 **What the limits do on a sync.** Turn on `sync` in `BUXFER_WRITES`. Buxfer syncs every linked account at once and can't leave any out, so with `BUXFER_WRITE_ACCOUNTS` set, a sync starts only if every account that can sync is in it. The other limits have no effect on a sync: Buxfer's own rules still tag what comes in. `check_sync` only reads, so it always works. The sign-in window blocks Buxfer's own requests to start a sync.
 
@@ -257,6 +260,12 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "From June on, the phone bill is $35"
 -   "Skip next month's phone bill only"
 -   "Stop the phone bill from March on"
+
+### Budgets
+
+-   "Set a budget of $400 a month for Groceries, from my chequing account"
+-   "Show me the whole Groceries budget, past and future"
+-   "End the Groceries budget from next month on"
 
 ### Rules and Details
 
