@@ -551,6 +551,7 @@ def busy_transport(sent, status=429, wait="300"):
 
 @pytest.mark.parametrize("name, args", [
     ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
+    ("sync_accounts", {}), ("check_sync", {}),
     ("list_transactions", {}), ("count_transactions", {}), ("list_membership_payments", {}),
     ("download_membership_invoice", {"invoice_id": "7", "save_to": tempfile.gettempdir()}),
     ("download_transactions", {"month": "2025-01", "save_to": tempfile.gettempdir()}),

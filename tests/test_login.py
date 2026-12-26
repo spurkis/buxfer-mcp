@@ -55,6 +55,23 @@ def test_detection_never_raises():
         assert default_browser.chromium_default_browser() is None
 
 
+# === the window can't start a sync ===
+
+def test_the_window_blocks_sync_requests():
+    """ADR 0006, check 9: Buxfer's dashboard can start a sync by itself."""
+    browser, route = MagicMock(), MagicMock()
+    context = login.new_context(browser)
+    assert context is browser.new_context.return_value
+    (pattern, handler), _ = context.route.call_args
+    for path in ("start?__mode=async", "continue", "cancel"):
+        assert pattern.search(f"https://www.buxfer.com/w/sync/all/{path}")
+    for url in ("https://www.buxfer.com/login", "https://www.buxfer.com/apix/session", "https://www.buxfer.com/sync/all/progress",
+                "https://www.buxfer.com/login?next=/w/sync/all/start"):
+        assert not pattern.search(url)
+    handler(route)
+    route.abort.assert_called_once_with()
+
+
 # === launch order ===
 
 def _playwright(fail_names):
