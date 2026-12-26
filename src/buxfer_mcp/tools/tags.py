@@ -139,7 +139,7 @@ async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
         logger.error(f"Error saving a tag: {e}")
         return failure(e)
 
-TRANSFERS_MAX = 500  # a tag's transfers are read one page at a time
+USES_MAX = 500  # a tag's transactions are read 10 at a time
 
 async def check_tag_uses(tags):
     """Before tags are deleted, which takes them off everything: with accounts limited, the transactions and repeating
@@ -148,64 +148,43 @@ async def check_tag_uses(tags):
     if write_policy.all_accounts_allowed():
         return
     names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")}
-    inside = [i for i, name in names.items() if write_policy.is_allowed(i, name)]
-    outside = [i for i in names if i not in inside]
-    repeats = [(r, tag_ids(r)) for r in await apix.fetch_page_strictly("reminders", {})]
+    repeats = [(repeat_accounts(r), tag_ids(r)) for r in await apix.fetch_page_strictly("reminders", {})]
 
     def allowed(ids):
         return bool(ids) and all(write_policy.is_allowed(i, names.get(i)) for i in ids)
 
     for tag in tags:
-        tag_id = str(tag.get("id"))
-        if not all(allowed(repeat_accounts(r)) for r, ids in repeats if tag_id in ids):
+        if not all(allowed(accounts) for accounts, ids in repeats if str(tag.get("id")) in ids):
             raise uses_refused("a repeating transaction", tag)
-        total = await count_uses(tag)
-        if not total:
-            continue
-        # Two signs must agree: none in the other accounts, and all of them in the allowed ones, which alone would miss
-        # a filter that Buxfer ignores, or a transfer counted twice. Without ids Buxfer would count every account
-        if outside and await count_uses(tag, outside) or not inside or await count_uses(tag, inside) != total:
-            raise uses_refused("transactions", tag)
-        # A transfer between an allowed account and one that Buxfer doesn't list counts only as allowed
-        async for t in transfers(tag):
+        for t in await tagged_transactions(tag):
             if not allowed({str(i) for i in writes.txn_accounts(t)}):
-                raise uses_refused("a transfer", tag)
+                raise uses_refused("a transaction", tag)
 
 def repeat_accounts(r):
     return set().union(*(side_ids(r, side) for side in SIDES))
 
 def tag_ids(r):
-    """The ids of a repeat's tags."""
-    tags = r.get("tags") or []
+    """The ids of a repeat's tags. One without tags has an empty list."""
+    tags = r.get("tags")
     if not isinstance(tags, list) or not all(isinstance(t, dict) and t.get("id") for t in tags):
-        raise apix.BuxferError("The tags of a repeating transaction couldn't be read, so nothing was deleted")
+        raise apix.BuxferError("The tags of a repeating transaction couldn't be read.")
     return {str(t["id"]) for t in tags}
 
-async def count_uses(tag, accounts=()):
-    """How many transactions have the tag, in these accounts or in all. The total is 0 also for a page that can't be
-    read, so Buxfer's other list must then be empty too."""
-    params = {"tagId": tag.get("id"), **({"accountId": ",".join(accounts)} if accounts else {})}
-    count = await apix.fetch_total(params)
-    if not count:
-        listed = await apix.fetch_page_strictly("transactions", params)
-        if len(listed) >= apix.PAGE_SIZE or any(not t.get("isForecastTransaction") for t in listed):
-            raise apix.BuxferError("Buxfer's pages don't agree on whether this tag is used, so nothing was deleted",
-                                   rows=[tag_line(tag)])
-    return count
-
-async def transfers(tag):
-    """The transfers that have the tag."""
-    start = 1
-    while start <= TRANSFERS_MAX:
-        page = await apix.fetch_page_strictly("transactions", {"tagId": tag.get("id"), "navStart": start,
-                                                               "transactionType": apix.TYPE_CODES["transfer"]})
-        for t in page:
-            yield t
-        if len(page) < apix.PAGE_SIZE:
-            return
-        start += len(page)
-    raise Problem(f"This tag is on more than {TRANSFERS_MAX} transfers, too many to check against BUXFER_WRITE_ACCOUNTS. "
-                  "Nothing was changed", [tag_line(tag)])
+async def tagged_transactions(tag):
+    """Every transaction that has the tag. As many as the total on Buxfer's own list page, or it's refused: one of the
+    two may have been cut short or changed."""
+    total = await apix.fetch_total({"tagId": tag.get("id")})
+    found, page, start = [], None, 1
+    while total <= USES_MAX and start <= USES_MAX + apix.PAGE_SIZE and (page is None or len(page) == apix.PAGE_SIZE):
+        page = await apix.fetch_page_strictly("transactions", {"tagId": tag.get("id"), "navStart": start})
+        found += page
+        start += apix.PAGE_SIZE
+    if total > USES_MAX:
+        raise Problem(f"This tag is on more than {USES_MAX} transactions, too many to check against "
+                      "BUXFER_WRITE_ACCOUNTS. The person can delete it in Buxfer.", [tag_line(tag)])
+    if len({t.get("id") for t in found if not t.get("isForecastTransaction")}) != total:
+        raise apix.BuxferError("Buxfer's pages don't agree on how many transactions have this tag.", rows=[tag_line(tag)])
+    return found
 
 def uses_refused(what, tag):
     return write_policy.PolicyError(
@@ -221,8 +200,11 @@ async def website_delete_tags(refs, ctx):
     parents = [t for t in found if any(str(c.get("parentId")) == str(t.get("id")) and str(c.get("id")) not in ids for c in tags)]
     if parents:
         raise Problem("A tag has tags under it: delete or move them first", [tag_line(parents[0])])
-    await writes.check_tag_budgets(found)
-    await check_tag_uses(found)
+    try:
+        await writes.check_tag_budgets(found)
+        await check_tag_uses(found)
+    except Problem as e:
+        raise apix.BuxferError(f"Nothing was deleted: the check of where the tags are used failed. {e}", rows=e.rows) from None
     lines = [tag_line(t) for t in found]
     note = ""
     if len(found) > 1:

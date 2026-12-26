@@ -60,7 +60,7 @@ class Site:
         self.budgets = {"1": self.number(entries)} if entries else {}
         self.others = {str(i): amount for i, amount in others}   # other tags' budgets this month
         self.requests, self.posts, self.next_id = [], [], 900
-        self.repeats, self.tagged, self.count, self.ignore_accounts = [], {}, len, False
+        self.repeats, self.tagged, self.miscounted = [], {}, 0
         self.fail = lambda site, path, n: None        # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
@@ -95,7 +95,7 @@ class Site:
                        '<a href="/budget/edit?id=90&amp;editMode=schedule_future">Add Budget</a></div>')
 
     def with_tag(self, query):
-        ids = query["accountId"].split(",") if query.get("accountId") and not self.ignore_accounts else None  # blank: every account
+        ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
         return [t for t in self.tagged.get(str(query["tagId"]), []) if (ids is None or set(ids) & set(t))
                 and (str(query.get("transactionType")) != str(apix.TYPE_CODES["transfer"]) or len(t) == 2)]
 
@@ -118,13 +118,15 @@ class Site:
         if path == "/apix/reminders":
             return {"items": self.repeats}
         if path == "/apix/transactions":
+            if "," in str(query.get("accountId", "")):  # only the list page takes several accounts
+                return {"error": {"message": "Sorry, an error was encountered."}}
             rows = [{"id": n, **({"account": {"id": int(t[0])}} if len(t) == 1 else
                                  {"fromAccount": {"id": int(t[0])}, "toAccount": {"id": int(t[1])}})}
                     for n, t in enumerate(self.with_tag(query))]
             start = int(query["navStart"]) - 1
             return {"items": rows[start:start + 10]}
         if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
-            n = self.count(self.with_tag(query))
+            n = len(self.with_tag(query)) + self.miscounted
             return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
             return self.wizard(query)
@@ -745,29 +747,35 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
             for tags in (["1"], ["2", "1"]):
                 text, is_error = s.call("delete_tags", tags=tags)
                 assert is_error and "takes it off everything" in text and not s.posts, text
-        s = site(*[["11", "11"]] * 14, ["11", "99"])  # the last transfer is on the second page
-        assert "a transfer outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+        s = site(*[["11"]] * 14, ["11", "99"])  # the last one is on the second page
+        assert "a transaction outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
         for path, answer in (("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')),
                              ("/apix/transactions", {}), ("/apix/reminders", {}),
                              *(("/apix/reminders", {"items": [{"accountId": 12, "tags": t}]})
-                               for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}]))):
+                               for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}], None))):
             for used in ([["12"]], [["11"]]):  # an answer that can't be read
                 s = site(*used)
                 s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
-                assert s.call("delete_tags", tags=["1"])[1] and not s.posts, (path, answer)
-        ignoring, twice = site(["12"]), site(["11", "11"], ["12"])
-        ignoring.ignore_accounts = True
-        twice.count = lambda found: 1 if found == [["12"]] else 2  # in the allowed accounts, once for each side
-        for s in (twice, ignoring):  # the allowed accounts' total is the whole total
-            assert s.call("delete_tags", tags=["1"])[1] and not s.posts
-        many = site(*[["11", "11"]] * 11)
-        with patch.object(tools.tags, "TRANSFERS_MAX", 10):
-            assert "too many to check" in many.call("delete_tags", tags=["1"])[0] and not many.posts
-        assert many.call("delete_tags", tags=["1"])[0].startswith("🗑️")
+                text, is_error = s.call("delete_tags", tags=["1"])
+                assert is_error and "Nothing was deleted" in text and not s.posts, (path, answer)
+        for wrong in (-1, 1):
+            s = site(["11"], ["11"])
+            s.miscounted = wrong
+            assert "don't agree on how many" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+        same_page = site(*[["11"]] * 20)  # Buxfer gives the first page again
+        first = [{"id": n, "account": {"id": 11}} for n in range(10)]
+        pages = iter([first, first, []])
+        same_page.change_page = lambda p, body: {"items": next(pages)} if p == "/apix/transactions" else body
+        assert "don't agree on how many" in same_page.call("delete_tags", tags=["1"])[0] and not same_page.posts
+        for n in (10, 11, 20):
+            many = site(*[["11"]] * n)
+            with patch.object(tools.tags, "USES_MAX", 10):
+                text = many.call("delete_tags", tags=["1"])[0]
+            assert ("🗑️" in text) if n == 10 else ("too many to check" in text and not many.posts), text
         failing = site(["11"])
         failing.fail = broken("/a/transactions", 0)
         assert failing.call("delete_tags", tags=["1"])[1] and not failing.posts
-        s = site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}])
+        s = site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}, {"tags": []}])
         assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️")
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Nothing here")  # no allowed account must not mean all of them
     for account in ("11", "99"):

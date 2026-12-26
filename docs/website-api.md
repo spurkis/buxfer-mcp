@@ -65,7 +65,7 @@ The web app's account and transaction pages don't use `/apix`. They make one req
 
 - Rows per request follow the person's **Per Page** setting (10, 25, 50 or 100), which the links under the list change through `/transactions/next?listSize=`. `listSize` on `/a/transactions` itself is ignored.
 - The pager line `1 - 100 of 4,929` gives the **total** for the filters, which `/apix` doesn't.
-- Filters as `/apix/transactions`: `accountId` (also comma-separated ids, for several accounts), `status`, `startDate`/`endDate`, `tagId`, `transactionType`, `keywords` with `keywords-matchType`, `amount` with `amount-matchType`, and `navStart`. An unknown parameter such as `accountIds` is ignored, so the list falls back to every account. `enableForecast=false` leaves the forecast out.
+- Filters as `/apix/transactions`: `accountId` (here also comma-separated ids, for several accounts, which `/apix/transactions` refuses with HTTP 400; a transfer between two of them counts once), `status`, `startDate`/`endDate`, `tagId`, `transactionType`, `keywords` with `keywords-matchType`, `amount` with `amount-matchType`, and `navStart`. An unknown parameter such as `accountIds` is ignored, so the list falls back to every account. `enableForecast=false` leaves the forecast out.
 - The server reads only the total from it (for `count_transactions`); scraping rows would break whenever the page's layout changes.
 
 ## Editing, deleting and splitting a transaction (website)
@@ -102,7 +102,7 @@ Both are the transaction list's check boxes and action buttons, and both post to
 The search box and the advanced search both load the transaction list, and `/apix/transactions` takes the same parameters:
 
 - `keywords` searches `description` and `memo`, ignoring case. `keywords-matchType` is `contains_text` (any word matches, the default), `phrase`, `exact_match` (the whole field), `starts_with` (behaves like a word prefix) or `regexp` (a `*` wildcard per word). `*` alone finds nothing, not even past transactions, so it can't stand for "all" (tested 2026-12-24).
-- Filters: `accountId`, `tagId` (or `tags`), `transactionType` (3 expense, 4 income, ...), `status` (0 cleared, 1 pending), `startDate` and `endDate` (`YYYY-MM-DD`), and `amount` with `amount-matchType` (`equal`, `gt`, `gte`, `lt`, `lte`, on the absolute amount).
+- Filters: `accountId` (one id: several give HTTP 400), `tagId` (or `tags`), `transactionType` (3 expense, 4 income, ...), `status` (0 cleared, 1 pending), `startDate` and `endDate` (`YYYY-MM-DD`), and `amount` with `amount-matchType` (`equal`, `gt`, `gte`, `lt`, `lte`, on the absolute amount).
 - A keyword search also returns future transactions; without `keywords` they are left out, with or without a date range. To find one after saving it, send its date and its description as `keywords`.
 - **The keyword search lags a save by up to about a second:** of five new rows, one was found at once and all five after 0.8 s (22 Dec 2026). Accents, `&` and double spaces in a description are kept and found.
 - `tagId=0` returns untagged transactions. `status` also takes `reconciled` (or `2`).

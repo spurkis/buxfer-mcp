@@ -86,7 +86,7 @@ async def check_tag_budgets(tags):
         if entries is None:  # a general error, so two more signs must agree that there's no budget
             if str(tag.get("id")) in listed or not await apix.offers_new_budget(tag.get("name")):
                 raise Problem("Deleting a tag deletes its budget too, and Buxfer's pages don't agree on whether this tag "
-                              "has one. Nothing was changed", row)
+                              "has one.", row)
             continue
         for entry in entries:
             account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
