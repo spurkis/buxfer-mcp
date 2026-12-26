@@ -581,6 +581,26 @@ def delete_budget_in_part(x):
     return site.remove("this_and_future", month(0), tag="1")[0]
 
 
+def change_budget(x):
+    return budget_site(x, budget_entry(month(-1))).alter(tag="1", amount=5)[0]
+
+
+def change_budget_warning(x):
+    site = budget_site(x, budget_entry(month(-1)), others=[(2, 50)])
+    site.after_post = lambda s, form: (s.budgets["1"][-1].update(rollover=True, every=x), s.others.pop("2"))
+    return site.alter(tag="1", amount=5)[0]
+
+
+def change_budget_in_part(x):
+    site = budget_site(x, *THREE)
+    site.fail = refuse("/w/budget/save", 2)
+    return site.alter(tag="1", amount=99)[0]
+
+
+def unchanged_budget(x):
+    return budget_site(x, budget_entry(month(0))).alter(tag="1", amount=30)[0]
+
+
 def refused_budget(x):
     with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="Something else"):
         return budget_site(x, budget_entry(month(0))).remove(tag="1")[0]
@@ -636,6 +656,7 @@ SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, 
              delete_repeat_warning, refused_repeat, calendar_date, budget_of_a_tag, no_budget, create_budget,
              create_budget_warning, create_budget_unread, second_budget, delete_budget, delete_budget_warning,
              delete_budget_in_part, refused_budget, budget_of_unknown_periods,
+             change_budget, change_budget_warning, change_budget_in_part, unchanged_budget,
              check_sync, check_sync_list_error, refused_sync, sync_not_continued]
 
 

@@ -176,7 +176,7 @@ The search box and the advanced search both load the transaction list, and `/api
 
 Seen live on test tags, 2026-12-25.
 
-- Read: `/apix/budgets` returns `budgetedItems` and `otherItems`; each has `id` (the **tag** id), `topLevelId`, `name`, `displayName` and `amounts` (`activity`, `budgeted`, `available`, `forecast`, and `rollover` in later periods when it's on, which `available` and `forecast` then include). No budget id, period, account, rollover setting or dates.
+- Read: `/apix/budgets` returns `budgetedItems` and `otherItems`; each has `id` (the **tag** id), `topLevelId`, `name`, `displayName` and `amounts` (`activity`, `budgeted`, `available`, `forecast`, and `rollover` in later periods when it's on; `available` and `forecast` seemed to include it at first, but in the live test of 2026-12-26 `available` was only the budgeted amount, so don't rely on either). No budget id, period, account, rollover setting or dates.
   - Another month: `periodType=month_current&periodOffset=N` (N months ahead), or `startDate=` and `endDate=`. **`periodOffset` alone, `date` and `month` are ignored without an error** and give this month.
   - A budget that has ended or hasn't started isn't there. Another month's list shows it.
 - **A tag has one budget.** Saving another, from Add Budget or the wizard, on the same account or another, replaces it with all its later entries and keeps its `id`. The answer is `OK` with no warning.
@@ -188,6 +188,8 @@ Seen live on test tags, 2026-12-25.
   - **`isRolledOver` (`on` or `off`) is required**: without it the save fails with a generic error. **The form never shows that rollover is on**, so posting it as it came turns it off. Take it from the details list.
   - **The values come from the entry in `eventId`, not from the date.** With another entry's `eventId` the amount is wrong; without one, the amount and account are blank.
   - A date that no period starts on still opens a form. Saving one wasn't tried.
+  - **For a period in the middle of an entry,** `startDate` is that period, not the entry's first. In the `event` form `startDate` and `stopDate` are both that period, as `YYYY-MM-DD`. In the `schedule_future` form `stopDate` is the entry's own end: empty for no end, or a date such as `31 May 2027`, the day before a deleted month.
+  - **A changed period becomes an entry of its own, for good.** `schedule_future` splits the entry at the date too, and doesn't reach later entries. Entries that get the same values again aren't joined.
   - Dates in the current year have no year (`1 Dec`); later ones do (`1 Mar 2027`).
   - `periodUnit`, `periodSize`, `customPeriodUnit` and `accountId` are Buxfer's own dropdowns: the choice is the option with class `selected`.
   - The account list has "No account", value `0`; the wizard's doesn't, and leaves the field empty. Buxfer's help text says to select an account only if all the spending for the budget comes out of it, as that helps its forecast. So the account looks like a hint for the forecast, and not a filter on what counts as spent (to confirm).
