@@ -168,7 +168,7 @@ class Site:
             unit = form["periodUnit"]
             self.budgets[tag_id] = self.number([entry(
                 apix.parse_day(form["startDate"]), "never" if unit == "never" else None, float(form["budgetedAmount"]),
-                rollover=form["isRolledOver"] == "on", account=form["accountId"], type=form["inputType"], every=CODES[unit][0])])
+                rollover=form["isRolledOver"] == "on", account=form["accountId"] or "0", type=form["inputType"], every=CODES[unit][0])])
         elif path == "/w/budget/delete":
             self.delete(form)
         elif path == "/w/tag/delete":
@@ -350,10 +350,9 @@ def test_every_period(period, code, shown):
     ({"amount": None}, "amount required"), ({"date": str(month(1))}, "only for a change"), ({"amount": 0}, "more than 0"), ({"amount": 0.004}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period required"), ({"tag": "Nope"}, "No tag named"),
     ({"start_date": str(month(-1))}, "can't be before"), ({"start_date": "soon"}, "isn't a real one"),
     ({"start_date": "2999-01-31"}, "after the 28th"), ({"account_name": "Sample Account"}, "not both"),
-    ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to"), ({"account_id": None}, "names no account"),
-    ({"account_id": "all"}, "names no account")])
+    ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to")])
 def test_a_create_that_is_refused(args, says):
-    """Check 2, and check 18: no budget for all accounts until it has been tried."""
+    """Check 2."""
     site = Site()
     text, is_error = site.save(**args)
     assert is_error and says in text and not site.posts, text
@@ -627,7 +626,7 @@ def test_one_unreadable_form_stops_a_whole_delete():
 
 @pytest.mark.parametrize("fields, chosen", [
     ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"budgetedAmount": None}, None),
-    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "77"), ({}, "0")])
+    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "77")])
 def test_an_edit_form_that_is_not_as_expected(fields, chosen):
     """Check 7, with no limits set: nothing selected isn't "No account"."""
     site = Site(entry(month(0)))
@@ -806,7 +805,7 @@ def test_a_form_for_the_entrys_own_start_stops_a_change():
     ({"start_date": "2999-01-01", "budget_type": "income"}, "budget_type, start_date can't"), ({"apply_to": "whole_budget", "amount": 5}, "apply_to"),
     ({"amount": 0}, "more than 0"), ({"amount": 5, "tag": "Nope"}, "No tag named"), ({"amount": 5, "date": month(-1)}, "is past"),
     ({"amount": 5, "date": month(1).replace(day=9)}, f"which is {month(1)}"), ({"amount": 5, "date": month(8)}, "no period on"),
-    ({"amount": 5, "tag": "Left out"}, "none to change"), ({"account_id": "99"}, "No account with id"), ({"account_id": "all"}, "names no account"),
+    ({"amount": 5, "tag": "Left out"}, "none to change"), ({"account_id": "99"}, "No account with id"), 
     ({"account_id": "11", "account_name": "Sample Account"}, "not both")])
 def test_a_change_that_is_refused(args, says):
     """Checks 1 and 2."""
@@ -950,6 +949,31 @@ def test_limits_on_tags_and_accounts(monkeypatch):
         # an entry that isn't touched may have another account
         site = Site(entry(month(0), month(1), account="12"), entry(month(2)))
         assert site.remove("this_and_future", month(2))[0].startswith("🗑️")
+
+
+def test_a_budget_for_all_accounts(monkeypatch):
+    """Check 4, and check 18 over the fake Buxfer: created, changed to one account and back, and deleted."""
+    for limit in (None, "all", "*"):
+        if limit:
+            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for account in (None, "all"):
+            site = Site()
+            text, _ = site.save(account_id=account)
+            assert text.startswith("✅") and "so all accounts" in text and site.posts[-1][1]["accountId"] == "", text
+            text, _ = site.alter(account_id="11")
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "11" == site.posts[-1][1]["accountId"], text
+            text, _ = site.alter(account_id="all")
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "0" == site.posts[-1][1]["accountId"], text
+            text, _ = site.alter(amount=45)  # the account stays as it is
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "0", text
+            assert "nothing was changed" in site.alter(account_id="all")[0]
+            assert site.remove()[0].startswith("🗑️")
+    site = Site()
+    site.after_post = lambda s, form: s.budgets["1"][0].update(account="11")  # Buxfer picks one by itself
+    assert "Not saved as asked: account_id" in site.save(account_id="all")[0]
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account, Other *")
+    for answer in (Site().save(account_id=None), Site().save(account_id="all"), Site(entry(month(0))).alter(account_id="all")):
+        assert answer[1] and "is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some" in answer[0], answer
 
 
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):

@@ -42,7 +42,7 @@ def is_current(entry):
     return not entry["last"] or not entry["unit"] or apix.period_at({**entry, "start": entry["last"]}, entry["last"])[1] > datetime.date.today()
 
 def account_text(details):
-    if details["account_id"] == "0":
+    if details["account_id"] == NO_ACCOUNT:
         return "no account named, so all accounts"
     return f"account {quote(details['account'])} (ID {ident(details['account_id'])})"
 
@@ -110,17 +110,16 @@ PERIODS = {"week": ("1", "week", 1), "two_weeks": ("fortnight", "week", 2), "mon
 MODES = {"one_period": "event", "this_and_future": "schedule_future", "whole_budget": "schedule_all"}
 LOOK = "Look with list_budgets and the tag first."
 OTHERS_NOTE = "⚠️ The budgets of other tags changed at the same time (in the data above). Tell the person."
-NO_ACCOUNT = ("A budget that names no account, and so is for all accounts, can't be {} here yet: how Buxfer handles one "
-              "hasn't been tried. {}Nothing was changed")
+NO_ACCOUNT = "0"  # what Buxfer has for a budget that names no account, and so is for all of them
 
-def check_account(account_id, name, doing, hint=""):
-    """Check an entry's account against the limits. "" or "0" is none, which needs every account allowed."""
-    if account_id in ("", "0"):
+def check_account(account_id, name, hint=""):
+    """Check an entry's account against the limits. None needs every account allowed: write_policy.check skips it."""
+    if account_id in ("", NO_ACCOUNT):
         if not write_policy.all_accounts_allowed():
             raise write_policy.PolicyError(
                 "A budget that names no account is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some "
                 f"({write_policy.HOW_TO}). {hint}Nothing was changed.")
-        raise Problem(NO_ACCOUNT.format(doing, hint))
+        return
     write_policy.check({account_id: name}, "budgets")
 
 async def budgeted(tag, tags):
@@ -234,14 +233,14 @@ async def each_entry(tag, steps, days, get_form, post, stopped):
 # --- create ---
 
 def new_account(account_id, account_name, accounts):
-    """(id, name) of the account for a new budget, "" for none."""
+    """(id, name) of the account asked for. NO_ACCOUNT for all of them: "all", or nothing given."""
     account_id, account_name = account_id.strip(), account_name.strip()
     if account_id and account_name:
         raise Problem("Give account_id or account_name, not both")
     if account_name:
         account_id = str(find_by_name(accounts, account_name, "account"))
     if account_id.lower() in ("", "all"):
-        return "", ""
+        return NO_ACCOUNT, ""
     for a in accounts:
         if str(a.get("id")) == account_id:
             return account_id, a.get("name")
@@ -275,7 +274,7 @@ async def website_create_budget(a):
     tag = find_tag(by_name, tags, a["tag"])
     write_policy.check_tags([tag.get("name")], kind="budgets")
     account_id, account = new_account(a["account_id"], a["account_name"], await apix.fetch_items("accounts"))
-    check_account(account_id, account, "created", "Give account_id or account_name. ")
+    check_account(account_id, account, "Give account_id or account_name for a budget with one of those. ")
     first = await apix.fetch_budget_start()
     if start and start < first:
         raise Problem(f"start_date can't be before {first}, the first of this month")
@@ -291,9 +290,10 @@ async def website_create_budget(a):
             or fmt_amount(fields.get("budgetedAmount")) != fmt_amount(amount)
             or "isRolledOver" not in fields or "accountId" not in fields):
         raise apix.BuxferError("Buxfer's form for a new budget isn't as expected; nothing was changed")
-    if account_id not in [value for value, *_ in apix.parse_choices(html).get("accountId", ())]:
+    if account_id != NO_ACCOUNT and account_id not in [value for value, *_ in apix.parse_choices(html).get("accountId", ())]:
         raise apix.BuxferError("Buxfer's form for a new budget doesn't offer this account; nothing was changed")
-    fields.update(startDate=start.isoformat(), accountId=account_id, isRolledOver="on" if a["rollover"] else "off")
+    fields.update(startDate=start.isoformat(), isRolledOver="on" if a["rollover"] else "off")
+    fields["accountId"] = "" if account_id == NO_ACCOUNT else account_id  # this form has no choice for none, unlike the edit form
     audit.write([tag.get("id")], [k for k, v in a.items() if v not in ("", None)], action="create")
     await send(action, apix.BUDGET_SAVE, token, fields)
     wanted = {"amount": float(amount), "start_date": start, "rollover": bool(a["rollover"]), "budget_type": a["budget_type"],
@@ -417,7 +417,7 @@ async def website_change_budget(a):
     names = {str(x.get("id")): x.get("name") for x in accounts}
     if a["account_id"].strip() or a["account_name"].strip():
         account_id, account = new_account(a["account_id"], a["account_name"], accounts)
-        check_account(account_id, account, "saved")
+        check_account(account_id, account, "Give one of those accounts. ")
         wanted["account_id"] = account_id
     date = date or change_date(entries)
     entry = find_period(entries, date)
@@ -425,7 +425,7 @@ async def website_change_budget(a):
     details = {}
     for e in touched:
         got = details[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
-        check_account(got["account_id"], names.get(got["account_id"]), "changed")
+        check_account(got["account_id"], names.get(got["account_id"]))
 
     was = {e["start"]: format_entry(e, details[e["start"]]) for e in touched}
     # Last first, so that the same call can be made again after a refusal. One that is as asked already isn't sent
@@ -503,9 +503,9 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
 async def save_budget(tag: str, apply_to: inputs.ApplyToBudgetChange = "", date: str = "", amount: inputs.OptionalNumber = None, period: inputs.BudgetPeriod = "", account_id: str = "", account_name: str = "", rollover: inputs.YesNo = None, budget_type: inputs.BudgetType = "", start_date: str = "") -> str:
     """Create a budget in Buxfer, or change the one a tag has: a target amount per period for one tag. It changes no transaction. tag is the full name or ID of an existing tag, which has at most one budget.
 
-    To create, leave out apply_to. Refused when the tag has a budget already, even one that has ended or hasn't started. amount (more than 0, per period), period (week, two_weeks, month, year or once) and an account (account_id or account_name: the one this spending comes from) are required; a budget for all accounts can't be saved here yet. rollover=true moves what's left to the next period (default false). budget_type is expense (default) or income. start_date (YYYY-MM-DD) is the first day of the first period, not before the first of this month, which is the default. If the person didn't say how often, ask.
+    To create, leave out apply_to. Refused when the tag has a budget already, even one that has ended or hasn't started. amount (more than 0, per period) and period (week, two_weeks, month, year or once) are required. Give account_id or account_name when all this spending comes from one account; without either, or with account_id=all, the budget is for all accounts, which the server's config must then allow. rollover=true moves what's left to the next period (default false). budget_type is expense (default) or income. start_date (YYYY-MM-DD) is the first day of the first period, not before the first of this month, which is the default. If the person didn't say how often, ask.
 
-    To change it, give apply_to and only what changes: amount, account_id or account_name, rollover. apply_to=one_period changes only the period that starts on date. this_and_future changes that period and every later one, those changed by themselves before included; without date it starts at the current period. If the person didn't say which periods they mean, ask. date (YYYY-MM-DD) is the first day of the current period or a later one (see list_budgets with the tag). The period, type and start can't be changed: that takes delete_budget with whole_budget and a new budget, which loses past amounts.
+    To change it, give apply_to and only what changes: amount, account_id (all for all accounts) or account_name, rollover. apply_to=one_period changes only the period that starts on date. this_and_future changes that period and every later one, those changed by themselves before included; without date it starts at the current period. If the person didn't say which periods they mean, ask. date (YYYY-MM-DD) is the first day of the current period or a later one (see list_budgets with the tag). The period, type and start can't be changed: that takes delete_budget with whole_budget and a new budget, which loses past amounts.
 
     The answer shows the budget as Buxfer reads it back, and what it was. Only works when the server's config allows writes to budgets, this tag and every account on it, old and new. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a budget")
@@ -596,7 +596,7 @@ async def website_delete_budget(ref, apply_to, date):
     details = {}
     for e in touched:
         got = details[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
-        check_account(got["account_id"], names.get(got["account_id"]), "deleted")
+        check_account(got["account_id"], names.get(got["account_id"]))
     _, before = await budgeted(tag, tags)
 
     was = {e["start"]: format_entry(e, details[e["start"]]) for e in touched}
