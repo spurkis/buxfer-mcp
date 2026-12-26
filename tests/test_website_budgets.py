@@ -60,7 +60,7 @@ class Site:
         self.budgets = {"1": self.number(entries)} if entries else {}
         self.others = {str(i): amount for i, amount in others}   # other tags' budgets this month
         self.requests, self.posts, self.next_id = [], [], 900
-        self.repeats, self.tagged = [], {}
+        self.repeats, self.tagged, self.count, self.ignore_accounts = [], {}, len, False
         self.fail = lambda site, path, n: None        # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
@@ -95,7 +95,7 @@ class Site:
                        '<a href="/budget/edit?id=90&amp;editMode=schedule_future">Add Budget</a></div>')
 
     def with_tag(self, query):
-        ids = query["accountId"].split(",") if query.get("accountId") else None  # blank: every account
+        ids = query["accountId"].split(",") if query.get("accountId") and not self.ignore_accounts else None  # blank: every account
         return [t for t in self.tagged.get(str(query["tagId"]), []) if (ids is None or set(ids) & set(t))
                 and (str(query.get("transactionType")) != str(apix.TYPE_CODES["transfer"]) or len(t) == 2)]
 
@@ -124,7 +124,7 @@ class Site:
             start = int(query["navStart"]) - 1
             return {"items": rows[start:start + 10]}
         if path == "/a/transactions":  # tagged: the accounts of each transaction with the tag
-            n = len(self.with_tag(query))
+            n = self.count(self.with_tag(query))
             return self.ok(f'<span>1 - {n} of {n}</span>' if n else "<div>No transactions</div>")
         if path == "/budget/add":
             return self.wizard(query)
@@ -755,6 +755,11 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
                 s = site(*used)
                 s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
                 assert s.call("delete_tags", tags=["1"])[1] and not s.posts, (path, answer)
+        ignoring, twice = site(["12"]), site(["11", "11"], ["12"])
+        ignoring.ignore_accounts = True
+        twice.count = lambda found: 1 if found == [["12"]] else 2  # in the allowed accounts, once for each side
+        for s in (twice, ignoring):  # the allowed accounts' total is the whole total
+            assert s.call("delete_tags", tags=["1"])[1] and not s.posts
         many = site(*[["11", "11"]] * 11)
         with patch.object(tools.tags, "TRANSFERS_MAX", 10):
             assert "too many to check" in many.call("delete_tags", tags=["1"])[0] and not many.posts

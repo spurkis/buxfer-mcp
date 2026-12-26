@@ -149,6 +149,7 @@ async def check_tag_uses(tags):
         return
     names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")}
     inside = [i for i, name in names.items() if write_policy.is_allowed(i, name)]
+    outside = [i for i in names if i not in inside]
     repeats = [(r, tag_ids(r)) for r in await apix.fetch_page_strictly("reminders", {})]
 
     def allowed(ids):
@@ -161,10 +162,11 @@ async def check_tag_uses(tags):
         total = await count_uses(tag)
         if not total:
             continue
-        # Without ids Buxfer would count every account
-        if not inside or await count_uses(tag, inside) != total:
+        # Two signs must agree: none in the other accounts, and all of them in the allowed ones, which alone would miss
+        # a filter that Buxfer ignores, or a transfer counted twice. Without ids Buxfer would count every account
+        if outside and await count_uses(tag, outside) or not inside or await count_uses(tag, inside) != total:
             raise uses_refused("transactions", tag)
-        # A transfer between an allowed account and another one counts as allowed
+        # A transfer between an allowed account and one that Buxfer doesn't list counts only as allowed
         async for t in transfers(tag):
             if not allowed({str(i) for i in writes.txn_accounts(t)}):
                 raise uses_refused("a transfer", tag)
