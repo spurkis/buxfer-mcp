@@ -22,6 +22,7 @@ from test_website_budgets import THREE, Site as BudgetSite, entry as budget_entr
 from test_website_deletes import Site as DeleteSite, txn
 from test_website_tags_rules import RA, RF, Site as TagSite
 from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
+from test_sync import Site as SyncSite, account as sync_account
 from test_website_upload import CSV, OFX, Site as UploadSite, status_html
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -609,6 +610,34 @@ def budget_of_unknown_periods(x):
     return budget_site(x, budget_entry(month(0), every=x)).remove("one_period", month(0), tag="1")[0]
 
 
+def sync_site(x):
+    site = SyncSite(sync_account(11, name=x, lastSynced=x), sync_account(12, name=x))
+    site.lists = {4: [([(11, x), (12, x)], x)], 3: [([(12, x)], x)]}
+    site.progress.update(numFailedAccounts=2, numChallengeErrors=1)
+    return site
+
+
+def check_sync(x):
+    return sync_site(x).check()[0]
+
+
+def check_sync_list_error(x):
+    site = sync_site(x)
+    site.replies["/sync/all/info"] = {"status": "ERROR", "mesg": x}
+    return site.check()[0]
+
+
+def refused_sync(x):
+    with patch.dict("os.environ", BUXFER_WRITE_ACCOUNTS="11"):
+        return sync_site(x).sync()[0]
+
+
+def sync_not_continued(x):
+    site = sync_site(x)
+    site.replies["/w/sync/all/continue"] = {"status": "ERROR", "mesg": x}
+    return site.sync()[0]
+
+
 def membership(x):
     fields = {"plan": x, "renews on": x, "payment method": x}
     payment = {**{c: x for c in apix.PAYMENT_COLUMNS}, "invoice": x}
@@ -627,7 +656,8 @@ SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, 
              delete_repeat_warning, refused_repeat, calendar_date, budget_of_a_tag, no_budget, create_budget,
              create_budget_warning, create_budget_unread, second_budget, delete_budget, delete_budget_warning,
              delete_budget_in_part, refused_budget, budget_of_unknown_periods,
-             change_budget, change_budget_warning, change_budget_in_part, unchanged_budget]
+             change_budget, change_budget_warning, change_budget_in_part, unchanged_budget,
+             check_sync, check_sync_list_error, refused_sync, sync_not_continued]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
@@ -699,6 +729,7 @@ def test_a_missing_account_is_not_quoted_as_a_name():
 
 CALLS = {
     "list_accounts": {}, "list_transactions": {}, "count_transactions": {}, "list_budgets": {}, "list_tags": {}, "list_rules": {}, "list_repeats": {},
+    "sync_accounts": {}, "check_sync": {},
     "list_membership_payments": {}, "download_membership_invoice": {"invoice_id": "7", "save_to": tempfile.gettempdir()},
     "download_transactions": {"month": "2025-01", "save_to": tempfile.gettempdir()},
     "save_transaction": {"transaction_id": "7", "description": "New"}, "save_tag": {"name": "New"},

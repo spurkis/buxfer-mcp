@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from buxfer_mcp import credentials, pacing, writes
+from buxfer_mcp.tools import sync
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,8 @@ def no_real_credentials(monkeypatch):
     monkeypatch.delenv("BUXFER_AUDIT_LOG_VALUES", raising=False)
     monkeypatch.setenv("BUXFER_AUDIT_LOG", "off")
     monkeypatch.setattr(writes, "FIND_WAITS", (0,) * len(writes.FIND_WAITS))  # no real waiting
+    monkeypatch.setattr(sync, "WAITS", (0,) * len(sync.WAITS))
+    monkeypatch.setattr(sync, "_unresolved", None)
     monkeypatch.delenv("BUXFER_REQUEST_DELAY", raising=False)
     monkeypatch.setattr(pacing, "READ_DELAY", 0)
     monkeypatch.setattr(pacing, "WRITE_DELAY", 0)
