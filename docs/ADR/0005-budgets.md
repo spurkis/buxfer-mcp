@@ -1,6 +1,6 @@
 # 0005: Tools that change budgets
 
-Status: Accepted, 2026-12-25
+Status: Accepted, 2026-12-25. Amended 2026-12-26: [no budgets for all accounts](#no-budgets-for-all-accounts)
 
 ## Context
 
@@ -14,7 +14,7 @@ A live probe on a test tag, 2026-12-25, settled most of how Buxfer behaves; the 
 - **The form takes its values from the entry, not the date,** and opens for dates that no period starts on.
 - **A budget is a target.** It changes no transaction and no balance, so a wrong one misleads the person but doesn't damage the books. Still, a delete can't be undone.
 
-A second probe the same day saw a budget that hasn't started, one that has ended, and income, weekly, fortnightly and yearly ones. Not tried, and marked **to confirm** here: a budget for all accounts.
+A second probe the same day saw a budget that hasn't started, one that has ended, and income, weekly, fortnightly and yearly ones.
 
 ## Decision
 
@@ -36,7 +36,7 @@ Without `apply_to` it creates; with it, it changes only the fields given.
 | `apply_to` | `one_period` or `this_and_future` | makes it a change |
 | `date` | YYYY-MM-DD | the first day of a period. Only with `apply_to`: required with `one_period`; with `this_and_future`, left out means the current period, or the budget's next one if it has none now (not started, or this period was deleted); the answer gives the date used |
 | `amount` | number, more than 0 | per period. Required to create |
-| `account_id`, `account_name` | text | one account, or `account_id=all`. Left out when creating: all accounts |
+| `account_id`, `account_name` | text | one account. Needed when creating |
 | `rollover` | true or false | whether what is left moves on to the next period. Left out when creating: false |
 | `period` | `week`, `two_weeks`, `month`, `year` or `once` | required to create; create only |
 | `budget_type` | `expense` (default) or `income` | create only |
@@ -46,7 +46,7 @@ Without `apply_to` it creates; with it, it changes only the fields given.
 - **A change without a budget is refused** too, so a call can't do the other thing by mistake.
 - **The tag, type, period and start can't be changed.** For another period, delete the whole budget and create a new one; its past targets are then lost, and the tool description says so. A tag's name is changed with `save_tag`, and its budget follows.
 - **`this_and_future` means every later period,** those changed by themselves included. The answer names each entry it changed, with its old values, so that a special month can be set again.
-- **Every answer says** the account ("all accounts" included), the period and the rollover, so that a value left out is seen.
+- **Every answer says** the account, the period and the rollover, so that a value left out is seen.
 
 ### `delete_budget`
 
@@ -86,7 +86,7 @@ Every check passes, for every entry that will be touched, before the first form 
 | `BUXFER_ALLOW_DELETE=no` | | | refused, one period included |
 
 - **They add up:** a budget must pass the account limit and the tag limit. Neither makes up for the other.
-- **A budget for all accounts needs every account allowed.** With `BUXFER_WRITE_ACCOUNTS` set to some accounts it is refused, as a rule without an account filter is. The build must call `write_policy.all_accounts_allowed()` for this, as `write_policy.check` skips an empty account id. `all` or `*` there, or leaving the setting out, allows it, as today; there is no new setting. The refusal says so, and that naming an allowed account works too.
+- **A budget for all accounts is refused,** whatever the limits: see [below](#no-budgets-for-all-accounts). The refusal doesn't name `BUXFER_WRITE_ACCOUNTS`, as a wider limit wouldn't help.
 - **An account that can't be read** stops the write, with accounts limited or not (safeguard 4).
 - **No limit of its own.** There is no `BUXFER_WRITE_BUDGETS`: a budget has no name, and the tag already says which one is meant.
 
@@ -100,7 +100,7 @@ Every check passes, for every entry that will be touched, before the first form 
    **For a budget that has ended or hasn't started,** `/apix/budgets` has nothing, but the other two signs show it (second probe, 2026-12-25). If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 19 must pass with the real tool before it is merged.
 2. **Never post rollover as the form has it.** `isRolledOver` is always sent, as asked, or else as the entry list shows it. No Rollover column counts as off only when the headers are exactly the other ones we know. An unknown header, or a cell that is neither ticked nor empty, stops the write.
 3. **Check the form.** It must be for that budget, tag, entry and mode, have every field we expect, and show the amount that the list has for the entry, or the write stops.
-4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected, as for an account that was closed, isn't "No account": the write stops, or changing the amount could turn the budget into one for all accounts.
+4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected stops the write: the budget may be for all accounts, or its account may be closed.
 5. **Change only what was asked.** Every other field is posted as Buxfer's form had it, with the year added to dates that lack it.
 6. **`schedule_all` only for `whole_budget`,** and never Buxfer's Delete All link.
 7. **Never send an accepted post again.** After Buxfer accepts, every failure is a ⚠️, and the server itself never retries a post. What the answer tells the agent to do is under [Entries](#entries); for a create or a single entry, it is to look with `list_budgets` first.
@@ -118,6 +118,10 @@ The tag's entry list is read again after every write, and the form of each entry
 
 The answer shows entries in the format of `list_budgets`, before and after for a change, with Buxfer's text quoted. The audit log gets the ids, field names, `apply_to` and the result.
 
+### No budgets for all accounts
+
+The first version of this design allowed them when every account was allowed. Seen live, Buxfer accepts a blank account, but the budget's edit form then has no account selected and doesn't say "all accounts". A budget whose account was closed might look the same. Taking that form for "all accounts" could let a write past the account limit, or change a budget the person didn't mean, so both tools refuse, and the person manages such budgets in Buxfer.
+
 ### Order of work
 
 1. **List by tag, create and delete.** Delete comes with create so that live tests can clean up.
@@ -132,14 +136,15 @@ The answer shows entries in the format of `list_budgets`, before and after for a
 - **Changing only one entry with `this_and_future`,** as Buxfer does. The later entries would keep the old amount, and the person asked for all of them.
 - **Changing the period, start or type.** What it does to past periods is unknown. It can be added once someone needs it.
 - **Allowing all-accounts budgets when accounts are limited,** since a budget writes nothing to an account. The limits would then no longer add up.
+- **Reading a form with nothing selected as "all accounts",** as above. It would first take knowing how Buxfer shows a closed account.
 - **`delete_budgets` with a list.** Bulk delete isn't in scope, and a period makes sense for one budget only.
 
 ## Consequences
 
 - An agent can keep budgets up to date, within limits it can't change, and can't wipe one out by creating another.
 - A period that was deleted can't be put back, and a budget that has ended or was cut short can't be continued. Either blocks a new budget on its tag until all of it is deleted, history included.
-- With accounts limited to some, budgets for all accounts can't be managed here.
-- With writes on and no limits, an agent can change every budget. The README will say to set `BUXFER_WRITE_TAGS`, and what `BUXFER_WRITE_ACCOUNTS` does to budgets for all accounts.
+- Budgets for all accounts can't be managed here, only in Buxfer.
+- With writes on and no limits, an agent can change every budget. The README will say to set `BUXFER_WRITE_TAGS`.
 - Reading a budget's accounts takes a request per entry.
 - Everything rests on forms Buxfer can change. The checks stop the write, and someone has to update the code.
 
@@ -150,7 +155,7 @@ Checks 1 to 11 use a fake Buxfer. The rest are live, on test accounts and a test
 1. Call `save_budget` with `date` and no `apply_to`, with `one_period` and no `date`, with `apply_to` and `period`, and with `apply_to` and nothing to change; and `delete_budget` with `whole_budget` and a `date`, and with either other choice and no `date`. Each is refused, names the argument, and sends nothing.
 2. Pass an unknown tag, `amount=0`, `period=day`, `apply_to=all`, a `start_date` before this month, a past `date`, one in the middle of a period, and one after the budget's end. Each is refused and sends nothing. A change with `this_and_future` and no `date`, where the current period was deleted, starts at the next one and says so.
 3. Create where the tag has a budget now, where it has one that ended, and where any one of the three signs says there is a budget, or gives an answer we don't know. Each is refused, and nothing is posted.
-4. With a tag outside `BUXFER_WRITE_TAGS`, create, change and delete are refused. So are they with an account outside `BUXFER_WRITE_ACCOUNTS`, old or new, on any entry touched. So is a budget for all accounts, to create, change or delete, or a change to all accounts. With `BUXFER_WRITE_ACCOUNTS` unset, `all` or `*`, it is allowed.
+4. With a tag outside `BUXFER_WRITE_TAGS`, create, change and delete are refused. So are they with an account outside `BUXFER_WRITE_ACCOUNTS`, old or new, on any entry touched. A budget for all accounts, to create, change or delete, or a change to all accounts, is refused with any limits, or none.
 5. With `BUXFER_ALLOW_DELETE=no`, every `delete_budget` is refused, and changing still works. With `budgets` missing from `BUXFER_WRITES`, both write tools are refused.
 6. Rollover is on and only the amount changes: `isRolledOver=on` is posted, though the form shows it off. With no Rollover column and only known headers, `off` is posted. With an unknown header, or an unknown cell in the column, nothing is posted.
 7. A form without an expected field, or for another budget, tag, entry or mode, or with another amount than the list's, stops the write before it is posted. So does an account list with nothing selected, with no limits set. `whole_budget` with one unreadable form among 13 deletes nothing.
@@ -164,7 +169,7 @@ Checks 1 to 11 use a fake Buxfer. The rest are live, on test accounts and a test
 15. **Live.** On an unused test tag, create one of each other period, one for income, and one with rollover on, each deleted with `whole_budget` before the next. Each reads back as asked. Note the first day of each period.
 16. **Live.** Turn rollover on from the current period on, and note the amounts carried over in later periods. Then change the amount for a later period only. The website shows it there, the old amount before and after it, and rollover still on in all of them. The carried amounts differ only by what the change explains.
 17. **Live.** Change the amount from the current period on, then the account from a later one on. Every later entry has the new amount, and the account changes only from its date on. Then delete one later period, and from an earlier one on, across the gap. Only the periods before are left. Then create: it's refused. Then delete `whole_budget`: the tag has no budget.
-18. **Live, only with the maintainer's yes,** as the live test rules allow test accounts only: create a budget for all accounts on the test tag, change it to one test account and back, and delete it. Until this has passed, both write tools refuse all accounts and say why.
+18. Dropped: it was about budgets for all accounts.
 19. **Live, before the create tool is merged.** With Buxfer's own forms, create a monthly budget that started last month and delete it from this month on, so that it has ended (Buxfer accepts a start in the past, the tool doesn't). Read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
 20. **Live.** After every write, all other budgets are the same as in the copy saved before check 12.
 
@@ -181,4 +186,4 @@ The rules in [testing.md](../testing.md#live-tests) apply. Save all of `/apix/bu
 }
 ```
 
-`Test / Run` stands for a test tag without a budget. Add Test Account B for the refusal in check 13 and the account change in check 17. Check 18 needs `BUXFER_WRITE_ACCOUNTS` set to `all`; put it back right after.
+`Test / Run` stands for a test tag without a budget. Add Test Account B for the refusal in check 13 and the account change in check 17.

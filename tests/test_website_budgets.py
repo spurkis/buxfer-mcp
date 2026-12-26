@@ -353,7 +353,7 @@ def test_every_period(period, code, shown):
     ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to"), ({"account_id": None}, "names no account"),
     ({"account_id": "all"}, "names no account")])
 def test_a_create_that_is_refused(args, says):
-    """Check 2, and check 18: no budget for all accounts until it has been tried."""
+    """Check 2, and no budget for all accounts."""
     site = Site()
     text, is_error = site.save(**args)
     assert is_error and says in text and not site.posts, text
@@ -674,6 +674,32 @@ def test_a_delete_that_cannot_be_read_back():
         assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "• 30.00" in text and "Don't send it again" in text, text
 
 
+def test_nothing_was_changed_is_not_said_after_a_save():
+    """The read-back's own error may say so, but only the read changed nothing."""
+    def no_account(site):
+        def page(path, body):
+            return body if path != "/budget/edit" or not site.posts else {**body, "html": body["html"].replace(" selected ", " ")
+                                                                         .replace('value="11" name="accountId"', 'name="accountId"')
+                                                                         .replace('name="accountId" type="hidden" value="11"', 'name="accountId" type="hidden"')}
+        site.change_page = page
+        return site
+    for act in (lambda: no_account(Site()).save(), lambda: no_account(Site(entry(month(0)))).alter(amount=45)):
+        text, is_error = act()
+        assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "shows no account" in text, text
+        assert "nothing was changed" not in text.lower(), text
+
+
+def test_a_budget_with_no_account_selected():
+    """As Buxfer shows a budget for all accounts, and maybe one whose account was closed."""
+    for act in (lambda s: s.alter(amount=45), lambda s: s.remove()):
+        site = Site(entry(month(0)))
+        site.chosen = ""
+        text, is_error = act(site)
+        assert is_error and "may be for all accounts" in text and "nothing was changed" in text and not site.posts, text
+    text, is_error = site.call("list_budgets", tag="Sample")
+    assert not is_error and "| no account shown" in text and "may be for all accounts" in text and "wasn't as expected" not in text, text
+
+
 def test_gone_from_the_list_is_not_enough():
     """After a whole delete the other two signs must agree."""
     for page in ("/apix/budgets", "/budget/add"):
@@ -819,11 +845,14 @@ def test_a_change_with_accounts_limited(monkeypatch):
     """Check 4: old and new, on every entry touched."""
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account")
     two = (entry(month(0), month(1)), entry(month(2), account="12"))
-    for entries, args in ((two, {"amount": 5}), (two, {"account_id": "11"}), ([entry(month(0))], {"account_id": "12"}),
-                          ([entry(month(0))], {"account_id": "all"}), ([entry(month(0), account="0")], {"account_id": "11"})):
+    for entries, args in ((two, {"amount": 5}), (two, {"account_id": "11"}), ([entry(month(0))], {"account_id": "12"})):
         site = Site(*entries)
         text, is_error = site.alter(**args)
         assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text and not site.posts, text
+    for have, args in ((entry(month(0)), {"account_id": "all"}), (entry(month(0), account="0"), {"account_id": "11"})):
+        site = Site(have)
+        text, is_error = site.alter(**args)
+        assert is_error and "for all accounts, can't be" in text and "BUXFER_WRITE" not in text and not site.posts, text
     assert Site(*two).alter("one_period", date=month(1), amount=5)[0].startswith("✅")
     monkeypatch.setenv("BUXFER_WRITE_TAGS", "Left out")
     assert "BUXFER_WRITE_TAGS" in Site(entry(month(0))).alter(amount=5)[0]
@@ -944,7 +973,11 @@ def test_limits_on_tags_and_accounts(monkeypatch):
         monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
         sites = [Site(), Site(), Site(entry(month(0), month(1), account="12"), entry(month(2))), Site(entry(month(0), account="0"))]
         answers = [sites[0].save(account_id="12"), sites[1].save(account_id="all"), sites[2].remove(), sites[3].remove()]
-        assert all(e and t.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in t for t, e in answers), answers
+        for n, (text, is_error) in enumerate(answers):
+            if n in (1, 3):  # all accounts: a wider limit wouldn't help, so it isn't named
+                assert is_error and "for all accounts, can't be" in text and "BUXFER_WRITE" not in text, text
+            else:
+                assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text, text
         assert not any(s.posts for s in sites)
         assert Site().save()[0].startswith("✅") and Site(entry(month(0))).remove()[0].startswith("🗑️")
         # an entry that isn't touched may have another account

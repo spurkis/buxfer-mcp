@@ -3,7 +3,7 @@ import datetime
 
 from .. import apix, audit, credentials, inputs, pacing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, explain, failure, fmt_amount, ident, name_of, quote
+from ..formatting import Problem, answer, explain_sent, failure, fmt_amount, ident, name_of, quote
 from ..inputs import number_text
 from ..website import find_by_name, website_or_public, with_source
 from ..writes import check_amount, web_date
@@ -62,21 +62,26 @@ async def budget_of_tag(ref):
     if entries is None:
         return answer("ℹ️ Buxfer shows no budget for this tag.", [f"Tag: {name_of(tag)}"],
                       "Buxfer gives the same answer when something goes wrong on its side.")
-    details, unread = {}, 0
+    details, unread, blank = {}, 0, set()
     for entry in sorted(entries, key=lambda e: (not is_current(e), e["start"]))[:FORMS_MAX]:
         try:
             details[entry["event_id"]] = await apix.fetch_budget_details(entry, tag.get("id"))
         except (apix.SessionError, pacing.BusyError):
             raise
+        except apix.NoAccountShown:
+            blank.add(entry["event_id"])
         except ValueError as e:
             logger.warning(f"Couldn't read a budget entry's form: {type(e).__name__}")
             unread += 1
     return answer(f"📊 **Budget of one tag** ({len(entries)} {'entry' if len(entries) == 1 else 'entries'}, oldest first)",
                   [f"Tag: {name_of(tag)} (ID {ident(tag.get('id'))})",
-                   *(format_entry(e, details.get(e["event_id"])) + ("" if e["event_id"] in details else " | type and account not read")
+                   *(format_entry(e, details.get(e["event_id"])) + ("" if e["event_id"] in details else " | no account shown" if e["event_id"] in blank
+                                                                      else " | type and account not read")
                      for e in entries[-SHOWN_MAX:])],
                   len(entries) > SHOWN_MAX and f"ℹ️ Only the last {SHOWN_MAX} entries are shown. The older ones are in Buxfer.",
                   len(entries) > FORMS_MAX and f"ℹ️ The type and account take a request per entry, so only {FORMS_MAX} were read.",
+                  blank and "ℹ️ Where no account is shown, the budget may be for all accounts, or its account may be closed: Buxfer's "
+                            "form doesn't say which. Such a budget can be changed only in Buxfer.",
                   unread and f"⚠️ Buxfer's form for {unread} of them wasn't as expected, so their type and account are unknown.")
 
 @tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
@@ -110,16 +115,12 @@ PERIODS = {"week": ("1", "week", 1), "two_weeks": ("fortnight", "week", 2), "mon
 MODES = {"one_period": "event", "this_and_future": "schedule_future", "whole_budget": "schedule_all"}
 LOOK = "Look with list_budgets and the tag first."
 OTHERS_NOTE = "⚠️ The budgets of other tags changed at the same time (in the data above). Tell the person."
-NO_ACCOUNT = ("A budget that names no account, and so is for all accounts, can't be {} here yet: how Buxfer handles one "
-              "hasn't been tried. {}Nothing was changed")
+NO_ACCOUNT = ("A budget that names no account, and so is for all accounts, can't be {} here: Buxfer's pages "
+              "don't show for certain which budgets are for all accounts. The person can do it in Buxfer. {}Nothing was changed")
 
 def check_account(account_id, name, doing, hint=""):
-    """Check an entry's account against the limits. "" or "0" is none, which needs every account allowed."""
+    """Check an entry's account against the limits. "" or "0" is none, refused with any limit: write_policy.check skips it."""
     if account_id in ("", "0"):
-        if not write_policy.all_accounts_allowed():
-            raise write_policy.PolicyError(
-                "A budget that names no account is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some "
-                f"({write_policy.HOW_TO}). {hint}Nothing was changed.")
         raise Problem(NO_ACCOUNT.format(doing, hint))
     write_policy.check({account_id: name}, "budgets")
 
@@ -191,13 +192,13 @@ async def reread(tag, date):
         entries = await apix.fetch_budget_entries(tag.get("id"))
         return next(e for e in reversed(entries or ()) if e["start"] <= date and (e["last"] is None or date <= e["last"]))
     except Exception as e:
-        text, rows = explain(e) if not isinstance(e, StopIteration) else ("the next entry is no longer in Buxfer's list.", [])
+        text, rows = explain_sent(e) if not isinstance(e, StopIteration) else ("the next entry is no longer in Buxfer's list.", [])
         raise Unread(f"the budget couldn't be read again: {text}", rows) from None
 
 def part_done(error, tag, word, done, stopped, left, date, note=""):
     """The answer when Buxfer accepted one or more of the posts and a later one didn't go through. word: delete or change."""
     audit.done(matches=False)
-    text, rows = explain(error)
+    text, rows = explain_sent(error)
     unsure, past = isinstance(error, apix.UnsureError), word + "d"
     how = ("Don't call again before looking." if unsure else f"{LOOK} Don't call again before that." if isinstance(error, Unread)
            else f"To {word} the rest, make the same call again, with date={date}.")
@@ -223,7 +224,7 @@ async def each_entry(tag, steps, days, get_form, post, stopped):
             except apix.BuxferError as e:
                 if not n:
                     raise
-                raise Unread(*explain(e)) from None
+                raise Unread(*explain_sent(e)) from None
             await post(form, step)
         except Exception as e:
             if not n:
@@ -503,7 +504,7 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
 async def save_budget(tag: str, apply_to: inputs.ApplyToBudgetChange = "", date: str = "", amount: inputs.OptionalNumber = None, period: inputs.BudgetPeriod = "", account_id: str = "", account_name: str = "", rollover: inputs.YesNo = None, budget_type: inputs.BudgetType = "", start_date: str = "") -> str:
     """Create a budget in Buxfer, or change the one a tag has: a target amount per period for one tag. It changes no transaction. tag is the full name or ID of an existing tag, which has at most one budget.
 
-    To create, leave out apply_to. Refused when the tag has a budget already, even one that has ended or hasn't started. amount (more than 0, per period), period (week, two_weeks, month, year or once) and an account (account_id or account_name: the one this spending comes from) are required; a budget for all accounts can't be saved here yet. rollover=true moves what's left to the next period (default false). budget_type is expense (default) or income. start_date (YYYY-MM-DD) is the first day of the first period, not before the first of this month, which is the default. If the person didn't say how often, ask.
+    To create, leave out apply_to. Refused when the tag has a budget already, even one that has ended or hasn't started. amount (more than 0, per period), period (week, two_weeks, month, year or once) and an account (account_id or account_name: the one this spending comes from) are required; a budget for all accounts can't be saved here, only in Buxfer. rollover=true moves what's left to the next period (default false). budget_type is expense (default) or income. start_date (YYYY-MM-DD) is the first day of the first period, not before the first of this month, which is the default. If the person didn't say how often, ask.
 
     To change it, give apply_to and only what changes: amount, account_id or account_name, rollover. apply_to=one_period changes only the period that starts on date. this_and_future changes that period and every later one, those changed by themselves before included; without date it starts at the current period. If the person didn't say which periods they mean, ask. date (YYYY-MM-DD) is the first day of the current period or a later one (see list_budgets with the tag). The period, type and start can't be changed: that takes delete_budget with whole_budget and a new budget, which loses past amounts.
 
