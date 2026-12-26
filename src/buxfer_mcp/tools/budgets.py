@@ -290,7 +290,12 @@ async def website_create_budget(a):
             or fmt_amount(fields.get("budgetedAmount")) != fmt_amount(amount)
             or "isRolledOver" not in fields or "accountId" not in fields):
         raise apix.BuxferError("Buxfer's form for a new budget isn't as expected; nothing was changed")
-    if account_id != NO_ACCOUNT and account_id not in [value for value, *_ in apix.parse_choices(html).get("accountId", ())]:
+    offered = apix.parse_choices(html).get("accountId", ())
+    if account_id == NO_ACCOUNT:  # a blank means none only while the form starts blank and has no choice for it
+        if fields["accountId"].strip() or any(on or value in ("", NO_ACCOUNT) for value, _, on in offered):
+            raise apix.BuxferError("Buxfer's form for a new budget has something else for no account than expected; nothing was "
+                                   "changed")
+    elif account_id not in [value for value, *_ in offered]:
         raise apix.BuxferError("Buxfer's form for a new budget doesn't offer this account; nothing was changed")
     fields.update(startDate=start.isoformat(), isRolledOver="on" if a["rollover"] else "off")
     fields["accountId"] = "" if account_id == NO_ACCOUNT else account_id  # this form has no choice for none, unlike the edit form

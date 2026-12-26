@@ -976,6 +976,26 @@ def test_a_budget_for_all_accounts(monkeypatch):
         assert answer[1] and "is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some" in answer[0], answer
 
 
+@pytest.mark.parametrize("options, chosen", [([("0", "No account")], None), ([("", "No account")], None), ([], "11"), ([], "77")])
+def test_a_blank_account_must_mean_none(options, chosen):
+    site = Site()
+    choices = [*options, *((str(a["id"]), a["name"]) for a in site.accounts)]
+    site.change_page = lambda path, body: body if path != "/budget/add" or "dropdownOption" not in body["html"] else {
+        **body, "html": body["html"].replace(dropdown("accountId", choices[len(options):], None), dropdown("accountId", choices, chosen))}
+    text, is_error = site.save(account_id="all")
+    assert is_error and "for no account" in text and not site.posts, text
+    if not chosen:
+        assert site.save(account_id="11")[0].startswith("✅")
+
+
+def test_a_selected_account_beside_a_blank_field():
+    site = Site()
+    site.change_page = lambda path, body: body if path != "/budget/add" else {
+        **body, "html": body["html"].replace('class="dropdownOption realOption" value="11"', 'class="dropdownOption selected realOption" value="11"')}
+    text, is_error = site.save(account_id="all")
+    assert is_error and "for no account" in text and not site.posts, text
+
+
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
     """A tag's budget goes with it, so the same accounts must be allowed."""
     def answer(site, tags=("1",)):
