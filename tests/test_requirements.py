@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).parent.parent
 
@@ -23,8 +24,8 @@ def test_every_package_is_locked_with_hashes(name):
     packages = locked(name)
     assert packages and all(packages.values())
     for line in asked(name):
-        package, version = re.match(r"([\w.-]+)(?:==([^\s;]+))?", line).groups()
-        assert [v for p, v in packages if p == package and version in (None, v)], f"{line} isn't in {name}.txt"
+        wanted = Requirement(line)
+        assert [v for p, v in packages if p == wanted.name and v in wanted.specifier], f"{line} isn't in {name}.txt"
 
 
 def test_both_files_can_be_installed_together():
