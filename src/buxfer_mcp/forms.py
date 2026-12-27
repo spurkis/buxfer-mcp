@@ -1,6 +1,4 @@
 """Reading the forms in Buxfer's pages: their fields, check boxes and choices. Sends nothing."""
-import re
-from html import unescape
 from html.parser import HTMLParser
 
 
@@ -79,77 +77,69 @@ def parse_boxes(html):
     return p.boxes, p.ticked
 
 
-_DROPDOWN_RE = re.compile(r'<div (?:name="([^"]+)" )?[^>]*class="[^"]*UIDropdown')
-_DROPDOWN_INPUT_RE = re.compile(r'<input[^>]*\bname="([^"]+)"')
-_DROPDOWN_OPTION_RE = re.compile(r'class="[^"]*\brealOption\b[^"]*" value="([^"]*)"><div class="optionValue">(?:<[a-z][^>]*>)*([^<]*)<')
-
-
-def parse_form_options(html):
-    """{field name: [(value, label)]} for the selects and Buxfer's own dropdowns (<div class="UIDropdown">).
-    A dropdown's name is on the div, or only on the hidden input inside it."""
-    html = html or ""
-    p = _FormParser()
-    p.feed(html)
-    options = {k: [tuple(o) for o in v] for k, v in p.options.items()}
-    starts = [(m.start(), m.group(1)) for m in _DROPDOWN_RE.finditer(html)] + [(len(html), None)]
-    for (start, name), (end, _) in zip(starts, starts[1:]):
-        if not name:
-            m = _DROPDOWN_INPUT_RE.search(html, start, end)
-            name = m and m.group(1)
-        found = [(unescape(v), unescape(l).strip()) for v, l in _DROPDOWN_OPTION_RE.findall(html, start, end)]
-        if name and found:
-            options[name] = found
-    return options
-
-
-def is_fixed(html, name):
-    """Whether a form gives this field without a choice: hidden inputs only, and none inside one of Buxfer's own
-    dropdowns, which keep their choice in a hidden input too."""
-    html = html if isinstance(html, str) else ""
-    p = _FormParser()
-    p.feed(html)
-    dropdowns = [m.start() for m in _DROPDOWN_RE.finditer(html)] + [len(html)]
-    inside = any(re.search(rf'name="{re.escape(name)}"', html[a:b]) for a, b in zip(dropdowns, dropdowns[1:]))
-    return p.kinds.get(name) == {"hidden"} and not inside
-
-
-class _ChoicesParser(HTMLParser):
-    """The choices of Buxfer's own dropdowns: {field name: [(value, label, whether it's selected)]}."""
+class _DropdownParser(HTMLParser):
+    """Buxfer's own dropdowns (<div class="UIDropdown">): each option has class realOption, and the chosen one selected too.
+    A dropdown lasts until the next one, so a <div> that a page forgets to close loses no choices. Its name is on the
+    div, or only on the hidden input inside it."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.choices, self.depth, self.name, self.found, self.option = {}, 0, None, [], None
+        self.dropdowns = []  # [name, [[value, label, whether it's selected]]]
+        self.names = set()   # every name used in a dropdown, or after the first one
+        self._option = None  # the one whose label comes next: the first text in it, before any tag closes
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        classes = (a.get("class") or "").split()
-        if tag == "input" and self.depth and not self.name:
-            self.name = a.get("name")
-        if tag != "div":
+        classes = (a.get("class") or "").split() if tag == "div" else ()
+        if self._option and self._option[1].strip():
+            self._option = None
+        if "UIDropdown" in classes:
+            self.dropdowns.append([a.get("name"), []])
+            self._option = None
+        if not self.dropdowns:
             return
-        if self.depth:
-            self.depth += 1
-        elif "UIDropdown" in classes:
-            self.depth, self.name, self.found, self.option = 1, a.get("name"), [], None
-        if self.depth and "realOption" in classes:
-            self.option = [a.get("value") or "", "", "selected" in classes, self.depth]
-            self.found.append(self.option)
+        self.names.add(a.get("name"))
+        dropdown = self.dropdowns[-1]
+        if tag == "input" and not dropdown[0]:
+            dropdown[0] = a.get("name")
+        if "realOption" in classes:
+            self._option = [a.get("value") or "", "", "selected" in classes]
+            dropdown[1].append(self._option)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)  # <img/> closes nothing
 
     def handle_endtag(self, tag):
-        if tag != "div" or not self.depth:
-            return
-        if self.option and self.depth == self.option[3]:
-            self.option = None
-        self.depth -= 1
-        if not self.depth and self.name:
-            self.choices[self.name] = [(v, " ".join(label.split()), on) for v, label, on, _ in self.found]
+        self._option = None
 
     def handle_data(self, data):
-        if self.option:
-            self.option[1] += data
+        if self._option:
+            self._option[1] += data
+
+
+def _read_dropdowns(html):
+    p = _DropdownParser()
+    p.feed(html if isinstance(html, str) else "")
+    return p
 
 
 def parse_choices(html):
-    p = _ChoicesParser()
+    """The choices of Buxfer's own dropdowns: {field name: [(value, label, whether it's selected)]}."""
+    return {name: [(v, " ".join(label.split()), on) for v, label, on in found]
+            for name, found in _read_dropdowns(html).dropdowns if name and found}
+
+
+def parse_form_options(html):
+    """{field name: [(value, label)]} for the first form's selects and Buxfer's own dropdowns."""
+    p = _FormParser()
     p.feed(html if isinstance(html, str) else "")
-    return p.choices
+    return {**{k: [tuple(o) for o in v] for k, v in p.options.items()},
+            **{k: [(v, label) for v, label, _ in found] for k, found in parse_choices(html).items()}}
+
+
+def is_fixed(html, name):
+    """Whether a form gives this field without a choice: hidden inputs only, and none in one of Buxfer's own dropdowns,
+    which keep their choice in a hidden input too. One after a dropdown counts as in it, to be safe."""
+    p = _FormParser()
+    p.feed(html if isinstance(html, str) else "")
+    return p.kinds.get(name) == {"hidden"} and name not in _read_dropdowns(html).names
