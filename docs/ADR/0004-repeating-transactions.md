@@ -62,7 +62,7 @@ The calendar is a web page, `/reminders`, one month at a time, whose entries lin
 
 ### Transactions already added
 
-Once Buxfer has added a transaction, it is an ordinary one: correct it with `save_transaction`, under the `transactions` limits. `save_repeat` changes only dates to come, such as a new estimate from the next date on. The tool descriptions say so. That correcting one leaves the repeat alone, and that changing or deleting the repeat leaves the ones already added alone, passed live on 2026-12-26 (check 15).
+Once Buxfer has added a transaction, it is an ordinary one: correct it with `save_transaction`, under the `transactions` limits. `save_repeat` changes only dates to come, such as a new estimate from the next date on. The tool descriptions say so. Seen live on 2026-12-26 (check 15): after one was corrected, the repeat had its old amount and the same next date, and changing and then deleting the repeat left the corrected one as it was. The forms of the repeat's later dates weren't opened.
 
 ### Limits
 
