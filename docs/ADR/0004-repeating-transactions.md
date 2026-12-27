@@ -136,7 +136,7 @@ Decided by the maintainer, 2026-12-27, after agents told to ask mostly didn't ([
 
 ## Rejected
 
-- **A default for `apply_to`.** Either one is silently wrong half the time. A refusal costs one more call.
+- **A default for `apply_to`.** Either one is silently wrong half the time. A refusal costs one more call. Since 2026-12-27 the agent picks `this_and_future` when the person didn't say, but the server still has no default, so the call and the app's approval show the choice.
 - **Buxfer's words, `event` and `schedule_future`.** They don't say what they do.
 - **A third choice for the whole schedule** (`schedule_event`). For dates still to come it does the same as `this_and_future` without a date. For past ones, what it does to transactions already added is unknown.
 - **Leaving out `auto_add`.** The person would have to tick the box in Buxfer for every repeat meant to add transactions, and the scope is all fields.
