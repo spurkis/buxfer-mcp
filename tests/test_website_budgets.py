@@ -700,6 +700,11 @@ def test_only_the_known_form_means_no_account(options, value):
         path == "/budget/edit") else body
     text, is_error = site.remove()
     assert is_error and "can't be told" in text and not site.posts, text
+    site.change_page = lambda path, body: {**body, "html": body["html"].replace(  # an account selected beside the blank
+        'class="dropdownOption realOption" value="11"', 'class="dropdownOption selected realOption" value="11"')} if (
+        path == "/budget/edit") else body
+    text, is_error = site.remove()
+    assert is_error and "can't be told" in text and not site.posts, text
     site.change_page = lambda path, body: body
     assert site.remove()[0].startswith("🗑️")
 
