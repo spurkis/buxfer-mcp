@@ -171,8 +171,8 @@ class BuxferError(Problem):
 
 
 class UnsureError(BuxferError):
-    """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, so
-    nothing sends the write again through the public API."""
+    """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, as
+    those say that nothing was saved."""
 
     no_reply = False  # whether it only ran out of time waiting for the reply
 

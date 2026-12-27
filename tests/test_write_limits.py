@@ -3,12 +3,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, public_api, server, tools, write_policy, writes
+from buxfer_mcp import apix, server, tools, write_policy, writes
 
 import test_website_bulk_split as bulk
 import test_website_upload as upload
 from test_hardening import call as call_server
-from test_website_writes import FakeSite, call as save, run, web_txn
+from test_website_writes import FakeSite, call as save, web_txn
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -91,22 +91,6 @@ def test_a_tag_that_does_not_exist_is_refused_even_if_allowed(tag_limit):
     site = FakeSite(web_txn(), web_txn())
     out = save(site, transaction_id="7", tags="Sample / New")
     assert 'No tag named "Sample / New"' in out and site.posted is None
-
-
-@pytest.mark.parametrize("args, sent", [
-    ({"tags": "Other"}, False),
-    ({"tags": "Sample, Other"}, False),
-    ({"tags": "Sample"}, True),
-    ({}, True),
-    ({"transaction_id": "7", "tags": "Sample"}, False),  # it can't say which tags this would replace
-    ({"transaction_id": "7"}, True),
-])
-def test_public_api_fallback(tag_limit, args, sent):
-    with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(credentials, "get_token", return_value="t"), \
-         patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")) as post:
-        out = run(tools.transactions.save_transaction(description="d", amount="1", account_id="11", **args))
-    assert post.called == sent and (out.startswith("✅") if sent else refused(out))
 
 
 # === edit_transactions ===
@@ -309,13 +293,17 @@ def test_a_blank_account_id_is_not_allowed_while_limited(monkeypatch, blank):
             write_policy.check(ids)
 
 
-def test_public_api_create_by_name_still_works_with_limits(account_limit):
-    for name, sent in (("Sample Account", True), ("Other Account", False)):
-        with patch.object(credentials, "get_session", return_value=""), \
-             patch.object(credentials, "get_token", return_value="t"), \
-             patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")) as post:
-            out = run(tools.transactions.save_transaction(description="d", amount="1", account_name=name))
-        assert post.called is sent and out.startswith("✅" if sent else "🔒"), out
+def test_create_by_account_name_follows_the_limit(account_limit):
+    accounts = [{"id": 11, "name": "Sample Account"}, {"id": 12, "name": "Other Account"}]
+    new = web_txn(i=8, description="New")
+    for name, sent in (("sample account", True), ("Other Account", False)):
+        site = FakeSite(None, new, listing=[[], [new]])
+        real = site.patches
+        site.patches = lambda: [*real(), patch.object(apix, "fetch_items", AsyncMock(return_value=accounts)),
+                                patch.object(writes, "read_url", AsyncMock(return_value=""))]
+        out = save(site, description="New", amount="4", account_name=name, date="2026-12-19")
+        assert (site.posted is not None) is sent and out.startswith("✅" if sent else "🔒"), out
+        assert not sent or site.posted["accountId"] == "11"
 
 
 # === settings with a mistake ===

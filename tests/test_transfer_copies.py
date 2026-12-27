@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, public_api, tools, transfers, writes
+from buxfer_mcp import apix, credentials, tools, transfers, writes
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -303,17 +303,6 @@ def test_an_account_outside_the_limit_is_refused_before_looking(monkeypatch):
     site = Site(txn(7, A), txn(8, target=B))
     out = site.save(transaction_id="7", to_account_id="12")
     assert out.startswith("🔒") and not site.queries and not site.posted
-
-
-@pytest.mark.parametrize("args, noted", [
-    ({"transaction_id": "7", "to_account_id": "12"}, True), ({**NEW, "from_account_id": "11", "to_account_id": "12"}, True),
-    ({**NEW, "account_id": "11", "to_account_id": "12"}, True), ({**NEW, "to_account_id": "12"}, False),
-    ({"transaction_id": "7", "description": "New"}, False)])
-def test_the_public_api_says_that_it_did_not_look(args, noted):
-    with patch.object(credentials, "get_session", return_value=""), patch.object(credentials, "get_token", return_value="t"), \
-         patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")):
-        out = asyncio.run(tools.transactions.save_transaction(**args))
-    assert out.startswith("✅ ok") and ("Not checked for duplicates" in out) == noted
 
 
 def test_codes():

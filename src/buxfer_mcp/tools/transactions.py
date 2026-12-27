@@ -4,11 +4,11 @@ import calendar
 import datetime
 
 from .. import apix, audit, credentials, inputs, listing, public_api, transfers, write_policy, writes
-from ..app import FAILED, READ_ONLY, WRITE, logger, tool
+from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, explain, failure, filters_line, ident, quote, word
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
-from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
+from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_source
 from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, check_transactions, compare, date_note, diffs_note, parse_ids, readback, snapshot, web_date
 
 # --- transactions ---
@@ -209,7 +209,7 @@ async def count_transactions(account_id: inputs.Names = [], account_name: str = 
         logger.error(f"Error counting transactions: {type(e).__name__}")
         return failure(e)
 
-# === WRITES: transactions on the website, public API as the fallback ===
+# === WRITES: transactions, on the website only ===
 
 # Fields the add/edit form must carry, or the write stops (fail closed: the website may have changed).
 FORM_FIELDS = ("transType", "description", "amount", "accountId", "fromAccountId", "toAccountId",
@@ -382,7 +382,7 @@ async def website_set_transaction(a, not_duplicates=()):
         raise apix.BuxferError(f"{e} {look}", e.rows) from None
     try:
         return await read_saved(tid, wanted, accounts, *((before,) if tid else (None, query, existing, queries))) + copies_note
-    except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
+    except Exception as e:  # whatever went wrong, it's saved: never a failure
         return writes.unchecked(e, look) + date_note(wanted.get("date")) + copies_note
 
 def how_to_find(query, description, queries):
@@ -468,7 +468,7 @@ async def read_saved(tid, wanted, accounts, before, query=None, existing=(), que
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: inputs.OptionalNumber = None, account_id: str = "", account_name: str = "", date: str = "", tags: inputs.Names = [], transaction_type: inputs.SaveType = "", status: inputs.Status = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "", not_duplicates: inputs.Names = []) -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is, and account_id isn't accepted. Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one. not_duplicates (a list of their ids) is only for different transfers, and works for a new transfer; on a change, Buxfer itself can leave the account out. The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
+    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is, and account_id isn't accepted. Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one. not_duplicates (a list of their ids) is only for different transfers, and works for a new transfer; on a change, Buxfer itself can leave the account out. The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a transaction")
     amount, tags = number_text(amount), joined(tags)
     account_id, from_account_id, to_account_id = account_id.strip(), from_account_id.strip(), to_account_id.strip()
@@ -476,50 +476,12 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
              status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
     try:
-        if credentials.get_session():
-            try:
-                async with writes.SAVING:
-                    return with_source(await website_set_transaction(a, parse_ids(joined(not_duplicates))), "website")
-            except apix.SessionError as e:
-                if not credentials.get_token():
-                    return failure(e, "🔒")
-                note = FALLBACK_NOTE
-        elif credentials.get_token():
-            note = ""
-        else:
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        # Public API fallback: fewer fields
-        if status and status.lower() not in STATUS_CODES:  # or " reconciled" would get past the next check
-            return "❌ Error: status must be cleared, pending or reconciled"
-        if memo or url or status.lower() == "reconciled":
-            return f"🔒 memo, url and reconciled status need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
-        if date:
-            web_date(date)
-        accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
-        if transaction_id:
-            accounts |= {"unknown"}  # the public API can't say which account it's in
-        if accounts:
-            await check_policy(accounts, public=True)
-        write_policy.check_on("transactions")  # with only account_name there's no id to check, just the name
-        if account_name and not write_policy.is_allowed("", account_name):
-            raise write_policy.PolicyError(
-                f"Writes to account {quote(account_name)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
-        if tags and transaction_id and write_policy.allowed_tags() is not None:
-            raise write_policy.PolicyError(  # the public API can't say which tags this would replace
-                "With BUXFER_WRITE_TAGS set, changing a transaction's tags needs Buxfer's website "
-                f"({write_policy.HOW_TO}). {apix.SIGN_IN_MESSAGE}")
-        write_policy.check_transaction_tags([((), tags.split(","))])
-        changed = [{"transaction_type": "type"}.get(k, k) for k, v in a.items() if v and k != "transaction_id"]
-        audit.write([transaction_id] if transaction_id else [], changed, source="public API",
-                    action="edit" if transaction_id else "create")
-        text = await public_api.public_set_transaction(
-            transaction_id, description, amount, account_id, account_name, date, tags, transaction_type,
-            status, from_account_id, to_account_id)
-        if not text.startswith(FAILED):
-            text += date_note(date)
-            if (from_account_id or to_account_id) and (transaction_id or (to_account_id and (from_account_id or account_id))):
-                text += transfers.UNCHECKED
-        return with_source(with_note(note, text), "public API")
+        if not credentials.get_session():
+            return f"🔒 Nothing was saved. {apix.SIGN_IN_MESSAGE}"
+        async with writes.SAVING:
+            return with_source(await website_set_transaction(a, parse_ids(joined(not_duplicates))), "website")
+    except apix.SessionError as e:  # never once it was sent: that is an UnsureError or a warning
+        return f"🔒 Nothing was saved. {e}"
     except write_policy.PolicyError as e:
         return failure(e, "🔒")
     except (ValueError, apix.BuxferError) as e:

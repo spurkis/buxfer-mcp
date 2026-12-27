@@ -35,7 +35,7 @@ async def run_login_script():
 
 @tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def sign_in(clear: bool = False) -> str:
-    """Sign in to Buxfer's website, which every other tool needs, except for a few that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also reports whether that API token, if there is one, works."""
+    """Sign in to Buxfer's website, which every other tool needs, except for a few reads that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also reports whether that API token, if there is one, works."""
     if clear:
         credentials.clear_session()
         return "✅ Buxfer website session removed from the keyring."
@@ -66,7 +66,7 @@ async def token_status():
     source = credentials.token_source()
     if not source:
         return ("ℹ️ No Buxfer API token. That's fine while you're signed in: every tool uses the website session. "
-                f"The token is only a fallback for when the session has expired ({TOKEN_HELP}).")
+                f"The token is only a fallback for some reads when the session has expired ({TOKEN_HELP}).")
     try:
         await public_api.make_buxfer_request("GET", "tags")
     except pacing.BusyError as e:  # says nothing about the token

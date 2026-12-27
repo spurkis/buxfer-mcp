@@ -77,54 +77,12 @@ def test_missing_token_raises():
             run(public_api.make_buxfer_request("GET", "accounts"))
 
 
-# === save_transaction: create (no transaction_id) ===
-
-def test_set_transaction_create_requires_fields():
-    assert "Description is required" in run(tools.transactions.save_transaction())
-    assert "Amount is required" in run(tools.transactions.save_transaction(description="x"))
-    assert "account_id or account_name" in run(
-        tools.transactions.save_transaction(description="x", amount="5")
-    )
-
-
-def test_set_transaction_create_string_amount_response():
-    """API echoing amount back as a string must not turn success into an error."""
-    mock_result = {"response": {"id": 1, "description": "Coffee", "amount": "4.50",
-                                "type": "expense", "date": "2026-06-10",
-                                "accountName": "Cash", "status": "cleared"}}
-    with patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=mock_result)):
-        out = run(tools.transactions.save_transaction(description="Coffee", amount="4.50", account_name="Cash"))
-    assert "✅" in out
-    assert "Amount: -4.50" in out
-
-
-def test_set_transaction_create_api_error():
-    with patch.object(public_api, "make_buxfer_request",
-                      AsyncMock(side_effect=ValueError("Buxfer API error: ERROR"))):
-        out = run(tools.transactions.save_transaction(description="x", amount="5", account_name="Cash"))
-    assert "❌" in out
-
-
-# === save_transaction: change (transaction_id) ===
-
-def test_set_transaction_change_requires_a_field():
-    assert "at least one field" in run(tools.transactions.save_transaction(transaction_id="123"))
-    assert "account_name only applies when creating" in run(
-        tools.transactions.save_transaction(transaction_id="123", account_name="Cash")
-    )
-
-
-def test_set_transaction_key_decides_endpoint():
-    """transaction_id present -> transaction_edit (patch); absent -> transaction_add."""
-    req = AsyncMock(return_value={"response": {"id": 7}})
-    with patch.object(public_api, "make_buxfer_request", req):
-        run(tools.transactions.save_transaction(transaction_id="7", tags="food"))
-        assert req.call_args.args[1] == "transaction_edit"
-        assert req.call_args.kwargs["data"] == {"id": "7", "tags": "food"}
-
-        run(tools.transactions.save_transaction(description="x", amount="5", account_name="Cash"))
-        assert req.call_args.args[1] == "transaction_add"
-        assert req.call_args.kwargs["data"]["type"] == "expense"
+@pytest.mark.parametrize("method", ["POST", "post", "PUT", "DELETE"])
+def test_the_public_api_only_reads(method):
+    with patch.object(credentials, "get_token", return_value="t"), patch("httpx.AsyncClient") as client:
+        with pytest.raises(ValueError, match="only used to read"):
+            run(public_api.make_buxfer_request(method, "transaction_add"))
+    assert not client.called
 
 
 # === tool names (snake_case verb + noun; see CLAUDE.md) ===
@@ -236,42 +194,6 @@ def test_transfer_shows_both_accounts():
     out = public_api.format_transaction(TRANSFER)
     assert 'Account: "Checking" --> "Savings"' in out
     assert "Amount: 100.00" in out
-
-
-def test_set_transaction_create_transfer():
-    req = AsyncMock(return_value={"response": TRANSFER})
-    with patch.object(public_api, "make_buxfer_request", req):
-        out = run(tools.transactions.save_transaction(
-            description="x", amount="5", transaction_type="transfer",
-            from_account_id="1", to_account_id="2"))
-        data = req.call_args.kwargs["data"]
-        assert (data["fromAccountId"], data["toAccountId"]) == ("1", "2")
-        assert "accountId" not in data
-        assert '"Checking" --> "Savings"' in out
-
-
-def test_set_transaction_create_transfer_with_only_account_id():
-    req = AsyncMock(return_value={"response": {"id": 6, "type": "transfer"}})
-    with patch.object(public_api, "make_buxfer_request", req):
-        out = run(tools.transactions.save_transaction(
-            description="x", amount="5", transaction_type="transfer", account_id="1"))
-    data = req.call_args.kwargs["data"]
-    assert "✅" in out
-    assert (data["type"], data["accountId"]) == ("transfer", "1")
-    assert "fromAccountId" not in data and "toAccountId" not in data
-
-
-def test_set_transaction_rejects_bad_transfer_accounts():
-    req = AsyncMock()
-    base = {"description": "x", "amount": "5"}
-    with patch.object(public_api, "make_buxfer_request", req):
-        for extra in (
-            {"transaction_type": "transfer", "from_account_id": "1"},
-            {"from_account_id": "1", "to_account_id": "2"},
-            {"transaction_id": "7", "account_id": "1", "to_account_id": "2"},
-        ):
-            assert "❌" in run(tools.transactions.save_transaction(**base, **extra))
-    req.assert_not_called()
 
 
 def test_user_agent_has_version():

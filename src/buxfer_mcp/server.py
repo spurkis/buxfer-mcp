@@ -24,7 +24,7 @@ def main():
     
     credentials.migrate_token_from_env()
     if not credentials.get_token():
-        logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
+        logger.info("No Buxfer API token - every tool needs the website session (reads have no fallback)")
     if not credentials.get_session():
         logger.info("No Buxfer website session - reads fall back to the public API; writes need sign_in")
     

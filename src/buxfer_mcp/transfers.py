@@ -10,10 +10,6 @@ from .website import web_txn
 NEAR = 5  # days apart: transit over a long weekend, but less than a weekly transfer
 CODE = re.compile(r"[a-z0-9]{5,}")
 
-UNCHECKED = ("\n\n⚠️ Not checked for duplicates: Buxfer doesn't join the two sides of a transfer into one, and looking for a copy "
-             "in the other account needs Buxfer's website (sign_in). Look for one with list_transactions, and "
-             "check that both accounts were saved: Buxfer can leave one out without an error.")
-
 LEFT_OUT = ("Buxfer answered OK but didn't save these accounts as they should be. It has been seen to do that when a transfer is changed "
             "and the other account has a transaction of the same amount a few days apart, which may be a copy of it. Don't send "
             "this again: look for one there with list_transactions first, and tell the person.")
