@@ -14,7 +14,7 @@ UNCHECKED = ("\n\n⚠️ Not checked for duplicates: Buxfer doesn't join the two
              "in the other account needs Buxfer's website (sign_in). Look for one with list_transactions, and "
              "check that both accounts were saved: Buxfer can leave one out without an error.")
 
-LEFT_OUT = ("Buxfer answered OK but didn't save the accounts asked for. It has been seen to do that when a transfer is changed "
+LEFT_OUT = ("Buxfer answered OK but didn't save these accounts as they should be. It has been seen to do that when a transfer is changed "
             "and the other account has a transaction of the same amount a few days apart, which may be a copy of it. Don't send "
             "this again: look for one there with list_transactions first, and tell the person.")
 
@@ -93,14 +93,16 @@ async def check_copies(tid, sides, old_sides, amount, date, description, not_dup
         f"most {NEAR} days apart):",
         rows,
         "If one of them is the same transfer, keep only one: " + (
-            "delete the copy (delete_transactions), then save this again; if the copy is already between both accounts, "
+            "ask the person, delete the copy (delete_transactions), then save this again; if the copy is already between both accounts, "
             f"delete transaction {tid} instead." if tid else
-            "don't add another. If the one that's there has only one account, delete the others, then make it a transfer "
-            "between both (save_transaction with its id)."),
+            "don't add another. If it has only one account, make it a transfer between both (save_transaction with its "
+            "id), which looks for its copy in the other account. Leave the rest alone: they may only have the same amount."),
         "If they're different transfers, " + (
             "adding the account here will probably not work: with a copy a few days apart, Buxfer has been seen to leave "
-            "the account out of a change, without an error. Instead, save a new transfer between both accounts, with "
-            f"{', '.join([str(tid), ids])} in not_duplicates and the memo, tags and other fields of transaction {tid}, "
-            f"check it, then delete transaction {tid}. Ask the person before deleting it." if tid else
+            "the account out of a change, without an error. What works is two steps. Ask the person about both before "
+            "the first, and don't start if deleting isn't allowed, or the transfer would count twice: save a new transfer "
+            f"between both accounts, with {', '.join([str(tid), ids])} in not_duplicates and the fields of transaction {tid}; "
+            f"once it reads back right, delete transaction {tid}. The new one doesn't get its attachment, or its URL, which "
+            "no tool shows, or its Reconciled status where that isn't allowed." if tid else
             f"call again with the same arguments and their ids in not_duplicates ({ids}).")
         + " If you can't tell, ask the person."), ""

@@ -10,7 +10,7 @@ from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount
 from ..inputs import joined, number_text
 from ..website import web_txn, with_note, with_source
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
-from .transactions import FORM_FIELDS
+from .transactions import FORM_FIELDS, account_diffs, kept_accounts
 
 # === DELETE: transactions on the website ===
 
@@ -247,7 +247,7 @@ async def website_bulk_edit(ids, a, ctx):
         except Exception as e:
             return note + writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.",
                                            ["Checked:", *out] if out else (), date_note(wanted.get("date")))
-        diffs = list(compare(wanted, readback(after, url)).values())
+        diffs = [*compare(wanted, readback(after, url)).values(), *account_diffs(kept_accounts(t), after).values()]
         tags = tag_set(after)
         diffs += [f"tag {quote(x)} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
         diffs += [f"tag {quote(x)} is still there" for x in remove.split(",") if x and x.lower() in tags]

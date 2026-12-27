@@ -84,12 +84,12 @@ class Site:
                 out.append(f"{side}AccountId")
         return out
 
-    def save(self, **kwargs):
+    def save(self, tool=None, **kwargs):
         with patch.object(credentials, "get_session", return_value="s=1"), \
              patch.multiple(apix, fetch_transaction=self.fetch_transaction, fetch_transactions=self.fetch_transactions,
                             get_form=self.get_form, post_form=self.post_form), \
              patch.object(writes, "read_url", AsyncMock(return_value="")):
-            return asyncio.run(tools.transactions.save_transaction(**kwargs))
+            return asyncio.run((tool or tools.transactions.save_transaction)(**kwargs))
 
     def sides(self, n=0):
         return self.posted[n]["fromAccountId"], self.posted[n]["toAccountId"]
@@ -102,7 +102,7 @@ def test_setting_the_other_account_stops_at_a_likely_copy():
     assert out.startswith("❌ Not saved: transaction 7 may already be in Buxfer a second time") and not site.posted
     assert "• 8 | 2026-06-13 | transfer | 500.00" in out and 'same code in both descriptions: "ab12345"' in out
     assert "7, 8 in not_duplicates" in out and "save a new transfer" in out and "delete_transactions" in out
-    assert "will probably not work" in out
+    assert "will probably not work" in out and out.index("Ask the person about both") < out.index("save a new transfer")
 
 
 def test_the_caller_can_say_that_it_is_another_transfer():
@@ -144,9 +144,34 @@ def test_accounts_that_save_as_asked_need_no_warning():
     ({"account": "11"}, dict(account=B, kind="expense"), ["account"]), ({"account": "12"}, dict(account=B, kind="income"), []),
     ({"from account": "11", "to account": "12"}, dict(source=C, target=B), ["from account"]),
     ({"from account": "", "to account": "12"}, dict(source=A, target=B), ["from account"]),
-    ({"from account": "11", "to account": ""}, dict(source=A, toAccount={"id": 0, "name": "None"}), []), (None, dict(source=A), [])])
+    ({"from account": "11", "to account": ""}, dict(source=A, toAccount={"id": 0, "name": "None"}), []), ({}, dict(source=A), [])])
 def test_every_kind_of_account_is_compared(asked, record, fields):
     assert list(tools.transactions.account_diffs(asked, txn(7, **record))) == fields
+
+
+def test_an_account_lost_in_another_edit_is_noticed():
+    """Not seen live: the whole form is posted, so Buxfer could leave an account out of any edit."""
+    for tool, args in ((None, {"transaction_id": "7"}), (tools.bulk.edit_transactions, {"transaction_ids": ["7"]})):
+        site = Site(txn(7, A, B), txn(8, target=B))
+        site.left_out = lambda fields: ["toAccountId"]
+        out = site.save(tool, **args, description="New")
+        assert out.startswith("⚠️") and "to account: asked for 12, Buxfer has none" in out
+
+
+@pytest.mark.parametrize("before, kind, account", [
+    (dict(target=B), "income", "12"), (dict(target=B), "expense", "12"), (dict(source=A), "refund", "11"),
+    (dict(source=A, target=B), "income", "12"), (dict(source=A, target=B), "expense", "11"),
+    (dict(account=A, kind="income"), "expense", "11")])
+def test_a_transfer_made_another_type_takes_its_account_from_the_record(before, kind, account):
+    site = Site(txn(7, **before), form={"accountId": ""})
+    site.save(transaction_id="7", transaction_type=kind)
+    side = "toAccountId" if kind in ("income", "refund") else "fromAccountId"
+    assert site.posted[0]["accountId"] == site.posted[0][side] == account
+
+
+def test_spaces_around_an_id_are_dropped():
+    site = Site(txn(7, A))
+    assert site.save(transaction_id="7", to_account_id=" 12 ").startswith("✅") and site.sides() == ("11", "12")
 
 
 def test_adding_the_source_looks_for_money_going_out():
@@ -245,7 +270,7 @@ def test_a_new_transfer_between_two_accounts_is_checked_on_both_sides(copy):
     site = Site(copy)
     out = site.save(**NEW, from_account_id="11", to_account_id="12")
     assert out.startswith("❌ Not saved: this new transfer") and out.count("• 8 |") == 1 and not site.posted
-    assert "don't add another" in out
+    assert "don't add another" in out and "Leave the rest alone" in out and "delete" not in out
     out = site.save(**NEW, from_account_id="11", to_account_id="12", not_duplicates=["8"])
     assert out.startswith("✅") and len(site.posted) == 1
 

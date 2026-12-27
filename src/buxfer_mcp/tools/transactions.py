@@ -337,7 +337,7 @@ async def website_set_transaction(a, not_duplicates=()):
     if "periodUnit" in fields:
         fields["periodUnit"] = "never"  # any other value makes a repeating transaction
 
-    old_url, copies_note, accounts = fields["url"], "", None
+    old_url, copies_note, accounts = fields["url"], "", kept_accounts(before) if tid else {}
     fields["transType"] = str(apix.TYPE_CODES[ttype])
     if wanted.get("type") or account_id or a["from_account_id"] or a["to_account_id"]:
         from_id, to_id = a["from_account_id"], a["to_account_id"]
@@ -345,7 +345,10 @@ async def website_set_transaction(a, not_duplicates=()):
         if tid and ttype == "transfer":
             from_id, to_id = from_id or old_sides[0], to_id or old_sides[1]
         elif tid and not (account_id or from_id or to_id):
-            account_id = fields.get("accountId") or fields.get("fromAccountId") or fields.get("toAccountId")
+            source, target = old_sides  # from the record: the form can have 0 for an empty side
+            account_id = (target or source) if ttype in ("income", "refund") else (source or target)
+            if not account_id:
+                raise apix.BuxferError("Buxfer doesn't say which account this transaction is in; nothing was changed")
         place_accounts(fields, ttype, account_id, from_id, to_id)
         accounts = {"from account": fields["fromAccountId"], "to account": fields["toAccountId"]} if ttype == "transfer" \
             else {"account": fields["accountId"]}
@@ -414,11 +417,16 @@ async def find_new(queries, existing, wanted, date):
                 return new
     return []
 
+def kept_accounts(t):
+    """A transaction's accounts as account_diffs takes them, for an edit that isn't meant to change them."""
+    source, target = transfer_sides(t)
+    return {"from account": source, "to account": target} if t.get("transactionType") == "transfer" else {"account": source or target}
+
 def account_diffs(asked, t):
     """{field: line} for each account that didn't read back as posted. Buxfer can answer OK to an edit and still leave
-    a transfer's new account out. asked: {field: account id, "" for an empty side}, or None when none was posted."""
+    a transfer's new account out. asked: {field: account id, "" for an empty side}."""
     diffs = {}
-    for field, want in (asked or {}).items():
+    for field, want in asked.items():
         if field == "account":
             have = next((i for i in (transfers.side_id(t, k) for k in ("account", "fromAccount", "toAccount")) if i), "")
         else:
@@ -463,6 +471,7 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
     """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is, and account_id isn't accepted. Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one. not_duplicates (a list of their ids) is only for different transfers, and works for a new transfer; on a change, Buxfer itself can leave the account out. The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
     logger.info("Saving a transaction")
     amount, tags = number_text(amount), joined(tags)
+    account_id, from_account_id, to_account_id = account_id.strip(), from_account_id.strip(), to_account_id.strip()
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
              status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
