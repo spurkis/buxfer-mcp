@@ -1,5 +1,5 @@
-"""Finding a copy of a transfer before saving another. Buxfer never matches the two sides of a transfer: when one
-account has a one-sided transfer and the other its own copy, a transfer between both counts twice."""
+"""Finding a copy of a transfer before saving another. Buxfer doesn't join the two sides of a transfer into one: when
+one account has a one-sided transfer and the other its own copy, a transfer between both counts twice."""
 import datetime
 import re
 
@@ -10,8 +10,13 @@ from .website import web_txn
 NEAR = 5  # days apart: transit over a long weekend, but less than a weekly transfer
 CODE = re.compile(r"[a-z0-9]{5,}")
 
-UNCHECKED = ("\n\n⚠️ Not checked for duplicates: Buxfer never matches the two sides of a transfer, and looking for a copy "
-             "in the other account needs Buxfer's website (sign_in). Look for one with list_transactions.")
+UNCHECKED = ("\n\n⚠️ Not checked for duplicates: Buxfer doesn't join the two sides of a transfer into one, and looking for a copy "
+             "in the other account needs Buxfer's website (sign_in). Look for one with list_transactions, and "
+             "check that both accounts were saved: Buxfer can leave one out without an error.")
+
+LEFT_OUT = ("Buxfer answered OK but didn't save the accounts asked for. It has been seen to do that when a transfer is changed "
+            "and the other account has a transaction of the same amount a few days apart, which may be a copy of it. Don't send "
+            "this again: look for one there with list_transactions first, and tell the person.")
 
 NO_SEARCH = ("\n\n⚠️ Buxfer couldn't search for this description, so a copy with a future date in the other account may have been "
              "missed. Look for one with list_transactions, by other keywords.")
@@ -83,14 +88,19 @@ async def check_copies(tid, sides, old_sides, amount, date, description, not_dup
     ids = ", ".join(ident(t.get("id")) for t, _ in copies)
     this = f"transaction {tid}" if tid else "this new transfer"
     return answer(
-        f"❌ Not saved: {this} may already be in Buxfer a second time. Buxfer never matches the two sides of a transfer, "
-        "so saving it between both accounts would count it twice. Likely copies (same amount and direction, dates at "
+        f"❌ Not saved: {this} may already be in Buxfer a second time. Buxfer doesn't join the two sides of a transfer into "
+        "one, so a transfer between both accounts could count twice. Likely copies (same amount and direction, dates at "
         f"most {NEAR} days apart):",
         rows,
         "If one of them is the same transfer, keep only one: " + (
             "delete the copy (delete_transactions), then save this again; if the copy is already between both accounts, "
             f"delete transaction {tid} instead." if tid else
-            "don't add another. If the one that's there has only one account, make it a transfer between both "
-            "(save_transaction with its id)."),
-        "If they're different transfers, call again with the same arguments and their ids in not_duplicates "
-        f"({ids}). If you can't tell, ask the person."), ""
+            "don't add another. If the one that's there has only one account, delete the others, then make it a transfer "
+            "between both (save_transaction with its id)."),
+        "If they're different transfers, " + (
+            "adding the account here will probably not work: with a copy a few days apart, Buxfer has been seen to leave "
+            "the account out of a change, without an error. Instead, save a new transfer between both accounts, with "
+            f"{', '.join([str(tid), ids])} in not_duplicates and the memo, tags and other fields of transaction {tid}, "
+            f"check it, then delete transaction {tid}. Ask the person before deleting it." if tid else
+            f"call again with the same arguments and their ids in not_duplicates ({ids}).")
+        + " If you can't tell, ask the person."), ""

@@ -45,6 +45,7 @@ class Site:
 
     async def get_form(self, path, params=None):
         fields = {f: "" for f in tools.transactions.FORM_FIELDS}
+        no_side = "0"  # as Buxfer's edit form has it
         if path == "/transaction/edit":
             t = self.rows[str(params["id"])]
             source, target, account = (str((t.get(k) or {}).get("id", "")) for k in ("fromAccount", "toAccount", "account"))
@@ -54,6 +55,8 @@ class Site:
                 source = account
             fields.update(parentTid=str(t["id"]), description=t["description"], amount=f"{t['totalAmount']:,}", status="0",
                           accountId=account or source or target, fromAccountId=source, toAccountId=target)
+            if t["transactionType"] == "transfer":
+                fields.update(fromAccountId=source or no_side, toAccountId=target or no_side)
             fields.update(self.form)
         return "tok", "/w/transaction/add", fields
 
@@ -61,9 +64,25 @@ class Site:
         self.posted.append(fields)
         i = fields.get("parentTid") or "99"
         accounts = {str(a["id"]): a for a in (A, B, C)}
+        fields = {**fields, **{k: "" for k in self.left_out(fields)}}
         self.rows[i] = txn(int(i), accounts.get(fields["fromAccountId"]), accounts.get(fields["toAccountId"]),
                            date=datetime.datetime.strptime(fields["date"], "%d %b %Y").date().isoformat(),
                            amount=float(fields["amount"].replace(",", "")), description=fields["description"])
+
+    def left_out(self, fields):
+        """The sides that Buxfer doesn't save, though it answers OK: a new account of a changed transfer, when that
+        account has a copy a few days apart."""
+        old = self.rows.get(fields.get("parentTid"))
+        if not old or fields["transType"] != "6":
+            return []
+        day = datetime.datetime.strptime(fields["date"], "%d %b %Y").date()
+        out, sides = [], (fields["fromAccountId"], fields["toAccountId"])
+        for side, account, other in (("from", *sides), ("to", *sides[::-1])):
+            if account and transfers.side_id(old, f"{side}Account") != account and any(
+                    t is not old and transfers.is_copy(t, side, account, other, old["totalAmount"])
+                    and abs((datetime.date.fromisoformat(t["date"]) - day).days) <= 5 for t in self.rows.values()):
+                out.append(f"{side}AccountId")
+        return out
 
     def save(self, **kwargs):
         with patch.object(credentials, "get_session", return_value="s=1"), \
@@ -82,7 +101,8 @@ def test_setting_the_other_account_stops_at_a_likely_copy():
     out = site.save(transaction_id="7", to_account_id="12")
     assert out.startswith("❌ Not saved: transaction 7 may already be in Buxfer a second time") and not site.posted
     assert "• 8 | 2026-06-13 | transfer | 500.00" in out and 'same code in both descriptions: "ab12345"' in out
-    assert "not_duplicates (8)" in out and "delete_transactions" in out
+    assert "7, 8 in not_duplicates" in out and "save a new transfer" in out and "delete_transactions" in out
+    assert "will probably not work" in out
 
 
 def test_the_caller_can_say_that_it_is_another_transfer():
@@ -90,7 +110,11 @@ def test_the_caller_can_say_that_it_is_another_transfer():
     out = site.save(transaction_id="7", to_account_id="12", not_duplicates=["8"])
     assert out.startswith("❌ Not saved") and "• 9 |" in out and "• 8 |" not in out and not site.posted
     out = site.save(transaction_id="7", to_account_id="12", not_duplicates=["8", "9"])
-    assert out.startswith("✅") and site.sides() == ("11", "12") and "not_duplicates" not in site.posted[0]
+    assert site.sides() == ("11", "12") and "not_duplicates" not in site.posted[0]
+    # Buxfer answered OK, but left the new account out: never a ✅
+    assert out.startswith("⚠️ Transaction updated, but not with the accounts asked for")
+    assert "to account: asked for 12, Buxfer has none" in out and "Don't send this again" in out
+    assert "from account:" not in out and len(site.posted) == 1
     assert "isn't a transaction id" in site.save(transaction_id="7", to_account_id="12", not_duplicates=["all"])
 
 
@@ -108,6 +132,21 @@ def test_what_counts_as_a_copy(other, stops):
     site = Site(txn(7, A), txn(8, **other))
     out = site.save(transaction_id="7", to_account_id="12")
     assert out.startswith("❌ Not saved" if stops else "✅") and bool(site.posted) != stops
+
+
+def test_accounts_that_save_as_asked_need_no_warning():
+    far = Site(txn(7, A), txn(8, target=B, date="2026-05-31"))
+    for site in (far, Site(txn(7, A))):
+        assert site.save(transaction_id="7", to_account_id="12").startswith("✅") and site.rows["7"]["toAccount"] == B
+
+
+@pytest.mark.parametrize("asked, record, fields", [
+    ({"account": "11"}, dict(account=B, kind="expense"), ["account"]), ({"account": "12"}, dict(account=B, kind="income"), []),
+    ({"from account": "11", "to account": "12"}, dict(source=C, target=B), ["from account"]),
+    ({"from account": "", "to account": "12"}, dict(source=A, target=B), ["from account"]),
+    ({"from account": "11", "to account": ""}, dict(source=A, toAccount={"id": 0, "name": "None"}), []), (None, dict(source=A), [])])
+def test_every_kind_of_account_is_compared(asked, record, fields):
+    assert list(tools.transactions.account_diffs(asked, txn(7, **record))) == fields
 
 
 def test_adding_the_source_looks_for_money_going_out():
@@ -223,7 +262,8 @@ def test_a_future_copy_is_searched_for_by_keyword(broken):
     day = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
     site = Site(txn(7, A, date=day), txn(8, target=B, date=day), broken_search=broken)
     out = site.save(transaction_id="7", to_account_id="12")
-    assert out.startswith("✅" if broken else "❌ Not saved") and bool(site.posted) == broken
+    # Not found, so it's sent, and Buxfer leaves the account out: the read-back still notices
+    assert out.startswith("⚠️ Transaction updated, but not" if broken else "❌ Not saved") and bool(site.posted) == broken
     assert ("may have been missed" in out) == broken
 
 

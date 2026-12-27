@@ -57,7 +57,7 @@ Measured limits (Buxfer doesn't publish them):
 - `description`: 5,000 characters saved whole; blank is accepted.
 - `date`: nothing before 1980 ("Sorry, you can not enter a date prior to 1980."); year 10000 is refused; future dates save (year 3000 too), but a list leaves them out unless the query has `keywords`.
 - `amount`: negative is refused ("Please enter a positive non-zero amount"), but 0 is accepted; 999,999,999,999,999 saved.
-- Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (`toAccountId` reads back as `0`). With neither: "Accounts entered for the transfer are identical".
+- Transfers: with both accounts, one transaction shows in both. With only a source or only a destination, Buxfer saves a one-sided transfer (the edit form then has `0` for the empty side). With neither: "Accounts entered for the transfer are identical".
 
 ## The list page's own request (website)
 
@@ -239,9 +239,23 @@ Seen live 2026-12-25, on test accounts.
 - `GET /membership/invoice?id=<id>` returns a small printable HTML page (about 4.5 KB), not a PDF, with or without `__mode=async`. `div.invoiceInfoContainer` holds the number, dates and amount due; the page also has the person's name, email address and place.
 - The page's other links change the account and are out of scope: `/membership/payment` (change plan), `/membership/cancel/confirm`, `/membership/payment/update`, gifts and `/invoice/settings`.
 
-## Gotcha: Buxfer does not match transfers
+## Gotcha: Buxfer does not join transfers
 
-Buxfer never pairs a transfer with an existing transaction. If one account holds a one-sided transfer and the other side is then added (by hand or by a bank sync) as a full transfer, the first account shows a duplicate. Editing the one-sided transfer to add its missing account then leaves duplicates in **both** accounts. Balances are wrong until a person removes them.
+Buxfer never turns two one-sided transfers into one. If one account holds a one-sided transfer and the other side is then added (by hand or by a bank sync) as a full transfer, the first account shows a duplicate, and balances are wrong until a person removes it.
+
+**Changing a transfer can silently leave an account out.** Setting the missing account on a one-sided transfer, seen live on 27 Dec 2026:
+
+| Other account has a copy (same amount) | Result |
+| --- | --- |
+| One-sided transfer or income, same date | `status=OK` with an empty message, but the account isn't saved: the transfer stays one-sided |
+| One-sided transfer, 3 days earlier | the same |
+| One-sided transfer, 10 days earlier | both accounts saved, so it counts twice |
+| None (or the copy was deleted first) | both accounts saved |
+| A **new** transfer between both accounts, with copies there | both accounts saved, so it counts twice |
+
+So Buxfer seems to have a check of its own for changes, with a window somewhere between 3 and 10 days. Not tested: the exact window, setting the source, a refund or expense as the copy, and moving a two-sided transfer to another account. Always read the accounts back.
+
+The empty side of a one-sided transfer has no key in the record (`/apix/transaction` and the list), and is `0` in the edit form. `amount` is negative for a transfer with only a source, and positive for one with only a destination or with both.
 
 The two sides of a real transfer rarely look identical:
 

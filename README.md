@@ -6,7 +6,7 @@ A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.bu
 
 ## Features
 
-- **Add Transactions**: Record expenses, income, refunds and transfers. Buxfer never matches the two sides of a transfer, so if an account may already have its own copy, nothing is saved and you see the likely copy first.
+- **Add Transactions**: Record expenses, income, refunds and transfers. Buxfer doesn't join the two sides of a transfer into one, so if an account may already have its own copy, nothing is saved and you see the likely copy first.
 - **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
 - **Edit Several at Once**: Change the description, amount, date, status, memo or URL of up to 50 transactions in one go, and add or remove tags without touching the others. Nothing changes if any of them can't be.
 - **Split Transactions**: Split a transaction into pieces with their own amounts, descriptions, tags and types, change the pieces, or remove the split.
