@@ -39,16 +39,18 @@ async def read_transaction(tid, undone):
         text, rows = explain(e)
         raise Problem(f"{undone}, because transaction {tid} couldn't be read: {text}", rows) from None
 
-async def check_whole(ids, done, missing, split):
-    """The transactions, read and checked, or why none can be deleted or changed: any that's missing or in a split stops
-    the call. done: 'deleted'. missing and split: what to say about such a one."""
+async def check_whole(ids, done, missing, after=""):
+    """The transactions, read and checked, or why none can be deleted or changed: any that's missing, deleted or in a
+    split stops the call. done: 'deleted'. missing: what to say about one that isn't found. after: words after each problem."""
     found, problems = [], []
     for tid in ids:
         t = await read_transaction(tid, f"Nothing was {done}")
         if t is None:
-            problems.append(f"{tid}: {missing}")
-        elif t.get("isSplit") or t.get("canEdit") is False:
-            problems.append(f"{tid}: {split}")
+            problems.append(f"{tid}: {missing}{after}")
+            continue
+        locked = await writes.why_locked(t)
+        if locked:
+            problems.append(f"{tid}: {locked}{after}")
         else:
             found.append(t)
     if problems:
@@ -59,8 +61,7 @@ async def check_whole(ids, done, missing, split):
 async def check_deletable(ids):
     """The transactions, read and checked, or why none can be deleted."""
     write_policy.check_delete()
-    return await check_whole(ids, "deleted", "not found (or the top of a split, which this server can't delete yet)",
-                             "part of a split (remove it with unsplit_transaction first)")
+    return await check_whole(ids, "deleted", "not found (or the top of a split, which this server can't delete yet)")
 
 async def website_delete_transactions(ids, ctx):
     found, note, stop = await writes.confirmed(ctx, lambda: check_deletable(ids), delete_line, bulk_question("Delete"),
@@ -92,13 +93,8 @@ async def website_delete_transactions(ids, ctx):
 
 async def check_deleted(tid):
     """Raise unless Buxfer says the transaction is deleted."""
-    try:
-        await apix.get_form("/transaction/edit", {"id": tid})
-    except apix.BuxferError as e:
-        if "deleted" in e.says.lower():
-            return
-        raise
-    raise apix.BuxferError("Buxfer still shows it after the delete")
+    if not await writes.is_deleted(tid):
+        raise apix.BuxferError("Buxfer still shows it after the delete")
 
 @tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
 async def delete_transactions(
@@ -201,8 +197,7 @@ async def website_bulk_edit(ids, a, ctx):
         remove = await check_tags(a["tags_to_remove"]) if a["tags_to_remove"] else ""
         if tag_names(add) & tag_names(remove):
             return "❌ Error: a tag can't be both added and removed"
-        found = await check_whole(ids, "changed", "not found (or the top of a split): this server can't bulk-edit it",
-                                  "part of a split: this server can't bulk-edit it")
+        found = await check_whole(ids, "changed", "not found (or the top of a split)", ": this server can't bulk-edit it")
         if isinstance(found, str):
             return found
         write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
