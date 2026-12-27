@@ -220,6 +220,26 @@ def test_a_call_cancelled_while_it_waits_leaves_the_lock_to_its_holder(dialog_fi
     assert run(site, main).startswith("✅")
 
 
+@pytest.mark.parametrize("dialog_first", [False, True])
+def test_a_save_that_waits_too_long_gives_up_and_never_runs(dialog_first, monkeypatch):
+    monkeypatch.setattr(writes, "MAX_QUEUE", 0.01)
+    site = Transactions([txn(7), txn(8)])
+
+    async def main():
+        async def other_starts():
+            await writes.SAVING.acquire()
+        if not dialog_first:
+            await other_starts()
+        out = await tools.bulk.delete_transactions(["7", "8"], ctx=dialog(other_starts)[0])
+        assert writes.SAVING.locked()  # still the other's
+        writes.SAVING.release()
+        await asyncio.sleep(0.02)
+        assert site.posts == [] and not writes.SAVING.locked()
+        return out
+    out = run(site, main)
+    assert out.startswith("❌") and "nothing was saved" in out
+
+
 # === A write without a check of the write policy ===
 
 SENDS = {
