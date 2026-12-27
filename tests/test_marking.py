@@ -224,10 +224,6 @@ def public_transactions(x, **kwargs):
     return public(tools.transactions.list_transactions, {"numTransactions": 300, "transactions": [public_txn(x)]}, **kwargs)
 
 
-def public_save(x):
-    return public(tools.transactions.save_transaction, public_txn(x), transaction_id="7", description="New")
-
-
 def edit(x):
     """The saved transaction reads back with other text in every field."""
     form = {**{f: "" for f in tools.transactions.FORM_FIELDS}, "parentTid": "7", "url": x}
@@ -676,7 +672,7 @@ def membership(x):
 
 
 SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
-             public_transactions, public_save, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
+             public_transactions, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,

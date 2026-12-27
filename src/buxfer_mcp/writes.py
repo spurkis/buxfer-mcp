@@ -7,7 +7,7 @@ import os
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, audit, public_api, write_policy
+from . import apix, audit, write_policy
 from .app import logger
 from .formatting import Problem, answer, explain_sent, ident, quote, quote_memo, word
 
@@ -61,16 +61,11 @@ async def check_tags(tags):
         raise Problem(f"No tag named {', '.join(quote(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
     return ",".join(known[n.lower()] for n in names)
 
-async def check_policy(ids, public=False, kind="transactions"):
+async def check_policy(ids, kind="transactions"):
     """write_policy.check with account names looked up, when the policy names accounts."""
     names = {}
     if write_policy.needs_names():
-        if public:
-            result = await public_api.make_buxfer_request("GET", "accounts")
-            items = (result.get("response") or {}).get("accounts") or []
-        else:
-            items = await apix.fetch_items("accounts")
-        names = {str(i.get("id")): i.get("name") for i in items}
+        names = {str(i.get("id")): i.get("name") for i in await apix.fetch_items("accounts")}
     write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
 async def check_transactions(found, new_accounts=()):

@@ -77,13 +77,13 @@ In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
 2. Sign in there yourself, including any captcha or verification step.
 3. The window closes and the website session is saved in your OS keychain. Claude's reply says which browser was used, and whether your API token (step 4) works.
 
-Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session. When it expires, the tools listed in step 4 fall back to the API token if you saved one, and everything else asks you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
+Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session. When it expires, the reads listed in step 4 fall back to the API token if you saved one, and everything else asks you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
 
 The window uses Playwright's Chromium if installed, otherwise your default browser if it is Chromium-based (Brave, Chrome, Edge, Vivaldi, Arc, Opera), then Chrome or Edge.
 
 ### 4. Save your API token (optional, once)
 
-You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. It works for listing accounts, transactions, tags and this month's budgets, and for adding or editing a single transaction, all through Buxfer's public API, which has fewer fields. Editing isn't possible this way while `BUXFER_WRITE_ACCOUNTS` (step 5) lists only some accounts, as that API can't say which account a transaction is in. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain.
+You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. This server only reads with it: it lists accounts, transactions, tags and this month's budgets through Buxfer's public API, which has fewer fields. Anything that changes your data needs the website session. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain. Keep the token as safe as your password: Buxfer itself also accepts changes made with it.
 
 **Warning:** this command sends your Buxfer email and password to Buxfer. Run it only in your own terminal, never through Claude or another agent, and don't paste your password into a chat.
 
@@ -155,7 +155,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 
 `BUXFER_WRITES` says *what kind* of change is allowed; each `BUXFER_WRITE_<THING>` says *which* records any change may touch. The two `BUXFER_ALLOW_…` settings take something away from the kinds that are on, and do nothing while writes are off. For example, to try the server on test data only: `"BUXFER_WRITES": "on"`, `"BUXFER_WRITE_ACCOUNTS": "Test Account"` (your test account's full name), `"BUXFER_WRITE_TAGS": "Test, Test / *"`.
 
-**What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, list such a tag again to keep it. When splitting a transaction, or changing its pieces, put such a tag on at least one piece. Removing the splits is refused if such a tag is only on the pieces. Deleting a transaction needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file (tested with QIF only, so check the tags after uploading another kind), and changing a transaction's tags needs the website session. Buxfer's own rules can still tag new transactions.
+**What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, list such a tag again to keep it. When splitting a transaction, or changing its pieces, put such a tag on at least one piece. Removing the splits is refused if such a tag is only on the pieces. Deleting a transaction needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file (tested with QIF only, so check the tags after uploading another kind). Buxfer's own rules can still tag new transactions.
 
 **What the limits do on a transaction without an account.** With `BUXFER_WRITE_ACCOUNTS` listing only some accounts, a transaction can be changed, split or deleted only if Buxfer says which account it's in, both accounts for a transfer between two. One where that can't be read is refused: change it on Buxfer's website.
 
@@ -225,9 +225,11 @@ Then restart Claude Desktop.
 
 Each transaction is now on one line, and every tool refuses arguments it doesn't know.
 
-**Typed arguments (December 2026).** Numbers, lists and fixed choices are now typed in each tool's schema, and a value that doesn't fit is refused, as is an unknown key in a split piece, rule filter or rule action. Comma-separated strings are still taken where a list is expected. Two things are stricter: `save_transaction` takes only `expense`, `income`, `refund` or `transfer` as `transaction_type` (before, the public API fallback passed any type on), and `list_transactions` refuses a type that Buxfer's API help doesn't list.
+**Typed arguments (December 2026).** Numbers, lists and fixed choices are now typed in each tool's schema, and a value that doesn't fit is refused, as is an unknown key in a split piece, rule filter or rule action. Comma-separated strings are still taken where a list is expected. Two things are stricter: `save_transaction` takes only `expense`, `income`, `refund` or `transfer` as `transaction_type`, and `list_transactions` refuses a type that Buxfer's API help doesn't list.
 
 **Transfers (December 2026).** When changing a transfer on the website, `save_transaction` now keeps the side that you don't pass; before, changing only `to_account_id` emptied the source. It refuses `account_id` there: use `from_account_id` or `to_account_id`. It also stops before a likely duplicate: see Add Transactions above.
+
+**Saving needs the website (December 2026).** `save_transaction` no longer saves with only an API token. Without a website session it saves nothing and asks you to sign in. The token still works for the reads in Installation step 4.
 
 ## Usage
 
@@ -330,7 +332,7 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 | **Server not showing up** | Restart Claude Desktop. Check `claude_desktop_config.json` syntax. Verify the `command` and `args` paths are absolute and correct. |
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
-| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Most tools need it. A few can use the API token instead, if saved (Installation step 4). |
+| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Every change needs it, and most reads. A few reads can use the API token instead, if saved (Installation step 4). |
 | **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Adding or removing these tags on a transaction isn't allowed"** | The tag isn't in `BUXFER_WRITE_TAGS`. Add it there and restart Claude Desktop, or use another tag. |
 | **"Deleting anything in Buxfer is turned off"** / **"Setting a status to Reconciled is turned off"** | `BUXFER_ALLOW_DELETE` or `BUXFER_ALLOW_RECONCILE` is `no`. Do it in Buxfer, or change the setting and restart Claude Desktop. |
@@ -368,7 +370,7 @@ The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfe
 -   **Language**: Python 3.11+
 -   **Framework**: MCP Python SDK 2.x (`MCPServer`)
 -   **Transport**: stdio
--   **APIs**: Buxfer's website API (website session) for every read and write. Its public API (token) is the fallback for a few tools (Installation step 4)
+-   **APIs**: Buxfer's website API (website session) for every read and write. Its public API (token) is the fallback for a few reads (Installation step 4)
 -   **Credentials**: `keyring`
 -   **Sign-in window**: Playwright
 

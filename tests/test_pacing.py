@@ -358,7 +358,7 @@ def test_every_request_in_the_code_goes_through_the_gate():
                 if n.func.attr in ("get", "post", "put", "patch", "delete", "request", "send", "stream"):
                     found += 1
                     assert id(n) in gated, f"{path.name}:{n.lineno} skips the gate"
-    assert found == 8
+    assert found == 7
 
 
 # --- the tools, over a fake Buxfer that answers HTTP requests ---
@@ -396,24 +396,13 @@ class TestSave:
         assert site.posts == 1 and site.public == 0
         assert log()[0]["result"] == "error"
 
-    def test_a_busy_answer_to_the_public_api_save_says_the_same(self, clock):
-        site = BusyBuxfer("post")
-
-        async def handle(transport, request):
-            site.posts += 1
-            return site.fail(request)
-        site.handle = handle
-        text, is_error = site.create(session="")
-        assert is_error and "may have been saved" in text and "made-up-token" not in text and site.posts == 1
-
     def test_busy_before_the_save_saves_nothing(self, clock):
         site = BusyBuxfer("before", wait="300")
         text, is_error = site.create()
         assert is_error and "at least 300 s" in text and "may" not in text
         assert site.posts == 0 and len(site.requests) == 0 and site.public == 0
 
-    @pytest.mark.parametrize("session", ["s=1", ""])
-    def test_a_stalled_save_says_it_may_be_saved(self, monkeypatch, log, session):
+    def test_a_stalled_save_says_it_may_be_saved(self, monkeypatch, log):
         monkeypatch.setattr(pacing, "REQUEST_LIMIT", 0.1)
         site = BusyBuxfer(None)
         real = site.handle
@@ -424,17 +413,10 @@ class TestSave:
                 await never()
             return r
         site.handle = handle
-        text, is_error = site.create(session=session)
+        text, is_error = site.create()
         assert is_error and "ReadTimeout" in text and "before sending it again" in text and "wasn't sent" not in text
-        assert ("may or may not have gone through" if session else "may have been saved") in text
+        assert "may or may not have gone through" in text
         assert site.posts == 1 and log()[0]["result"] == "error" and not pacing.gate._lock.locked()
-
-    def test_a_public_api_save_held_back_says_it_was_not_sent(self, clock, log):
-        site = BusyBuxfer(None)
-        pacing.gate._pause_until, pacing.gate._status = 300, 429
-        text, is_error = site.create(session="")
-        assert is_error and "This change wasn't sent" in text and "may have been saved" not in text
-        assert site.posts == 0 and log()[0]["result"] == "not sent"
 
     def test_a_save_held_back_at_the_gate_says_it_was_not_sent(self, clock, log):
         """Another call meets a busy Buxfer after this one has read the form."""

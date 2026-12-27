@@ -9,7 +9,7 @@ Observed from 2026-12-17 on, from Buxfer's own web app while signed in: reads fi
 | Base | `https://www.buxfer.com/api/<command>` | `https://www.buxfer.com/apix/<resource>` |
 | Docs | [buxfer.com/help/api](https://www.buxfer.com/help/api) | none |
 | Auth | `token` query parameter from `POST /api/login` | browser session cookie from `POST /apix/session` |
-| Used by | the MCP server's fallback, without a website session | the MCP server; Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
+| Used by | the MCP server's fallback for reads, without a website session | the MCP server; Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
 | Memo, currency, splits, attachments, rules | no | yes |
 
 ## Sign-in

@@ -1,4 +1,4 @@
-"""Transaction writes on the website, the write policy, and the public-API fallback."""
+"""Transaction writes on the website, and the write policy."""
 import asyncio
 import json
 import os
@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, write_policy, public_api, writes, tools
+from buxfer_mcp import apix, server, credentials, write_policy, writes, tools
 
 
 def run(coro):
@@ -294,24 +294,20 @@ def test_create_requires_fields(policy):
     policy("on", "all")
     site = FakeSite(None, web_txn())
     assert "Description is required" in call(site, amount="1", account_id="11")
+    assert "Amount is required" in call(site, description="x", account_id="11")
     assert "account_id or account_name" in call(site, description="x", amount="1")
+    assert "only for transfers" in call(site, description="x", amount="1", from_account_id="11")
 
 
-# === fallback and hints ===
-
-def test_public_fallback_refuses_website_only_fields(policy):
+def test_edit_requires_a_field_and_an_account_id(policy):
     policy("on", "all")
-    with patch.object(credentials, "get_session", return_value=""):
-        out = run(tools.transactions.save_transaction(transaction_id="7", memo="x"))
-    assert out.startswith("🔒") and "memo" in out
+    site = FakeSite(web_txn(), web_txn())
+    assert "at least one field" in call(site, transaction_id="7")
+    assert "account_name only applies when creating" in call(site, transaction_id="7", account_name="Everyday")
+    assert site.posted is None
 
 
-def test_public_fallback_edit_needs_all_accounts(policy):
-    policy("on", "11")
-    with patch.object(credentials, "get_session", return_value=""):
-        out = run(tools.transactions.save_transaction(transaction_id="7", description="x"))
-    assert out.startswith("🔒")
-
+# === hints ===
 
 def test_write_tool_is_marked_destructive():
     tools = {t.name: t for t in run(server.mcp.list_tools())}
@@ -342,11 +338,3 @@ def test_policy_by_account_name_pattern(policy):
     site, out = run_with("Everyday")
     assert 'account 11 aren\'t allowed' in out and 'Account 11: "Loan Cabin"' in out and site.posted is None
 
-
-def test_public_fallback_checks_account_name(policy):
-    policy("on", "Loan *")
-    with patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"accounts": []}})):
-        assert "✅ ok" in run(tools.transactions.save_transaction(description="d", amount="1", account_name="loan home"))
-        out = run(tools.transactions.save_transaction(description="d", amount="1", account_name="Everyday"))
-    assert '"Everyday" aren\'t allowed' in out
