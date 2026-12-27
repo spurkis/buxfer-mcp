@@ -299,7 +299,7 @@ def test_a_plain_file_is_uploaded_as_the_format_it_was_checked_as(monkeypatch, n
     ("s.csv", QIF, {}, "look like a CSV"),
     ("s.csv", " " + OFX, {}, "look like a CSV"),
     ("s.csv", QIF, {"upload_type": "ofx"}, "look like an OFX"),
-    ("s.ofx", BANK_OFX.replace("<NAME>", "<BANKACCTTO><ACCTTYPE>SAVINGS</BANKACCTTO><NAME>"), {}, "names another account"),
+    ("s.ofx", BANK_OFX.replace("<NAME>", "<BANKACCTTO><ACCTID>5<ACCTTYPE>SAVINGS</BANKACCTTO><NAME>"), {}, "the other side of a transfer"),
     ("s.ofx", BANK_OFX.replace("<NAME>", "< ccacctto ></ccacctto><NAME>"), {}, "names another account"),
     ("s.ofx", BANK_OFX + BANK_OFX, {}, "more than one account"),
     ("s.ofx", BANK_OFX + "<!ENTITY x 'y'>", {}, "look like an OFX"),
@@ -348,3 +348,12 @@ def test_a_type_column_can_be_imported_when_accounts_are_limited(monkeypatch):
     site = Site(csv=True)
     out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date,type,amount", date_format="YYYY/MM/DD")
     assert out.startswith("✅") and site.posts[1]["field-1"] == "8"
+
+
+@pytest.mark.parametrize("columns, row, warned", [
+    ("date,type,amount", "2026/12/18,Transfer,-5.00\n", True), ("date,type,amount", "2026/12/18,Expense,-5.00\n", False),
+    ("date,description,amount", "2026/12/18,Transfer,-5.00\n", False)])
+def test_transfers_in_a_type_column_get_a_warning(columns, row, warned):
+    """Buxfer saved a transfer out as one in, and said nothing (live 2026-12-27)."""
+    out = Site(csv=True).call(account_id="11", content=CSV + row, file_name="s.csv", csv_columns=columns, date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and ("wrong direction" in out) == warned

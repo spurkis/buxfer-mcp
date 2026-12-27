@@ -21,14 +21,14 @@ def check(kind, data, others):
     if kind in CHECKS:
         text = _text(data)
         # NUL: text in UTF-16, which the checks would pass unread. The others may end a line for Buxfer, but not here
-        problem = ("it has characters that a plain text file doesn't have" if HIDDEN.search(text)
+        problem = ("it has characters that a plain text file doesn't have" if HIDDEN & set(text)
                    else CHECKS[kind](text, others))
     if problem:
         raise PolicyError(f"With BUXFER_WRITE_ACCOUNTS set, this file can't be uploaded: {problem}. Nothing was uploaded. "
                           f"The person can upload it on Buxfer's website ({HOW_TO}).")
 
 
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x85\u2028\u2029]")
+HIDDEN = {chr(c) for c in range(32)} - set("\t\r\n") | set("\x85\u2028\u2029")
 
 
 def _text(data):
@@ -70,10 +70,10 @@ def _ofx(text, others):
     tags = [t.upper() for t in re.findall(r"<\s*([^\s<>/]+)", text)]
     if not re.match(r"ofxheader|<\?xml|<\?ofx|<ofx>", text, re.I) or "OFX" not in tags or "!ENTITY" in tags:
         return "it doesn't look like an OFX file"
-    if tags.count("ACCTID") > 1:
-        return "it holds more than one account's statement. Upload one file for each account"
     if any("ACCT" in t and t not in OFX_ACCOUNT_TAGS for t in tags):
         return "it names another account, such as the other side of a transfer"
+    if tags.count("ACCTID") > 1:
+        return "it holds more than one account's statement. Upload one file for each account"
     return ""
 
 
