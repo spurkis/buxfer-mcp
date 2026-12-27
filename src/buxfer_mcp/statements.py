@@ -5,7 +5,7 @@ from .write_policy import HOW_TO, PolicyError
 
 ENDINGS = {".ofx": "ofx", ".qfx": "ofx", ".csv": "csv", ".qif": "qif", ".iif": "iif", ".json": "json"}
 QIF_TYPES = ("!type:bank", "!type:cash", "!type:ccard")
-QIF_FIELDS = "DTUPMNCA^"  # date, amount (twice), payee, memo, number, cleared, address, end of the row
+QIF_FIELDS = "DTUPMNCAL^"  # date, amount (twice), payee, memo, number, cleared, address, category, end of the row
 OFX_ACCOUNT_TAGS = {"BANKACCTFROM", "CCACCTFROM", "ACCTID", "ACCTTYPE", "ACCTKEY"}
 
 
@@ -15,8 +15,8 @@ def kind_of(name, kind):
 
 
 def check(kind, data, others):
-    """Raise PolicyError unless nothing in this file can name another account. others: the ids and names of the
-    accounts it isn't uploaded to."""
+    """Raise PolicyError unless nothing in this file can name another account. others: the names of the accounts it
+    isn't uploaded to."""
     problem = "" if kind in CHECKS else f"{kind.upper()} files can name other accounts"
     if not problem:
         # Text in UTF-16 would pass the checks below unread. Any other encoding keeps the characters they look for
@@ -42,8 +42,13 @@ def _qif(text, others):
     if not lines or lines[0].lower() not in QIF_TYPES:
         return "a QIF file must start with !Type:Bank, !Type:Cash or !Type:CCard"
     if any(line[0].upper() not in QIF_FIELDS for line in lines[1:]):
-        return ("a QIF file may only have the lines D, T, U, P, M, N, C, A and ^, as others can name another account. "
-                "Leaving out the category (L) and split (S, E, $) lines makes it fit")
+        return ("a QIF file may only have the lines D, T, U, P, M, N, C, A, L and ^, as others can name another account. "
+                "Leaving out the split lines (S, E, $) makes it fit")
+    names = {str(o).strip().lower() for o in others}
+    categories = [line[1:].strip().lower() for line in lines[1:] if line[0].upper() == "L"]
+    if any("[" in c or "]" in c or c in names for c in categories):
+        return ("a category (L line) names an account, which makes the row a transfer. Without that line it's an ordinary "
+                "expense or income, whose other account can be set with save_transaction")
     return ""
 
 
@@ -55,9 +60,6 @@ def _ofx(text, others):
         return "it holds more than one account's statement. Upload one file for each account"
     if any("ACCT" in t and t not in OFX_ACCOUNT_TAGS for t in tags):
         return "it names another account, such as the other side of a transfer"
-    number = re.search(r"<\s*ACCTID[^>]*>([^<\r\n]*)", text, re.I)  # Buxfer's own exports have its account id here
-    if number and number.group(1).strip().lower() in {str(o).strip().lower() for o in others}:
-        return "it's the statement of another Buxfer account"
     return ""
 
 

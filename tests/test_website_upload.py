@@ -271,7 +271,7 @@ BANK_OFX = ("OFXHEADER:100\n<OFX><BANKACCTFROM><BANKID>1<ACCTID>999<ACCTTYPE>CHE
 @pytest.mark.parametrize("name, text, kind", [
     ("s.ofx", OFX, "ofx"), ("s.qfx", BANK_OFX, "ofx"), ("s.ofx", BANK_OFX.replace("999", "11"), "ofx"),
     ("s.ofx", BANK_OFX.replace("<TRNTYPE>DEBIT", "<TRNTYPE>XFER"), "ofx"),
-    ("s.qif", QIF, "qif"), ("s.QIF", "\ufeff" + QIF.replace("\n", "\r\n"), "qif"), ("s.csv", CSV, "csv")])
+    ("s.qif", QIF, "qif"), ("s.qif", QIF.replace("PSample", "PSample\nLHome:Repairs"), "qif"), ("s.QIF", "\ufeff" + QIF.replace("\n", "\r\n"), "qif"), ("s.csv", CSV, "csv")])
 def test_a_plain_file_is_uploaded_as_the_format_it_was_checked_as(monkeypatch, name, text, kind):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
     site = Site()
@@ -280,11 +280,12 @@ def test_a_plain_file_is_uploaded_as_the_format_it_was_checked_as(monkeypatch, n
 
 
 @pytest.mark.parametrize("name, text, kwargs, why", [
-    ("s.qif", QIF.replace("PSample", "L[Other Account]"), {}, "may only have the lines"),
-    ("s.qif", QIF.replace("PSample", " l[Other Account]"), {}, "may only have the lines"),
-    ("s.qif", QIF.replace("PSample", "LOther Account"), {}, "may only have the lines"),
+    ("s.qif", QIF.replace("PSample", "L[Other Account]"), {}, "names an account"),
+    ("s.qif", QIF.replace("PSample", " l [Other Account]"), {}, "names an account"),
+    ("s.qif", QIF.replace("PSample", "LHome/[Other Account]"), {}, "names an account"),
+    ("s.qif", QIF.replace("PSample", "L other account "), {}, "names an account"),
     ("s.qif", QIF.replace("PSample", "S[Other Account]\n$-3.00"), {}, "may only have the lines"),
-    ("s.qif", QIF.replace("\nPSample", "\rL[Other Account]"), {}, "may only have the lines"),
+    ("s.qif", QIF.replace("\nPSample", "\rL[Other Account]"), {}, "names an account"),
     ("s.qif", "!Account\nNOther Account\nTBank\n^\n" + QIF, {}, "must start with"),
     ("s.qif", QIF + "!Account\nNOther Account\n^\n" + QIF, {}, "may only have the lines"),
     ("s.qif", QIF.replace("Bank", "Invst"), {}, "must start with"),
@@ -295,12 +296,9 @@ def test_a_plain_file_is_uploaded_as_the_format_it_was_checked_as(monkeypatch, n
     ("s.csv", QIF, {}, "look like a CSV"),
     ("s.csv", " " + OFX[14:], {}, "look like a CSV"),
     ("s.csv", QIF, {"upload_type": "ofx"}, "look like an OFX"),
-    ("s.csv", CSV, {"csv_columns": "date,type,amount"}, "type column"),
     ("s.ofx", BANK_OFX.replace("<NAME>", "<BANKACCTTO><ACCTTYPE>SAVINGS</BANKACCTTO><NAME>"), {}, "names another account"),
     ("s.ofx", BANK_OFX.replace("<NAME>", "< ccacctto ></ccacctto><NAME>"), {}, "names another account"),
     ("s.ofx", BANK_OFX + BANK_OFX, {}, "more than one account"),
-    ("s.ofx", BANK_OFX.replace("999", " 12"), {}, "another Buxfer account"),
-    ("s.ofx", BANK_OFX.replace("999", "other account"), {}, "another Buxfer account"),
     ("s.ofx", BANK_OFX + "<!ENTITY x 'y'>", {}, "look like an OFX"),
     ("s.qif", QIF + "\0", {}, "plain text"),
 ])
@@ -313,11 +311,13 @@ def test_a_file_that_may_reach_another_account_is_refused_when_accounts_are_limi
         assert out.startswith("🔒") and "Nothing was uploaded" in out
         monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
         site.call(account_id="11", content=text, file_name=name, **kwargs)
-        assert "csv_columns" in kwargs or len(site.posts) == 1
+        assert len(site.posts) == 1
 
 
-def test_the_suggested_columns_say_that_a_type_column_cannot_be_used(monkeypatch):
-    for limit, says in (("Sample*", True), ("all", False)):
-        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
-        out = Site(csv=True).call(account_id="11", content=CSV, file_name="s.csv")
-        assert ("Use ignore for a type column" in out) == says
+
+def test_a_type_column_can_be_imported_when_accounts_are_limited(monkeypatch):
+    """A row of type Transfer comes in without another account (live 2026-12-27)."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = Site(csv=True)
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date,type,amount", date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and site.posts[1]["field-1"] == "8"

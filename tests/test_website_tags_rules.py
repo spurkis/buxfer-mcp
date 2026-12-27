@@ -20,7 +20,7 @@ def run(coro):
     return asyncio.run(coro)
 
 
-EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": "3"}  # a filter, as Buxfer keeps it
+EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": 3}  # a filter, as Buxfer keeps it
 
 
 class Site:
@@ -329,7 +329,7 @@ def test_a_type_that_is_not_from_buxfers_menu_does_not_count(monkeypatch):
 
 
 @pytest.mark.parametrize("type_filter, allowed", [
-    (EXPENSE, True), ({**EXPENSE, "value": 9}, True), ({**EXPENSE, "value": "Income"}, True),
+    (EXPENSE, True), ({**EXPENSE, "value": 9, "valueForDisplay": "Refund"}, True), ({**EXPENSE, "value": 10}, False), ({**EXPENSE, "value": "Income"}, True),
     (None, False), ({**EXPENSE, "matchType": "not_equal"}, False), ({**EXPENSE, "value": "6"}, False),
     ({**EXPENSE, "value": ["3", "6"]}, False), ({**EXPENSE, "value": None}, False), ({**EXPENSE, "value": []}, False)])
 def test_an_old_rules_type_filter_is_checked(monkeypatch, type_filter, allowed):
