@@ -278,7 +278,7 @@ def held_back(path, monkeypatch):
     real = pacing.write
 
     async def write(request, limit=None):
-        if request.__closure__ and any(c.cell_contents == path for c in request.__closure__ if isinstance(c.cell_contents, str)):
+        if request.__closure__ and any(c.cell_contents.endswith(path) for c in request.__closure__ if isinstance(c.cell_contents, str)):
             audit.held_back()
             raise pacing.BusyError(429, 60, sent=False, write=True)
         return await real(request, limit)

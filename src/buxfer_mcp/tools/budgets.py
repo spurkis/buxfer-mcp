@@ -115,7 +115,7 @@ OTHERS_NOTE = "⚠️ The budgets of other tags changed at the same time (in the
 NO_ACCOUNT = apix.NO_ACCOUNT  # a budget for all accounts
 
 def check_account(account_id, name, hint=""):
-    """Check an entry's account against the limits. None needs every account allowed: write_policy.check skips it."""
+    """Check an entry's account against the limits. None needs every account allowed."""
     if account_id in ("", NO_ACCOUNT):
         if not write_policy.all_accounts_allowed():
             raise write_policy.PolicyError(

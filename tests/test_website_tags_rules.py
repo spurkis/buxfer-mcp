@@ -74,7 +74,11 @@ class Site:
             self.tags.append({"id": self.next_id, "name": name, "parentId": parent["id"] if parent else -1})
         elif action == "/w/tag/edit":
             t = next(t for t in self.tags if str(t["id"]) == fields["id"])
-            t["name"] = f"{fields['parentTagName']} / {fields['newName']}" if fields["parentTagName"] else fields["newName"]
+            old = t["name"]
+            new = f"{fields['parentTagName']} / {fields['newName']}" if fields["parentTagName"] else fields["newName"]
+            for t in self.tags:  # the tags under it get a new full name too
+                if f"{t['name']} / ".startswith(f"{old} / "):
+                    t["name"] = new + t["name"][len(old):]
         elif action == "/w/tag/delete":
             self.tags = [t for t in self.tags if str(t["id"]) != fields["id"]]
         elif action == "/w/rule/add":
@@ -173,6 +177,27 @@ def test_tag_policy_blocks_live_tags(monkeypatch):
     assert site.call(tools.tags.save_tag, tag_id="2", new_name="Other / Sub").startswith("🔒")
     assert site.call(tools.tags.delete_tags, "Other").startswith("🔒")
     assert site.posts == []
+
+
+def test_a_rename_checks_the_tags_under_it(monkeypatch):
+    """Each must be allowed as it is and as it would be."""
+    def rename(limit, new="Fresh", **changes):
+        monkeypatch.setenv("BUXFER_WRITE_TAGS", limit)
+        site = Site()
+        site.tags.append({"id": 4, "name": "Sample / Sub / Deep", "parentId": 2})
+        site.tags[1].update(changes)
+        return site, site.call(tools.tags.save_tag, name="Sample", new_name=new)
+    for limit, row in (("Sample, Fresh, Fresh / *", "Sample / Sub"), ("Sample, Sample / *, Fresh", "Fresh / Sub"),
+                       ("Sample, Sample / Sub, Fresh, Fresh / *", "Sample / Sub / Deep")):
+        site, out = rename(limit)
+        assert out.startswith("🔒") and "the tags under it too" in out and f'Tag: "{row}"' in out and site.posts == [], out
+    site, out = rename("sample, sample / *, Fresh, Fresh / *")
+    assert out.startswith("✅") and [t["name"] for t in site.tags] == ["Fresh", "Fresh / Sub", "Other", "Fresh / Sub / Deep"]
+    site, out = rename("Sample, Sample / *, Fresh, Fresh / *", name="Elsewhere")  # under it by id, not by name
+    assert "doesn't agree on which are under this one" in out and site.posts == []
+    site, out = rename("Sample, Fresh, Fresh / *", parentId=-1)  # and by name, not by id
+    assert out.startswith("🔒") and site.posts == []
+    assert rename("all")[1].startswith("✅")
 
 
 def test_writes_off_blocks_tags(monkeypatch):

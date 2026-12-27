@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import apix, audit, public_api, write_policy
 from .app import logger
-from .formatting import Problem, answer, explain_sent, quote, quote_memo, word
+from .formatting import Problem, answer, explain_sent, ident, quote, quote_memo, word
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
@@ -73,9 +73,24 @@ async def check_policy(ids, public=False, kind="transactions"):
         names = {str(i.get("id")): i.get("name") for i in items}
     write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
-async def check_tag_budgets(tags):
-    """Before tags are deleted, which deletes their budgets too: with accounts limited, every budget entry must name an
-    allowed account, or the account limit could be got around by deleting the tag."""
+async def check_transactions(found, new_accounts=()):
+    """The account limit for transactions that are in Buxfer, as they are now. new_accounts: ids a change would put them
+    in. With accounts limited, each one's own accounts must be readable: one that can't be checked is refused."""
+    write_policy.check_on("transactions")
+    unread = [] if write_policy.all_accounts_allowed() else [t for t in found if not accounts_known(t)]
+    if unread:
+        raise write_policy.PolicyError(
+            "Buxfer doesn't say which account this is in, so it can't be checked against BUXFER_WRITE_ACCOUNTS "
+            f"({write_policy.HOW_TO}). Nothing was changed.",
+            [f"Transaction {ident(t.get('id'))}: {quote(t.get('description'))}" for t in unread])
+    await check_policy(set(new_accounts).union(*map(txn_accounts, found)))
+
+DELETES_BUDGET = "Deleting a tag deletes its budget too"
+RENAMES_BUDGET = "Renaming a tag renames it on its budget too"
+
+async def check_tag_budgets(tags, why=DELETES_BUDGET):
+    """Before tags are deleted or renamed, which reaches their budgets too: with accounts limited, every budget entry must
+    name an allowed account."""
     if write_policy.all_accounts_allowed():
         return
     listed = {str(b.get("id")) for b in (await apix.fetch_budgets())[0]}
@@ -85,33 +100,41 @@ async def check_tag_budgets(tags):
         entries = await apix.fetch_budget_entries(tag.get("id"))
         if entries is None:  # a general error, so two more signs must agree that there's no budget
             if str(tag.get("id")) in listed or not await apix.offers_new_budget(tag.get("name")):
-                raise Problem("Deleting a tag deletes its budget too, and Buxfer's pages don't agree on whether this tag "
-                              "has one.", row)
+                raise Problem(f"{why}, and Buxfer's pages don't agree on whether this tag has one.", row)
             continue
         for entry in entries:
             account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
             if account == "0":
                 raise write_policy.PolicyError(
-                    "Deleting a tag deletes its budget too. This tag's budget names no account, so it's for all accounts, "
+                    f"{why}. This tag's budget names no account, so it's for all accounts, "
                     f"and BUXFER_WRITE_ACCOUNTS allows only some ({write_policy.HOW_TO}). Nothing was changed.", row)
             try:
                 write_policy.check({account: names.get(account)}, "tags")
             except write_policy.PolicyError as e:
-                raise write_policy.PolicyError(f"Deleting a tag deletes its budget too, and nothing was changed. {e}",
+                raise write_policy.PolicyError(f"{why}, and nothing was changed. {e}",
                                                [*row, *e.rows]) from None
 
 SIDES = ("account", "fromAccount", "toAccount")
 
 def side_ids(r, side):
-    """The account ids a repeat has on one side, from the account itself and the id beside it."""
+    """The account ids a repeat or transaction has on one side, from the account itself and the id beside it."""
     account = r.get(side)
     found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
     return {str(i) for i in found if i not in (None, "", 0, "0")}
 
 def txn_accounts(t):
     """Account ids a website transaction touches."""
-    ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}
-    return {i for i in ids if i}
+    return set().union(*(side_ids(t, side) for side in SIDES))
+
+def accounts_known(t):
+    """Whether a website transaction says which accounts it touches: at least one, and an id for each side it has. The
+    empty side of a transfer may be left out, or be an account of id 0 without a name or named "None"."""
+    def unread(side):
+        account = t.get(side)
+        empty = not account or (isinstance(account, dict) and str(account.get("id")) == "0"
+                                and account.get("name") in (None, "", "None"))
+        return not empty and not side_ids(t, side)
+    return bool(txn_accounts(t)) and not any(map(unread, SIDES))
 
 # quote() can make two different texts look the same
 HIDDEN_DIFFERENCE = "they differ only in line breaks, tabs, invisible characters or a part that was cut off"

@@ -7,7 +7,7 @@ from ..formatting import answer, explain_sent, failure, fmt_amount, ident, name_
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
 from ..website import web_txn, with_source
-from ..writes import check_amount, check_policy, check_tags, parse_ids, txn_accounts
+from ..writes import check_amount, check_tags, check_transactions, parse_ids, txn_accounts
 
 # === SPLIT: one transaction into pieces, on the website ===
 
@@ -60,21 +60,18 @@ async def get_split_form(tid):
             raise apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
     return token, action, fields
 
-async def split_accounts(fields):
-    """Accounts of the transaction in a split form. A split transaction can't be read on /apix/transaction,
-    but its pieces can, and they share its account."""
+async def split_records(fields):
+    """The records that say which accounts the transaction in a split form is in. A split transaction can't
+    be read on /apix/transaction, but its pieces can, and they share its account."""
     try:
-        return txn_accounts(await apix.fetch_transaction(str(fields["tid"])))
+        return [await apix.fetch_transaction(str(fields["tid"]))]
     except apix.SessionError:
         raise
     except ValueError:
-        ids = set()
-        for row in split_rows(fields):
-            if row[4]:
-                ids |= txn_accounts(await apix.fetch_transaction(str(row[4])))
-        if not ids:
+        pieces = [await apix.fetch_transaction(str(row[4])) for row in split_rows(fields) if row[4]]
+        if not any(map(txn_accounts, pieces)):
             raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
-        return ids
+        return pieces
 
 def labelled(label, rows):
     """A label and a line per piece for the block; nothing without pieces."""
@@ -92,7 +89,7 @@ async def website_set_split(tid, pieces):
         return f"❌ Error: Give 2 to {SPLIT_ROWS} pieces"
     token, action, fields = await get_split_form(tid)
     top = str(fields["tid"])
-    await check_policy(await split_accounts(fields))
+    await check_transactions(await split_records(fields))
     before = split_rows(fields)
     if len(pieces) < len(before):  # the pieces left out would be deleted
         write_policy.check_delete()
@@ -203,7 +200,7 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     write_policy.check_delete()  # the pieces are transactions of their own
-    await check_policy(await split_accounts(fields))
+    await check_transactions(await split_records(fields))
     # The transaction comes back with its own tags; what's only on the pieces is lost
     own = {t.strip().lower() for t in fields["tags"].split(",")}
     old_tags = piece_tags(before)

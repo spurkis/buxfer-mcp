@@ -121,7 +121,8 @@ def is_allowed(account_id, name=None, entries=None):
 def check(accounts, kind="transactions"):
     """Raise PolicyError unless this kind of write is on and every account is allowed.
 
-    accounts: {account id: account name or None}, or a set of ids.
+    accounts: {account id: account name or None}, or a set of ids. With accounts limited, an empty id or 0 is refused,
+    as it can't be checked; the caller must see to it that there is at least one.
     """
     check_on(kind)
     entries = allowed()
@@ -129,8 +130,10 @@ def check(accounts, kind="transactions"):
         return
     if not isinstance(accounts, dict):
         accounts = dict.fromkeys(accounts)
-    blocked = sorted((ident(i), str(n or "")) for i, n in accounts.items()
-                     if i not in (None, "", 0, "0") and not is_allowed(i, n, entries))
+    if any(i in (None, "", 0, "0") for i in accounts):
+        raise PolicyError(f"This names no account, so it can't be checked against BUXFER_WRITE_ACCOUNTS ({HOW_TO}). "
+                          "Nothing was changed.")
+    blocked = sorted((ident(i), str(n or "")) for i, n in accounts.items() if not is_allowed(i, n, entries))
     if blocked:
         raise PolicyError(
             f"Writes to account {', '.join(i for i, _ in blocked)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({HOW_TO}).",
