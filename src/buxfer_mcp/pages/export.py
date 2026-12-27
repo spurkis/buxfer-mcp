@@ -3,8 +3,8 @@ import urllib.parse
 
 import httpx
 
-from .. import apix, credentials, forms, pacing
-from ..formatting import Problem, explain
+from .. import apix, forms, pacing
+from ..formatting import explain
 from ..version import USER_AGENT
 
 EXPORT_MAX = 50 * 1024 * 1024
@@ -61,20 +61,15 @@ async def _fetch_export(link):
         ours = False
     if not ours:  # the session goes nowhere else
         raise apix.BuxferError(f"Buxfer's link to the file wasn't as expected, so the website may have changed. {NOT_SAVED}")
-    cookie = credentials.get_session()
-    if not cookie:
-        raise apix.SessionError(apix.SIGN_IN_MESSAGE)
+    cookie = apix.session_cookie()
     headers = {"cookie": cookie, "user-agent": USER_AGENT}
     try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        async with apix.connect(f"fetching the file from Buxfer. {NOT_SAVED}") as client:
             r = await pacing.read(lambda: _read_capped(client.stream("GET", url, headers=headers), EXPORT_MAX),
                                   limit=pacing.UPLOAD_LIMIT)
-    except httpx.HTTPError as e:
-        raise Problem(f"HTTP error ({type(e).__name__}) fetching the file from Buxfer. {NOT_SAVED}") from None
     except pacing.BusyError as e:
         raise apix.BuxferError(f"{e} {NOT_SAVED}") from None
-    if r.status_code in (301, 302, 303, 307, 308, 401, 403):  # to the sign-in page, though its type says CSV
-        raise apix.SessionError(f"Buxfer website session has expired. {NOT_SAVED} " + apix.SIGN_IN_MESSAGE)
+    apix.check_signed_in(r, f"{NOT_SAVED} ")  # the sign-in page's type says CSV here
     if r.status_code != 200:
         raise apix.BuxferError(f"Buxfer didn't return the file (HTTP {r.status_code}). {NOT_SAVED}")
     return r.body

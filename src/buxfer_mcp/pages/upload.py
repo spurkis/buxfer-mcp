@@ -2,10 +2,8 @@
 import re
 from html.parser import HTMLParser
 
-import httpx
-
-from .. import apix, credentials, forms, pacing
-from ..formatting import Problem, quote
+from .. import apix, forms, pacing
+from ..formatting import quote
 
 UPLOAD_ID_RE = re.compile(r"finishUpload\s*\((.*?)\)\s*;?", re.S)
 # key/value pairs of the options object Buxfer passes to finishUpload({...})
@@ -71,16 +69,13 @@ def _redact(text, limit=300):
 async def upload_file(file_name, data):
     """Stage a file with Buxfer (POST /w/upload/file). Returns its uploadId. Imports nothing by itself."""
     apix.must_have_checked()
-    cookie = credentials.get_session()
-    if not cookie:
-        raise apix.SessionError(apix.SIGN_IN_MESSAGE)
+    cookie = apix.session_cookie()
     prefix = "ui-upload"
     query = {"idPrefix": prefix, "allowMultiple": "false", "shouldAutoSubmit": "false", "inputName": "uploadId"}
     try:
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        async with apix.connect("uploading to Buxfer", timeout=60.0) as client:
             r = await pacing.read(lambda: client.get(f"{apix.SITE}/upload/file", params=query, headers=apix.site_headers(cookie)))
-            if r.status_code in (301, 302, 303, 307, 308, 401, 403):
-                raise apix.SessionError("Buxfer website session has expired. " + apix.SIGN_IN_MESSAGE)
+            apix.check_signed_in(r)
             action, fields = forms.parse_form(r.text)
             if action != "/w/upload/file" or not fields.get("__authToken"):
                 raise apix.BuxferError("Buxfer's upload form wasn't as expected; nothing was uploaded")
@@ -94,10 +89,7 @@ async def upload_file(file_name, data):
                 limit=pacing.UPLOAD_LIMIT)
     except pacing.BusyError as e:
         raise apix.BuxferError(f"{e} The file was at most staged; nothing was imported") from None
-    except httpx.HTTPError as e:
-        raise Problem(f"HTTP error ({type(e).__name__}) uploading to Buxfer") from None
-    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
-        raise apix.SessionError("Buxfer website session has expired. " + apix.SIGN_IN_MESSAGE)
+    apix.check_signed_in(r)
     m = UPLOAD_ID_RE.search(r.text)
     # e.g. finishUpload({"uploadId":1161856,"idPrefix":"ui-upload",...}): the id is a bare number
     options = {k: q or b for k, q, b in UPLOAD_OPTION_RE.findall(m.group(1))} if m else {}

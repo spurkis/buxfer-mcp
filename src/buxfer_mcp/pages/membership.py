@@ -3,10 +3,7 @@ import re
 import urllib.parse
 from html.parser import HTMLParser
 
-import httpx
-
-from .. import apix, credentials, pacing
-from ..formatting import Problem
+from .. import apix, pacing
 from ..version import USER_AGENT
 
 INVOICE_MAX = 2 * 1024 * 1024
@@ -16,18 +13,12 @@ PAYMENT_COLUMNS = ("date", "type", "amount", "plan", "period", "method")
 
 async def fetch_invoice(invoice_id):
     """One invoice, as the web page (text) that Buxfer serves. Raises BuxferError for anything else."""
-    cookie = credentials.get_session()
-    if not cookie:
-        raise apix.SessionError(apix.SIGN_IN_MESSAGE)
+    cookie = apix.session_cookie()
     path = "/membership/invoice"
     headers = {"cookie": cookie, "user-agent": USER_AGENT, "accept": "text/html"}
-    try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            r = await pacing.read(lambda: client.get(f"{apix.SITE}{path}", params={"id": invoice_id}, headers=headers))
-    except httpx.HTTPError as e:
-        raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}") from None
-    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
-        raise apix.SessionError("Buxfer website session has expired. " + apix.SIGN_IN_MESSAGE)
+    async with apix.connect(f"calling Buxfer {path}") as client:
+        r = await pacing.read(lambda: client.get(f"{apix.SITE}{path}", params={"id": invoice_id}, headers=headers))
+    apix.check_signed_in(r)
     if "json" in r.headers.get("content-type", ""):
         try:
             body = r.json()

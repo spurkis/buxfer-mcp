@@ -4,6 +4,7 @@ to one page is in pages/, and reading a form is in forms.py. See docs/website-ap
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
 """
+import contextlib
 import datetime
 import re
 
@@ -56,23 +57,43 @@ def asks_to_sign_in(message):
     return "log in" in message.lower() or "login" in message.lower()
 
 
-async def apix_get(path, params=None):
+def session_cookie():
+    """The website session, for a request's cookie header. SessionError without one."""
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
-    try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            r = await pacing.read(lambda: client.get(
-                f"{APIX_BASE}/{path}",
-                params=params or {},
-                headers={"cookie": cookie, "accept": "application/json", "user-agent": USER_AGENT},
-            ))
-    except httpx.HTTPError as e:
-        # Never echo the request: headers carry the session.
-        raise Problem(f"HTTP error ({type(e).__name__}) calling Buxfer /apix/{path}") from None
+    return cookie
 
-    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
-        raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+
+@contextlib.asynccontextmanager
+async def connect(doing, timeout=30.0):
+    """An HTTP client for Buxfer's website. It doesn't follow redirects, which lead to the sign-in page: see
+    check_signed_in. doing: what a network error says we were doing. It never echoes the request, whose headers carry
+    the session."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            yield client
+    except httpx.HTTPError as e:
+        error = Problem(f"HTTP error ({type(e).__name__}) {doing}")
+        error.no_reply = isinstance(e, httpx.ReadTimeout)  # sent, as far as we can tell, and still waiting
+        raise error from None
+
+
+def check_signed_in(response, nothing=""):
+    """Raise SessionError when Buxfer sends the request to its sign-in page. nothing: words on what wasn't done."""
+    if response.status_code in (301, 302, 303, 307, 308, 401, 403):
+        raise SessionError(f"Buxfer website session has expired. {nothing}{SIGN_IN_MESSAGE}")
+
+
+async def apix_get(path, params=None):
+    cookie = session_cookie()
+    async with connect(f"calling Buxfer /apix/{path}") as client:
+        r = await pacing.read(lambda: client.get(
+            f"{APIX_BASE}/{path}",
+            params=params or {},
+            headers={"cookie": cookie, "accept": "application/json", "user-agent": USER_AGENT},
+        ))
+    check_signed_in(r)
     if r.status_code >= 500:  # before the words of its message: they may name a session or a login
         raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for /apix/{path}). This says nothing about the sign-in "
                           "or the record. Try again later", says=_error_message(r))
@@ -246,23 +267,15 @@ async def site_request(method, path, params=None, data=None, only_200=False, tim
     """reads: a POST that changes nothing in Buxfer. Any other is refused unless the write policy was checked."""
     if method != "GET" and not reads:
         must_have_checked()
-    cookie = credentials.get_session()
-    if not cookie:
-        raise SessionError(SIGN_IN_MESSAGE)
+    cookie = session_cookie()
     url = site_url(path)
     path, url = url.path, str(url)  # errors name the path only, never a query
     send = pacing.read if method == "GET" else pacing.write
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            r = await send(lambda: client.request(
-                method, url, params={**(params or {}), "__mode": "async"},
-                data=data, headers=site_headers(cookie)))
-    except httpx.HTTPError as e:
-        error = Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}")
-        error.no_reply = isinstance(e, httpx.ReadTimeout)  # sent, as far as we can tell, and still waiting
-        raise error from None
-    if r.status_code in (301, 302, 303, 307, 308, 401, 403):
-        raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
+    async with connect(f"calling Buxfer {path}", timeout) as client:
+        r = await send(lambda: client.request(
+            method, url, params={**(params or {}), "__mode": "async"},
+            data=data, headers=site_headers(cookie)))
+    check_signed_in(r)
     if only_200 and r.status_code != 200:
         raise BuxferError(f"Buxfer {path} answered with HTTP {r.status_code}")
     try:
