@@ -18,6 +18,18 @@ The fakes should copy what Buxfer really does, and cover at least:
 
 Server-side checks the tests should cover: `periodUnit` is pinned to `never`; an amount of 0 is refused before posting (Buxfer accepts it, which a bookkeeper almost never wants); dates outside 1980 to 2999 are refused; the new id is found by reading back.
 
+## Fuzz tests
+
+`tests/test_fuzz.py` gives random input, made with [Hypothesis](https://hypothesis.readthedocs.io/), to the text helper (`formatting.py`) and to what reads Buxfer's pages, exports and sync progress. It checks that nothing gets out of its quotes, form field or place in a saved page, that a file with a date or account that wasn't asked for is refused, and that a page we can't read ends in our own error and not a crash.
+
+It runs with the other tests, takes a few seconds, and tries the same input each time, so a pull request can't fail by chance. CI also tries 10,000 new inputs per test each week. To do that yourself:
+
+```bash
+FUZZ_EXAMPLES=10000 .venv/bin/python -m pytest tests/test_fuzz.py
+```
+
+A failure shows the smallest input that causes it. Add that to the test as an `@example`, then fix the code. When you add a parser, add it here too, and start its pages with the container it looks for (`OPENINGS`): random tags alone rarely get that far.
+
 ## Security scanners
 
 They run on every pull request, on `main` and weekly. The last three are in `.github/workflows/scanners.yml`, where a finding fails the job.

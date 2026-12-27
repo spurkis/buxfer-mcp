@@ -1,0 +1,6 @@
+# To run the tests, on top of requirements.txt. requirements-dev.txt is made from this file.
+-c requirements.txt
+pytest
+hypothesis
+# To build the package in CI, which would otherwise download the newest one without checking it
+setuptools

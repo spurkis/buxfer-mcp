@@ -49,6 +49,10 @@ python3 -m venv .venv
 
 The last line installs the browser used for sign-in. It is recommended even if you have Chrome or Brave: Playwright's Chromium never tries to update itself, which macOS may block with a "python3 was prevented from modifying apps" notice.
 
+`requirements.txt` lists the exact version and hash of every package, so `pip` stops if a download isn't the one we tested with.
+
+**On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Steps 2 and 4 say what else is different.
+
 ### 2. Configure Claude Desktop
 
 Add the server to your Claude Desktop config file, using the absolute paths to the clone from step 1:
@@ -66,6 +70,8 @@ Add the server to your Claude Desktop config file, using the absolute paths to t
   }
 }
 ```
+
+On Windows, write the paths with `/`, as a single `\` isn't valid here: `C:/path/to/buxfer-mcp/.venv/Scripts/python.exe`.
 
 Then completely quit and restart Claude Desktop. No credentials go in this file.
 
@@ -101,6 +107,8 @@ else:
     print("Login failed:", r.json().get("error", r.text))
 '
 ```
+
+On Windows, save the lines between the two `'` in a file, such as `save_token.py`, and run `.venv\Scripts\python -I save_token.py`. The quotes above are for macOS and Linux shells.
 
 If you already have a token, save it directly instead:
 
@@ -354,12 +362,12 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 -   **Saved files**: A transactions file holds your financial records, and a membership invoice your name and email address. Neither is encrypted, and each stays until you delete it, so think before saving one in a shared or synced folder. A bank description that starts with `=` can run as a formula in a spreadsheet; Claude's answer warns when a CSV has such cells.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
--   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates.
+-   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates. Every package the server installs, those it brings in included, is pinned to an exact version and hash.
 
 ## Running Tests
 
 ```bash
-.venv/bin/pip install pytest
+.venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -v
 ```
 

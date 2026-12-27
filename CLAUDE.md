@@ -82,6 +82,8 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 
 Python 3.11 or later, MCP Python SDK 2.x (`MCPServer`), httpx, stdio.
 
+Dependencies go in `requirements.in`. Never edit `requirements.txt` by hand: it's made from that file, with hashes ([docs/design.md](docs/design.md#dependencies)).
+
 ## Add a tool
 
 1. Write it in the `tools/` module for its kind, or a new module added to `tools/__init__.py`:
