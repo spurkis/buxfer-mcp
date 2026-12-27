@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import httpx
 
-from . import credentials, pacing
+from . import audit, credentials, pacing, write_policy
 from .formatting import Problem, explain, quote
 from .version import USER_AGENT
 
@@ -324,7 +324,19 @@ def check_action(action, expected):
                           "Nothing was changed")
 
 
-async def _site_request(method, path, params=None, data=None, only_200=False, timeout=30.0):
+def must_have_checked():
+    """Call before anything that may change Buxfer: raises PolicyError when no write check passed in this tool call."""
+    try:
+        write_policy.must_have_checked()
+    except write_policy.PolicyError:
+        audit.held_back()
+        raise
+
+
+async def _site_request(method, path, params=None, data=None, only_200=False, timeout=30.0, reads=False):
+    """reads: a POST that changes nothing in Buxfer. Any other is refused unless the write policy was checked."""
+    if method != "GET" and not reads:
+        must_have_checked()
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
@@ -941,6 +953,7 @@ def _redact(text, limit=300):
 
 async def upload_file(file_name, data):
     """Stage a file with Buxfer (POST /w/upload/file). Returns its uploadId. Imports nothing by itself."""
+    must_have_checked()
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
@@ -1144,7 +1157,7 @@ async def export_transactions(account_ids, start, end, kind):
     fields = {k: v for k, v in fields.items() if k and k != "__authToken"}
     fields.update({**wanted, "format": kind, "downloadType": "transactions", "tags": "-1"})
     try:
-        body = await _site_request("POST", action, data={**fields, "__authToken": token})
+        body = await _site_request("POST", action, data={**fields, "__authToken": token}, reads=True)
     except pacing.BusyError as e:
         raise BuxferError(f"{e} {NOT_SAVED}") from None
     except SessionError:

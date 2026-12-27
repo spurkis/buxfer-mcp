@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from buxfer_mcp import apix, inputs, server, tools
+from buxfer_mcp import apix, credentials, inputs, server, tools
 
 from test_hardening import call
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
@@ -96,7 +96,7 @@ def test_old_forms_reach_the_tool_as_before():
         seen.update(a)
         return "✅"
 
-    with patch.object(tools.transactions.credentials, "get_session", return_value="s"), \
+    with patch.object(credentials, "get_session", return_value="s"), \
          patch.object(tools.transactions, "website_set_transaction", record):
         call("save_transaction", {"amount": "1,234.50", "status": " Cleared ", "transaction_type": "",
                                   "tags": "a, b"})

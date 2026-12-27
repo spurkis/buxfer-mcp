@@ -555,7 +555,7 @@ def test_every_tool_says_buxfer_is_busy_after_one_request(clock, name, args):
     assert len(sent) == 1
 
 
-def test_a_staged_file_that_met_a_busy_buxfer_was_not_imported(clock):
+def test_a_staged_file_that_met_a_busy_buxfer_was_not_imported(clock, write_checked):
     posts = []
 
     async def send(_transport, request):
@@ -571,7 +571,7 @@ def test_a_staged_file_that_met_a_busy_buxfer_was_not_imported(clock):
     assert posts == ["/w/upload/file"]
 
 
-def test_a_bulk_dialog_that_met_a_busy_buxfer_changed_nothing(clock):
+def test_a_bulk_dialog_that_met_a_busy_buxfer_changed_nothing(clock, write_checked):
     with patch.object(httpx.AsyncHTTPTransport, "handle_async_request",
                       AsyncMock(side_effect=lambda r: httpx.Response(429, request=r))) as send, \
          patch.object(credentials, "get_session", return_value="s=1"), \
@@ -580,7 +580,7 @@ def test_a_bulk_dialog_that_met_a_busy_buxfer_changed_nothing(clock):
     assert send.call_count == 1
 
 
-def test_a_file_upload_gets_its_own_time_limit():
+def test_a_file_upload_gets_its_own_time_limit(write_checked):
     """ADR 0002, check 19: the upload itself, and nothing else."""
     limits = []
 

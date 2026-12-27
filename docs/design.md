@@ -168,7 +168,7 @@ Apps can run read-only tools at the same time, so tools that each paced themselv
 - **Reads are sent again**, up to three times.
 - **Writes never are.** Any POST counts as a write, even one that only fetches a form. A busy answer to a save gets the same "may or may not have gone through, check first" as any unclear answer. A write that was still waiting at the gate says it wasn't sent.
 - **A tool call sits through at most 30 seconds of pauses.** After that it fails at once and says how long to wait. Pauses that other calls sit through don't count. That is never reported as a missing record or an expired session, and never falls back to the public API.
-- **No deadlock.** The gate is the innermost lock: nothing that holds it waits for another, so it can be used under the lock that makes saves run one at a time. Both are freed after an error or a cancelled call.
+- **No deadlock.** The gate is the innermost lock: nothing that holds it waits for another, so it can be used under the lock that makes saves run one at a time. That lock is let go while a dialog is open. Both are freed after an error or a cancelled call.
 
 Limits: each running copy of the server has its own gate, and the sign-in window, which runs in its own process and checks once a second whether the person has signed in, isn't behind it. How Buxfer signals overload isn't known, and we don't provoke it to find out: back-off is tested against a fake Buxfer only.
 
@@ -176,6 +176,10 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 
 - Writes are implemented as separate tools (e.g. `save_transaction`).
 - **Read back after every write** and report any difference. A write counts as done only once its read-back matches.
+- **One save at a time.** Apps can call tools at the same time, and Buxfer's edit forms post every field, so of two overlapping saves the second would put back what the first changed, and both would read back fine. Two new rules at once couldn't be told apart either. So every write tool runs under one lock (`writes.save`), from its first read to its last.
+  - It lets go while a confirmation dialog is open, so a dialog that nobody answers holds up nothing. If another save ran meanwhile, the records are read and checked again after the yes, and nothing is written if they no longer look as the dialog showed them.
+  - Limits: each running copy of the server has its own lock, and it doesn't cover changes made in Buxfer itself. An app that stops waiting for a queued save cancels it only if it says so to the server.
+- **No write without a check.** Each tool checks its own limits, and one that forgot them altogether would write even with writes off. So `apix.py` refuses to send any POST that may change Buxfer, uploads included, unless a check of the write policy passed in the same tool call (`write_policy.must_have_checked`). It can't tell whether the right accounts, tags or repeats were checked: tests and reviews cover that.
 - **Fail closed.** If the MCP server's fields don’t match what the Buxfer server expects, the write stops with a clear error and nothing is saved. This avoids risk of data corruption if APIs change.
 - **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. Set them before splitting. To change them later, the agent removes the splits (`unsplit_transaction`), edits (`save_transaction`) and splits again, which gives the pieces new ids.
 - **Send only to Buxfer, and each form only where it belongs.** The address a form names is refused unless it's a path on `https://www.buxfer.com` (`apix.site_url`). Other requests use fixed paths there, and the link to an export has its own check. A form must also post to the path known for its dialog (`apix.FORM_ACTIONS`, or a check by the caller). A refused form is never sent, so the error says that nothing was changed.

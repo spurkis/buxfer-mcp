@@ -9,6 +9,8 @@ import pytest
 
 from buxfer_mcp import apix, credentials
 
+pytestmark = pytest.mark.usefixtures("write_checked")
+
 BULK = "/w/transaction/bulk/action"
 NOT_BUXFER = ["", "w/tag/add", "//example.com/x", "/\\example.com/x", "https://example.com/x", "https://www.buxfer.com/w/tag/add",
               ".example.com/x", "@example.com/x", ":8443/x", "/x\n", None]

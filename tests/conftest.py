@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from buxfer_mcp import credentials, pacing, writes
+from buxfer_mcp import credentials, pacing, write_policy, writes
 from buxfer_mcp.tools import sync
 
 
@@ -38,3 +38,11 @@ def allow_writes(monkeypatch):
     """Writes on, to every account."""
     monkeypatch.setenv("BUXFER_WRITES", "on")
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+
+
+@pytest.fixture
+def write_checked():
+    """As if the write policy had been checked, for tests that call the website client without a tool."""
+    token = write_policy._checked.set(True)
+    yield
+    write_policy._checked.reset(token)
