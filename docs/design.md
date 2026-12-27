@@ -339,7 +339,7 @@ All set `readOnlyHint`.
 
 - **`requirements.in`** holds what the server uses itself, with exact versions. `pyproject.toml` reads it. `mcp` comes without its `[cli]` extra (typer, rich and others), which only its developer commands use. The SDK itself needs starlette and uvicorn, even over stdio, so those stay.
 - **`requirements.txt`** is made from it: every package underneath too, each with its version and the hashes of its files. One file covers macOS, Windows and Linux, and Python 3.11 and later. As it has hashes, `pip install -r requirements.txt` refuses any file that doesn't match, without an extra option.
-- **`requirements-dev.in`** and **`requirements-dev.txt`** are the same for running the tests.
+- **`requirements-dev.in`** and **`requirements-dev.txt`** are the same for running the tests, and for building the package in CI.
 - **`cryptography` has two versions.** It has no ready-made build for Intel Macs from 49 on, so those get 48, and would otherwise need a compiler to install it. Version 48 has published holes, in checking certificate chains and in decrypting PKCS#7 messages. The server does neither, but Dependabot may warn about it. To drop Intel Macs, remove both `cryptography` lines from `requirements.in`, and `macos-15-intel` from the tests workflow.
 
 Never edit the `.txt` files by hand. After changing a `.in` file, make them again with [uv](https://docs.astral.sh/uv/), in this order:
@@ -351,7 +351,7 @@ uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-new
 
 That changes only what it must. Before a release, add `--upgrade` to bring everything underneath up to date as well: Dependabot's weekly PRs cover only the packages in the `.in` files, and its security PRs the rest. `--exclude-newer 7d` leaves out releases under a week old, as a hijacked one is often noticed within days.
 
-CI installs `requirements.txt` with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
+When these files change, on `main` and weekly, CI installs both with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
 
 ## Design review (21 Dec 2026)
 

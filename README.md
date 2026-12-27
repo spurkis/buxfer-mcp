@@ -47,11 +47,11 @@ python3 -m venv .venv
 .venv/bin/playwright install chromium
 ```
 
-On Windows, use `.venv\Scripts\` wherever this guide says `.venv/bin/`.
+The last line installs the browser used for sign-in. It is recommended even if you have Chrome or Brave: Playwright's Chromium never tries to update itself, which macOS may block with a "python3 was prevented from modifying apps" notice.
 
 `requirements.txt` lists the exact version and hash of every package, so `pip` stops if a download isn't the one we tested with.
 
-The last line installs the browser used for sign-in. It is recommended even if you have Chrome or Brave: Playwright's Chromium never tries to update itself, which macOS may block with a "python3 was prevented from modifying apps" notice.
+**On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Steps 2 and 4 say what else is different.
 
 ### 2. Configure Claude Desktop
 
@@ -70,6 +70,8 @@ Add the server to your Claude Desktop config file, using the absolute paths to t
   }
 }
 ```
+
+On Windows, write the paths with `/`, as a single `\` isn't valid here: `C:/path/to/buxfer-mcp/.venv/Scripts/python.exe`.
 
 Then completely quit and restart Claude Desktop. No credentials go in this file.
 
@@ -105,6 +107,8 @@ else:
     print("Login failed:", r.json().get("error", r.text))
 '
 ```
+
+On Windows, save the lines between the two `'` in a file, such as `save_token.py`, and run `.venv\Scripts\python -I save_token.py`. The quotes above are for macOS and Linux shells.
 
 If you already have a token, save it directly instead:
 
