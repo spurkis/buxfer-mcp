@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-from .. import apix, audit, credentials, pacing, public_api
+from .. import apix, audit, credentials, inputs, pacing, public_api
 from ..app import SIGN_IN, logger, tool
 from ..formatting import failure
 
@@ -47,8 +47,8 @@ def cleared(result):
     return f"{'✅' if result == 'removed' else 'ℹ️'} {text}"
 
 @tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
-async def sign_in(clear: bool = False) -> str:
-    """Sign in to Buxfer's website, which every other tool needs, except for a few reads that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also reports whether that API token, if there is one, works."""
+async def sign_in(clear: inputs.about(bool, "true removes the saved session instead") = False) -> str:
+    """Sign in to Buxfer's website, which every other tool needs, except for a few reads that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Waits up to 5 minutes for them. Also reports whether that API token, if there is one, works."""
     if clear:
         return cleared(credentials.clear_session())
 

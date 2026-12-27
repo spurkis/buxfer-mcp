@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from .. import apix, audit, credentials, files, listing, print_pdf
+from .. import apix, audit, credentials, files, inputs, listing, print_pdf
 from ..app import READ_ONLY, SAVES_FILE, logger, tool
 from ..formatting import Problem, answer, bare, failure, fmt_amount, quote, word
 from ..safe_html import safe_page
@@ -53,8 +53,8 @@ def payment_row(p):
                        amount(p["amount"]), word(p["plan"]) if p["plan"] else "-", period(p["period"]), method(p["method"])])
 
 @tool(name="list_membership_payments", title="Show Buxfer membership and payments", annotations=READ_ONLY)
-async def list_membership_payments(start: int = 1) -> str:
-    """Show the person's own Buxfer membership: the plan, when it renews, the type of payment method, and each payment or refund to Buxfer with its invoice id (for download_membership_invoice). These aren't transactions in the person's accounts. A refund has no minus sign: its type says it's one. A long list is cut: the answer then gives the start to ask for next. Needs the website session."""
+async def list_membership_payments(start: inputs.Start = 1) -> str:
+    """Show the person's own Buxfer membership: the plan, when it renews, the type of payment method, and each payment or refund to Buxfer with its invoice id. These aren't transactions in the person's accounts. A refund has no minus sign: its type says it's one."""
     if start < 1:
         return listing.BAD_START
     if not credentials.get_session():
@@ -107,8 +107,11 @@ async def to_pdf(html):
     return pdf
 
 @tool(name="download_membership_invoice", title="Download a Buxfer membership invoice", annotations=SAVES_FILE)
-async def download_membership_invoice(invoice_id: str, save_to: str = "") -> str:
-    """Save one invoice for the person's own Buxfer membership as a PDF on the computer the server runs on. invoice_id: from list_membership_payments. save_to: an existing folder, or a full path with a file name that ends in .pdf (or .html, for Buxfer's web page without its scripts, forms and links); ~ is fine; left out, the Downloads folder. It never overwrites: a name that's taken gets a number. Without a browser to print with, it saves the web page as .html and says so. The answer gives the full path. The invoice's contents, such as the billing name and address, are only in the file. Changes nothing in Buxfer."""
+async def download_membership_invoice(
+        invoice_id: inputs.about(str, "From list_membership_payments"),
+        save_to: inputs.about(str, "An existing folder, or a full path with a file name that ends in .pdf (or .html, for Buxfer's web page without its scripts, forms and links); ~ is fine. Default: the Downloads folder. A name that's taken gets a number") = "",
+) -> str:
+    """Save one invoice for the person's own Buxfer membership as a PDF on the computer the server runs on. Without a browser to print with, it saves the web page as .html and says so. The answer gives the full path; the contents, such as the billing name and address, are only in the file."""
     try:
         invoice_id = invoice_id.strip()
         if not re.fullmatch(INVOICE_ID, invoice_id):

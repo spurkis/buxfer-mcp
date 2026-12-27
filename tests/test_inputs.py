@@ -169,3 +169,37 @@ def test_write_limits_hold_for_typed_arguments(monkeypatch, args, setting, value
     site = SplitSite([split_txn(7)])
     text, is_error = call("edit_transactions", args, site.patches())
     assert is_error and text.startswith("🔒") and setting in text and site.posts == [], text
+
+
+def descriptions():
+    return {t.name: t.description for t in asyncio.run(server.mcp.list_tools())}
+
+
+@pytest.mark.parametrize("tool, says", [
+    ("delete_budget", ["Can't be undone", "can't be put back", "didn't say which periods they mean, ask"]),
+    ("delete_repeat", ["Can't be undone", "didn't say which dates they mean, ask"]),
+    ("delete_rules", ["Can't be undone"]),
+    ("delete_tags", ["Can't be undone", "deletes the tag's budgets",
+                     "can't be checked: tell the person before you delete"]),
+    ("download_transactions", ["ask the person before using another"]),
+    ("save_budget", ["didn't say how often, ask", "didn't say which periods they mean, ask", "loses past amounts"]),
+    ("save_repeat", ["ADDS THE TRANSACTION BY ITSELF", "how often it repeats, ask", "so tell the person",
+                     "don't ask: use this_and_future without date, and tell them from which date on it changed",
+                     "never changes a transaction Buxfer has already added", "only when the person asked for that"]),
+    ("save_rule", ["apply_to_past, which changes existing transactions, only when the person asked for that"]),
+    ("save_transaction", ["not_duplicates only when they are different transfers"]),
+    ("sync_accounts", ["only when the person asks for a sync, and only once", "Can't be undone", "After a ⚠️ don't call it again"]),
+])
+def test_descriptions_keep_the_instructions_no_code_enforces(tool, says):
+    """Nothing else stops an agent here, so shortening a description must not lose them."""
+    text = descriptions()[tool].lower()
+    for words in says:
+        assert words.lower() in text, words
+
+
+def test_argument_details_are_on_the_arguments():
+    s = schemas()
+    for tool, name, words in [("save_repeat", "apply_to", "every date still to come"), ("save_transaction", "tags", "replace"),
+                              ("delete_transactions", "transaction_ids", "Up to 50"), ("list_tags", "start", "first record"),
+                              ("save_rule", "apply_to_past", "existing transactions")]:
+        assert words in s[tool]["properties"][name]["description"], (tool, name)

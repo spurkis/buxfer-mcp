@@ -42,8 +42,11 @@ def matches(rule, needle):
     return needle in json.dumps(rule.get("data", {}), ensure_ascii=False).lower()
 
 @tool(name="list_rules", title="List rules", annotations=READ_ONLY)
-async def list_rules(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). A long list is cut: the answer then gives the start to ask for next. Read-only; needs a Buxfer website session from sign_in."""
+async def list_rules(
+        search: inputs.about(str, "Text in the filters or actions, such as a supplier or a tag, in any case") = "",
+        start: inputs.Start = 1,
+) -> str:
+    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status)."""
     logger.info("Fetching rules")
     if start < 1:
         return listing.BAD_START
@@ -277,8 +280,13 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     return answer(f"✅ {verb} the rule.{past}", [format_rule(got)])
 
 @tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
-async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
-    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (an account name or id; the same rule must also have type_edit with the value transfer). apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
+async def save_rule(
+        filters: inputs.about(list[RuleFilter], "Up to 5; all must match"),
+        actions: inputs.about(list[RuleAction], "Up to 5"),
+        rule_id: inputs.about(str, "The one to replace, from list_rules") = "",
+        apply_to_past: inputs.about(bool, "true also runs it on existing transactions") = False,
+) -> str:
+    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one. Use apply_to_past, which changes existing transactions, only when the person asked for that."""
     logger.info("Saving a rule")
     if rule_id and not str(rule_id).strip().isdigit():  # a blank one too: it was meant to replace a rule
         return "❌ Error: rule_id is a number from list_rules"
@@ -324,8 +332,11 @@ async def website_delete_rules(ids, ctx):
     return note + answer(done, lines)
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
-async def delete_rules(rule_ids: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer rules by id (a list of up to 50 ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account, and any transfer source or destination must be allowed too). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
+async def delete_rules(
+        rule_ids: inputs.about(inputs.Names, "Up to 50, from list_rules"),
+        ctx: Context = None,
+) -> str:
+    """Delete Buxfer rules. Can't be undone; tags they already added stay. Each is checked first: if any is missing or not allowed, nothing is deleted. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting rules")
     ids = split_refs(joined(rule_ids))
     bad = [i for i in ids if not i.isdigit()]
