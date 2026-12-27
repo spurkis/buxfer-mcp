@@ -4,7 +4,11 @@ How the server is tested: unit tests that never touch Buxfer, live tests of the 
 
 ## Unit tests
 
-Run them as the README says (`python -m pytest tests/`). They never call Buxfer: each test fakes Buxfer's replies, and `tests/conftest.py` keeps the real keyring, session, write settings and audit log away, so a signed-in machine is safe. Fakes use made-up ids and names only.
+Run them as the README says (`python -m pytest tests/`). They never call Buxfer: each test fakes Buxfer's replies, and `tests/conftest.py` keeps the real keyring, session, write settings and audit log away, so a signed-in machine is safe. A request that no test answers fails the test. Fakes use made-up ids and names only.
+
+`tests/support.py` has what the test files share: calling a tool as an app does, a dialog, an HTTP transport that answers every request (and fails the test when one didn't come through the pacing gate), and `CALLS`, one call of each tool. The tests that must hold for every tool run through that table: with writes off nothing is sent, saves wait for each other, a busy Buxfer is reported, and Buxfer's messages are marked. A fake of one part of Buxfer (`Site`) is in the test file for its tools.
+
+Many safeguards are caught by a single test. Before you remove or merge tests, take the safeguard out in a scratch copy and see that something still fails.
 
 The fakes should copy what Buxfer really does, and cover at least:
 
