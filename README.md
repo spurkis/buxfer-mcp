@@ -47,6 +47,10 @@ python3 -m venv .venv
 .venv/bin/playwright install chromium
 ```
 
+On Windows, use `.venv\Scripts\` wherever this guide says `.venv/bin/`.
+
+`requirements.txt` lists the exact version and hash of every package, so `pip` stops if a download isn't the one we tested with.
+
 The last line installs the browser used for sign-in. It is recommended even if you have Chrome or Brave: Playwright's Chromium never tries to update itself, which macOS may block with a "python3 was prevented from modifying apps" notice.
 
 ### 2. Configure Claude Desktop
@@ -348,12 +352,12 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 -   **Saved files**: A transactions file holds your financial records, and a membership invoice your name and email address. Neither is encrypted, and each stays until you delete it, so think before saving one in a shared or synced folder. A bank description that starts with `=` can run as a formula in a spreadsheet; Claude's answer warns when a CSV has such cells.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
 -   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
--   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates.
+-   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates. Every package the server installs, those it brings in included, is pinned to an exact version and hash.
 
 ## Running Tests
 
 ```bash
-.venv/bin/pip install pytest
+.venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -v
 ```
 

@@ -6,7 +6,7 @@ This MCP server provides Claude with the ability to manage Buxfer financial tran
 ## Architecture
 
 ### Code layout
-The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install -e .`) do the same.
+The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `buxfer_server.py` at the repo root only starts the server (Claude Desktop configs run it by path); `python -m buxfer_mcp` and the `buxfer-mcp` script (after `pip install --no-deps -e .`) do the same.
 - `server.py`: `main()`; importing `tools/` registers every tool
 - `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SAVES_FILE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log. The server refuses arguments a tool doesn't take; when you remove one, name it in `@tool(removed={...})` with what to use instead
 - `inputs.py`: the argument types. Give a number, list or fixed choice one of its types, never a plain `str`, and derive an object inside an argument from `Strict`; a tool turns lists and numbers back into text with `joined` and `number_text`. See docs/design.md, Refuse arguments that don't fit
@@ -358,7 +358,7 @@ Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 1. Use strong Buxfer password
 2. Regenerate token if compromised
 3. Don't share Claude config file
-4. Keep Python dependencies updated
+4. Keep Python dependencies updated: edit `requirements.in`, then make `requirements.txt` again (docs/design.md, Dependencies)
 5. Monitor API usage for anomalies
 
 ## Performance Considerations

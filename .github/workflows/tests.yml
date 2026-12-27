@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "11 5 * * 1" # weekly: the fuzz tests with new random input
 
 permissions:
   contents: read
@@ -23,5 +25,43 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -r requirements.txt pytest
+          cache-dependency-path: requirements*.txt
+      - run: "pip install --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt"
       - run: python -m pytest tests/ -q
+
+  # requirements.txt has the versions for every system, so check that it installs on each, without a compiler
+  install:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: "pip install --require-hashes --only-binary :all: -r requirements.txt"
+      - run: pip check
+      - run: python -m pip install --no-deps -e .
+      - run: python -c "import buxfer_mcp.server"
+
+  fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt"
+      - run: python -m pytest tests/test_fuzz.py -q
+        env:
+          FUZZ_EXAMPLES: "10000"
