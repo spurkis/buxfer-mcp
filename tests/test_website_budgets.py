@@ -295,7 +295,7 @@ def test_list_a_tags_budget():
     lines = [line for line in text.splitlines() if line.startswith("• ")]
     assert lines == [
         f'• 20.00 per month from {month(-3)}, last period {month(-1)} | rollover off | expense | account "Sample Account" (ID 11)',
-        f"• 1,234.50 per month from {month(0)}, last period {month(1)} | rollover on | expense | no account shown, so all accounts, or one that was closed",
+        f"• 1,234.50 per month from {month(0)}, last period {month(1)} | rollover on | expense | no account named, so all accounts",
         f'• 30.00 per month from {month(2)}, no end | rollover off | income | account "Other Account" (ID 12)']
     assert not site.posts
 
@@ -627,7 +627,7 @@ def test_one_unreadable_form_stops_a_whole_delete():
 
 @pytest.mark.parametrize("fields, chosen", [
     ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"budgetedAmount": None}, None),
-    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "77")])
+    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "x7")])
 def test_an_edit_form_that_is_not_as_expected(fields, chosen):
     """Check 7, with no limits set: nothing selected isn't "No account"."""
     site = Site(entry(month(0)))
@@ -876,7 +876,7 @@ def test_deletes_off_leaves_changes_on(monkeypatch):
 @pytest.mark.parametrize("fields, chosen", [
     ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"editMode": "event"}, None), ({"editMode": "x"}, None),
     ({"startDate": "3 Feb 2020"}, None), ({"stopDate": ""}, None), ({"stopDate": "3 Feb 2020"}, None), ({"stopDate": str(month(0))}, None), ({"periodSize": None}, None), ({"periodUnit": None}, None),
-    ({}, ""), ({}, "77")])
+    ({}, ""), ({}, "x7")])
 def test_an_edit_form_that_stops_a_change(fields, chosen):
     """Check 7."""
     site = Site(entry(month(0), month(3)))
@@ -1013,7 +1013,7 @@ def test_a_budget_for_all_accounts(monkeypatch):
     assert "Not saved as asked: account_id" in site.save(account_id="all")[0]
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account, Other *")
     for answer in (Site().save(account_id=None), Site().save(account_id="all"), Site(entry(month(0))).alter(account_id="all")):
-        assert answer[1] and "counts as one for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some" in answer[0], answer
+        assert answer[1] and "is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some" in answer[0], answer
 
 
 @pytest.mark.parametrize("options, chosen", [([("0", "No account")], None), ([("", "No account")], None), ([], "11"), ([], "77")])
@@ -1034,6 +1034,44 @@ def test_a_selected_account_beside_a_blank_field():
         **body, "html": body["html"].replace('class="dropdownOption realOption" value="11"', 'class="dropdownOption selected realOption" value="11"')}
     text, is_error = site.save(account_id="all")
     assert is_error and "for no account" in text and not site.posts, text
+
+
+def test_a_budget_on_an_archived_account(monkeypatch):
+    """Buxfer lists only active accounts, so the form has the account's id, and no choice for it."""
+    def site():
+        return Site(entry(month(0), account="77"))
+    text, _ = site().call("list_budgets", tag="Sample")
+    assert "probably archived (ID 77)" in text and "not read" not in text, text
+    for limit in ("77", "all", None):
+        if limit:
+            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        else:
+            monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS")
+        s = site()
+        assert s.alter(amount=45)[0].startswith("✅") and s.posts[-1][1]["accountId"] == "77"
+        assert s.remove()[0].startswith("🗑️")
+    assert site().alter(account_id="11")[0].startswith("✅")
+    assert "No account with id" in Site().save(account_id="77")[0]
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    for act in (lambda s: s.alter(amount=45), lambda s: s.alter(account_id="11"), lambda s: s.remove(),
+                lambda s: s.call("delete_tags", tags=["1"])):
+        s = site()
+        text, is_error = act(s)
+        assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "77" in text and not s.posts, text
+    monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS")
+    for old, new in (('value="0"', 'value="5"'), ('realOption" value="11"', 'selected realOption" value="11"')):  # not the known form
+        s = site()
+        s.change_page = lambda path, body, old=old, new=new: {**body, "html": body["html"].replace(old, new)} if (
+            path == "/budget/edit") else body
+        text, is_error = s.remove()
+        assert is_error and "can't be told" in text and not s.posts, text
+    # an account that is listed but not selected, and a blank without any choices
+    for account, chosen, cut in (("11", 'selected ', None), ("0", None, "realOption")):
+        s = Site(entry(month(0), account=account))
+        s.change_page = lambda path, body, chosen=chosen, cut=cut: {**body, "html": body["html"].replace(
+            chosen or cut, "")} if path == "/budget/edit" and "tagId" in body["html"] else body
+        text, is_error = s.remove()
+        assert is_error and "can't be told" in text and not s.posts, text
 
 
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):

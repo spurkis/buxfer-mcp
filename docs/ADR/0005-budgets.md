@@ -100,7 +100,7 @@ Every check passes, for every entry that will be touched, before the first form 
    **For a budget that has ended or hasn't started,** `/apix/budgets` has nothing, but the other two signs show it (second probe, 2026-12-25). If all three missed one, the create would wipe it, and the read-back couldn't tell. So checks 14 and 19 must pass with the real tool before it is merged.
 2. **Never post rollover as the form has it.** `isRolledOver` is always sent, as asked, or else as the entry list shows it. No Rollover column counts as off only when the headers are exactly the other ones we know. An unknown header, or a cell that is neither ticked nor empty, stops the write.
 3. **Check the form.** It must be for that budget, tag, entry and mode, have every field we expect, and show the amount that the list has for the entry, or the write stops.
-4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected stops the write, except in the form that a budget [for all accounts](#budgets-for-all-accounts) has.
+4. **Know the account.** The form's account list must have exactly one choice selected. Nothing selected stops the write, except in the two forms described [below](#budgets-for-all-accounts): for all accounts, and for an archived one.
 5. **Change only what was asked.** Every other field is posted as Buxfer's form had it, with the year added to dates that lack it.
 6. **`schedule_all` only for `whole_budget`,** and never Buxfer's Delete All link.
 7. **Never send an accepted post again.** After Buxfer accepts, every failure is a ⚠️, and the server itself never retries a post. What the answer tells the agent to do is under [Entries](#entries); for a create or a single entry, it is to look with `list_budgets` first.
@@ -120,11 +120,11 @@ The answer shows entries in the format of `list_budgets`, before and after for a
 
 ### Budgets for all accounts
 
-This is Buxfer's default: its wizard starts with the account blank. Seen live, a budget saved that way, or changed to "No account", comes back with an edit form that has no account selected, no "No account" choice and a blank `accountId`. It never says "all accounts", and a budget whose account was closed might look the same (not known).
+This is Buxfer's default: its wizard starts with the account blank. Seen live, a budget saved that way, or changed to "No account", comes back with an edit form that has no account selected, no "No account" choice and a blank `accountId`.
 
-- **Exactly that form counts as all accounts,** so with accounts limited such a budget is refused, whichever of the two it is. That keeps the account limit whole. Any other form without a selected account stops the write.
+- **Exactly that form counts as all accounts,** so with accounts limited such a budget is refused. Any other form without a selected account stops the write, except an archived account's.
 - **With every account allowed** it can be created, changed and deleted. A change that doesn't ask for another account posts the blank as it came, as Buxfer's own form does.
-- **Answers say** "no account shown, so all accounts, or one that was closed".
+- **An archived account looks different:** the field has its id, though it isn't among the choices, and "No account" is offered. So such a budget is known by its account's id. It can be changed and deleted when the limit has that id, or allows every account. A limit by name doesn't match it, as `/apix/accounts` leaves archived accounts out.
 
 ### Order of work
 
@@ -140,7 +140,7 @@ This is Buxfer's default: its wizard starts with the account blank. Seen live, a
 - **Changing only one entry with `this_and_future`,** as Buxfer does. The later entries would keep the old amount, and the person asked for all of them.
 - **Changing the period, start or type.** What it does to past periods is unknown. It can be added once someone needs it.
 - **Allowing all-accounts budgets when accounts are limited,** since a budget writes nothing to an account. The limits would then no longer add up.
-- **Refusing every budget without an account,** as its form can't tell all accounts from a closed one. The limit covers both, and it would leave out Buxfer's default kind of budget.
+- **Refusing every budget without an account.** It would leave out Buxfer's default kind of budget.
 - **`delete_budgets` with a list.** Bulk delete isn't in scope, and a period makes sense for one budget only.
 
 ## Consequences
