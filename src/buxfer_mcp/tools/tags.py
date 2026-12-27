@@ -19,8 +19,11 @@ def tag_line(tag):
     return f"• {name_of(tag)} (ID {ident(tag.get('id'))})"
 
 @tool(name="list_tags", title="List tags", annotations=READ_ONLY)
-async def list_tags(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's transaction tags with their IDs and parent tags. search keeps tags whose full name contains the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next."""
+async def list_tags(
+        search: inputs.about(str, "Text in the full name, in any case") = "",
+        start: inputs.Start = 1,
+) -> str:
+    """Get Buxfer's transaction tags with their IDs and parent tags."""
     logger.info("Fetching tags list")
     if start < 1:
         return listing.BAD_START
@@ -157,8 +160,12 @@ async def website_save_tag(name, tag_id, new_name):
     return answer("✅ Created the tag.", [tag_line(got)])
 
 @tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
-async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
-    """Create a Buxfer tag, or rename or move one. To create: name is the full new name, e.g. 'Home / Garden' (the parent must exist). To rename or move: give the tag (tag_id, or its full name as name) and new_name, its full new name; its transactions, rules and budgets keep it, and the tags under it move with it. A comma, a double quote or an empty part is refused, and ' / ' always means nesting. Only works when the server's config allows writes to the tag (BUXFER_WRITE_TAGS) and, for a rename, to the tags under it and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
+async def save_tag(
+        name: inputs.about(str, "Full name: of the new tag, or of the one to rename") = "",
+        tag_id: inputs.about(str, "The tag to rename, instead of name") = "",
+        new_name: inputs.about(str, "The full new name, to rename or move") = "",
+) -> str:
+    """Create a Buxfer tag, or rename or move one. With new_name it renames or moves the tag given by tag_id or name: its transactions, rules and budgets keep it, and the tags under it move with it. Without, it creates name. ' / ' in a name always means nesting, e.g. 'Home / Garden', and the parent must exist."""
     logger.info("Saving a tag")
     if not (name or tag_id):
         return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
@@ -307,8 +314,11 @@ async def website_delete_tags(refs, ctx):
     return note + answer(done, lines, not_checked())
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
-async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead, which BUXFER_WRITE_TAGS must allow too. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
+async def delete_tags(
+        tags: inputs.about(inputs.Names, "Up to 50 ids or full names"),
+        ctx: Context = None,
+) -> str:
+    """Delete Buxfer tags. Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead. A tag with tags under it is refused unless they're deleted in the same call. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting tags")
     refs = split_refs(joined(tags))
     if not refs:

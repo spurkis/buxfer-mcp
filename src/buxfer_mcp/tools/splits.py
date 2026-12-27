@@ -169,8 +169,11 @@ async def website_set_split(tid, pieces):
     return answer(f"{head} (website)", lines, note, warning)
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
-async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (a list of full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
+async def split_transaction(
+        transaction_id: inputs.about(str, "The transaction, or any piece of a split one"),
+        pieces: inputs.about(list[SplitPiece], "2 to 50"),
+) -> str:
+    """Split one Buxfer transaction into pieces, each a transaction of its own, or replace the pieces it has. They must add up to the transaction's amount exactly, counting expenses as negative. Not for transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. Existing pieces are changed in place and keep their status, but giving fewer pieces than before makes the split again, with new piece ids."""
     logger.info("Splitting a transaction")
     try:
         [tid] = ids_of(transaction_id, 1)
@@ -212,8 +215,8 @@ async def website_delete_split(tid):
                   "⚠️ Buxfer still marks it as split." if after.get("isSplit") else "")
 
 @tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
-async def unsplit_transaction(transaction_id: str) -> str:
-    """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
+async def unsplit_transaction(transaction_id: inputs.about(str, "The split transaction, or any of its pieces")) -> str:
+    """Remove all the pieces of a split Buxfer transaction, so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed."""
     logger.info("Removing a split")
     try:
         [tid] = ids_of(transaction_id, 1)

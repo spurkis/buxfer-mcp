@@ -82,8 +82,8 @@ async def budget_of_tag(ref):
                   unread and f"⚠️ Buxfer's form for {unread} of them wasn't as expected, so their type and account are unknown.")
 
 @tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
-async def list_budgets(tag: str = "") -> str:
-    """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available. With tag (full name or ID), get that tag's own budget instead, past and future: each entry's amount, how often, first and last period, rollover, type and account. A tag has at most one budget, made of one or more entries. tag needs the Buxfer website session (sign_in)."""
+async def list_budgets(tag: inputs.about(str, "Full name or ID") = "") -> str:
+    """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available. With tag, get that tag's own budget instead, past and future: each entry's amount, how often, first and last period, rollover, type and account. A tag has at most one budget, made of one or more entries."""
     logger.info("Fetching budgets list")
     if not tag.strip():
         return await website_or_public(web_budgets, public_api.public_tx_budgets)
@@ -493,14 +493,23 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
                   others and OTHERS_NOTE)
 
 @tool(name="save_budget", title="Add or change a budget", annotations=WRITE)
-async def save_budget(tag: str, apply_to: inputs.ApplyToBudgetChange = "", date: str = "", amount: inputs.OptionalNumber = None, period: inputs.BudgetPeriod = "", account_id: str = "", account_name: str = "", rollover: inputs.YesNo = None, budget_type: inputs.BudgetType = "", start_date: str = "") -> str:
-    """Create a budget in Buxfer, or change the one a tag has: a target amount per period for one tag. It changes no transaction. tag is the full name or ID of an existing tag, which has at most one budget.
+async def save_budget(
+        tag: inputs.about(str, "Full name or ID of an existing tag"),
+        apply_to: inputs.about(inputs.ApplyToBudgetChange, "For a change. one_period: only the period that starts on date. this_and_future: that period and every later one, those changed by themselves before included") = "",
+        date: inputs.about(str, "For a change: the first day (YYYY-MM-DD) of the current period or a later one, from list_budgets with the tag. With this_and_future, the default is the current period") = "",
+        amount: inputs.about(inputs.OptionalNumber, "Per period, more than 0") = None,
+        period: inputs.about(inputs.BudgetPeriod, "How often, for a new budget") = "",
+        account_id: inputs.about(str, "The one account all this spending comes from, or all for all accounts (a new budget's default)") = "",
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        rollover: inputs.about(inputs.YesNo, "true moves what's left to the next period. A new budget's default is false") = None,
+        budget_type: inputs.about(inputs.BudgetType, "For a new budget; default expense") = "",
+        start_date: inputs.about(str, "For a new budget: the first day of its first period (YYYY-MM-DD), not before the first of this month, which is the default") = "",
+) -> str:
+    """Create a budget in Buxfer (a target amount per period for one tag), or change the one a tag has. It changes no transaction.
 
-    To create, leave out apply_to. Refused when the tag has a budget already, even one that has ended or hasn't started. amount (more than 0, per period) and period (week, two_weeks, month, year or once) are required. Give account_id or account_name when all this spending comes from one account; without either, or with account_id=all, the budget is for all accounts, which the server's config must then allow. rollover=true moves what's left to the next period (default false). budget_type is expense (default) or income. start_date (YYYY-MM-DD) is the first day of the first period, not before the first of this month, which is the default. If the person didn't say how often, ask.
+    To create, leave out apply_to; amount and period are required. A tag has at most one budget, so this is refused when it has one already, even one that has ended or hasn't started. If the person didn't say how often, ask.
 
-    To change it, give apply_to and only what changes: amount, account_id (all for all accounts) or account_name, rollover. apply_to=one_period changes only the period that starts on date. this_and_future changes that period and every later one, those changed by themselves before included; without date it starts at the current period. If the person didn't say which periods they mean, ask. date (YYYY-MM-DD) is the first day of the current period or a later one (see list_budgets with the tag). The period, type and start can't be changed: that takes delete_budget with whole_budget and a new budget, which loses past amounts.
-
-    The answer shows the budget as Buxfer reads it back, and what it was. Only works when the server's config allows writes to budgets, this tag and every account on it, old and new. Needs the Buxfer website session (sign_in)."""
+    To change it, give apply_to and only what changes: amount, account or rollover. If the person didn't say which periods they mean, ask. The period, type and start can't be changed: that takes delete_budget with whole_budget and a new budget, which loses past amounts."""
     logger.info("Saving a budget")
     a = dict(tag=tag, amount=None if amount is None else number_text(amount), account_id=account_id, account_name=account_name,
              rollover=rollover)
@@ -637,8 +646,12 @@ async def read_deleted(tag, tags, entries, entry, date, apply_to, was, before):
                   others and OTHERS_NOTE, CANT_PUT_BACK if left else "")
 
 @tool(name="delete_budget", title="Delete a budget", annotations=WRITE)
-async def delete_budget(tag: str, apply_to: inputs.ApplyToBudget, date: str = "") -> str:
-    """Delete a tag's budget in Buxfer, or some of its periods. Can't be undone. It changes no transaction. tag is the tag's full name or ID; list_budgets with the tag shows its budget. apply_to has no default: one_period deletes only the period that starts on date; this_and_future deletes that period and every later one, and keeps earlier ones as history; whole_budget deletes all of it, past periods included, and takes no date. If the person didn't say which periods they mean, ask. date (YYYY-MM-DD) is the first day of the current period or a later one. A deleted period can't be put back, and a budget cut short can't be continued, without deleting the whole budget and creating it again. One budget per call. Only works when the server's config allows deletes and writes to budgets, the tag and every account on the entries. Needs the Buxfer website session (sign_in)."""
+async def delete_budget(
+        tag: inputs.about(str, "Full name or ID; list_budgets with it shows its budget"),
+        apply_to: inputs.about(inputs.ApplyToBudget, "one_period: only the period that starts on date. this_and_future: that period and every later one; earlier ones stay as history. whole_budget: all of it, past periods included"),
+        date: inputs.about(str, "The first day (YYYY-MM-DD) of the current period or a later one. Not with whole_budget") = "",
+) -> str:
+    """Delete a tag's budget in Buxfer, or some of its periods. Can't be undone: a deleted period can't be put back, and a budget cut short can't be continued, without deleting the whole budget and creating it again. If the person didn't say which periods they mean, ask. It changes no transaction."""
     logger.info("Deleting a budget")
 
     async def work():

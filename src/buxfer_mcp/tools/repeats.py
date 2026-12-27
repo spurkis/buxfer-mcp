@@ -70,8 +70,11 @@ def format_repeat(r):
     return text
 
 @tool(name="list_repeats", title="List repeating transactions", annotations=READ_ONLY)
-async def list_repeats(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's repeating transactions (called reminders in Buxfer's API): description, amount, account (both for a transfer), tags, how often, and the next date. It can't say which ones add their transactions by themselves. "until" may be only the end of a part: when a later date was skipped or changed by itself, Buxfer lists the dates before it, and the rest goes on after it. search keeps those whose description, accounts or tags contain the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next. Needs a Buxfer website session from sign_in."""
+async def list_repeats(
+        search: inputs.about(str, "Text in the description, accounts or tags, in any case") = "",
+        start: inputs.Start = 1,
+) -> str:
+    """Get Buxfer's repeating transactions (Buxfer's API calls them reminders): description, amount, account (both for a transfer), tags, how often, and the next date. It can't say which ones add their transactions by themselves. "until" may be only the end of a part: when a later date was skipped or changed by itself, Buxfer lists the dates before it, and the rest goes on after it."""
     logger.info("Fetching repeating transactions")
     if start < 1:
         return listing.BAD_START
@@ -589,8 +592,12 @@ def what_is_wrong(apply_to, date, following, old, now, dates, left):
     return ""
 
 @tool(name="delete_repeat", title="Delete or skip a repeating transaction", annotations=WRITE)
-async def delete_repeat(repeat_id: str, apply_to: inputs.ApplyTo, date: str = "") -> str:
-    """Delete one of Buxfer's repeating transactions, or skip one of its dates. Can't be undone. repeat_id comes from list_repeats. apply_to has no default: one_date skips only that date (date is then required) and keeps the rest; this_and_future without a date deletes it from its next date on, so the whole repeat, and with a later date ends it before that date (dates after an earlier skip included). If the person didn't say which dates they mean, ask. date (YYYY-MM-DD) is the next date, or a later one in Buxfer's calendar up to 12 months ahead. A transaction Buxfer has already added is an ordinary one: use delete_transactions or save_transaction for it. One repeat per call. Only works when the server's config allows deletes, writes to repeats, and this one's name or id, accounts and tags. Needs the Buxfer website session (sign_in)."""
+async def delete_repeat(
+        repeat_id: inputs.about(str, "From list_repeats"),
+        apply_to: inputs.about(inputs.ApplyTo, "one_date: skip only date, and keep the rest. this_and_future: without date, delete the whole repeat from its next date on; with a later date, end it before that date"),
+        date: inputs.about(str, "The next date, or a later one in Buxfer's calendar up to 12 months ahead (YYYY-MM-DD). Required with one_date") = "",
+) -> str:
+    """Delete one of Buxfer's repeating transactions, or skip one of its dates. Can't be undone. If the person didn't say which dates they mean, ask. A transaction Buxfer has already added is an ordinary one: use delete_transactions or save_transaction for it."""
     logger.info("Deleting a repeating transaction")
     repeat_id = repeat_id.strip()
     if not (repeat_id.isascii() and repeat_id.isdigit()):
@@ -1111,11 +1118,32 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
                                                   "dates have the new ones too.")
 
 @tool(name="save_repeat", title="Add or change a repeating transaction", annotations=WRITE)
-async def save_repeat(repeat_id: str = "", apply_to: inputs.ApplyToChange = "", date: str = "", description: str = "", amount: inputs.OptionalNumber = None, period: inputs.Period = "", every: inputs.Every = None, start_date: str = "", stop_date: str = "", transaction_type: inputs.SaveType = "", account_id: str = "", account_name: str = "", from_account_id: str = "", to_account_id: str = "", tags: inputs.Names = [], auto_add: inputs.YesNo = None, email_alert: inputs.YesNo = None) -> str:
-    """Create or change a repeating transaction in Buxfer; repeat_id (from list_repeats) decides.
-    Without repeat_id a new one is made: description (its name), amount (more than 0), period, start_date and an account are required. Buxfer then ADDS THE TRANSACTION BY ITSELF on each date, unless auto_add=false, which makes a reminder only. transaction_type is expense (default), income, refund or transfer. Give account_id or account_name; for a transfer, from_account_id and/or to_account_id. period is day, week, month or year, and every (1 to 31, default 1) how many of them: every 2 weeks is period=week, every=2. start_date (YYYY-MM-DD, today or later) is the first date; when it's today, Buxfer may add its first transaction only on the next date, so tell the person. stop_date is optional. tags: a list of full names of existing tags. email_alert=true makes Buxfer email the person on each date.
-    With repeat_id, only the fields you pass change, and apply_to is required: this_and_future changes date and all later ones, or every date still to come when date is left out; one_date changes only date (then required). If the person didn't say which dates they mean, don't ask: use this_and_future without date, and tell them from which date on it changed. date is the next date, or a later one in Buxfer's calendar up to 12 months ahead. To change period, give every too, or it keeps the old one. start_date then moves that date (with this_and_future, the ones after it too), and stop_date=never removes the end. one_date can't change period, every, stop_date, auto_add, email_alert or tags. Tags belong to the whole repeating transaction: with this_and_future and a later date, they change on its earlier dates too. A date that was changed by itself can't be changed again here; the answer names any that were left as they are.
-    This never changes a transaction Buxfer has already added. That's an ordinary one: change it with save_transaction, which leaves the repeating one alone, and only when the person asked for that. If the person didn't say when it starts or how often it repeats, ask. The answer shows it as Buxfer reads it back. Only works when the server's config allows writes to repeats, and this name, account and tags, old and new. Needs the Buxfer website session (sign_in)."""
+async def save_repeat(
+        repeat_id: inputs.about(str, "The one to change, from list_repeats") = "",
+        apply_to: inputs.about(inputs.ApplyToChange, "Required for a change. this_and_future: date and all later ones, or every date still to come without date. one_date: only date") = "",
+        date: inputs.about(str, "For a change: the next date, or a later one in Buxfer's calendar up to 12 months ahead (YYYY-MM-DD). Required with one_date") = "",
+        description: inputs.about(str, "Its name") = "",
+        amount: inputs.about(inputs.OptionalNumber, "More than 0") = None,
+        period: inputs.about(inputs.Period, "With every, how often. To change it, give every too, or it keeps the old one") = "",
+        every: inputs.about(inputs.Every, "How many periods apart, default 1: every 2 weeks is period=week, every=2") = None,
+        start_date: inputs.about(str, "The first date, today or later (YYYY-MM-DD). On a change it moves date, and with this_and_future the ones after it too") = "",
+        stop_date: inputs.about(str, "The last date, if it ends (YYYY-MM-DD). On a change, 'never' removes the end") = "",
+        transaction_type: inputs.about(inputs.SaveType, "Default expense") = "",
+        account_id: inputs.about(str, "From list_accounts; not for a transfer. Or give account_name") = "",
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        from_account_id: inputs.about(str, "For a transfer") = "",
+        to_account_id: inputs.about(str, "For a transfer") = "",
+        tags: inputs.about(inputs.Names, "Full names of existing tags. They belong to the whole repeating transaction: a change from a later date on changes them on its earlier dates too") = [],
+        auto_add: inputs.about(inputs.YesNo, "false: only a reminder, which adds no transactions. A new one's default is true") = None,
+        email_alert: inputs.about(inputs.YesNo, "true: Buxfer emails the person on each date") = None,
+) -> str:
+    """Create a repeating transaction in Buxfer or, with repeat_id, change one.
+
+    To create: description, amount, period, start_date and an account are required (for a transfer, from_account_id and/or to_account_id). Buxfer then ADDS THE TRANSACTION BY ITSELF on each date, unless auto_add=false. If the person didn't say when it starts or how often it repeats, ask. When it starts today, Buxfer may add its first transaction only on the next date, so tell the person.
+
+    To change: give apply_to and only the fields that change. If the person didn't say which dates they mean, don't ask: use this_and_future without date, and tell them from which date on it changed. one_date can't change period, every, stop_date, auto_add, email_alert or tags. A date that was changed by itself can't be changed again here; the answer names any that were left as they are.
+
+    This never changes a transaction Buxfer has already added. That's an ordinary one: change it with save_transaction, which leaves the repeating one alone, and only when the person asked for that."""
     logger.info("Saving a repeating transaction")
     a = dict(description=description, amount=number_text(amount), period=period, start_date=start_date, every=every,
              stop_date=stop_date, transaction_type=transaction_type, account_id=account_id, account_name=account_name,
