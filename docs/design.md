@@ -143,7 +143,7 @@ Because the public API only supports a small subset of actions users need. Linki
 4. **Optional extras are available.**
    1. **Optional commands and config are well documented**, for people who need or prefer specific controls. The README gives exact commands.
 5. **The website API is the default,** and the public API is a fallback for reads only, because it supports a small subset of what users need.
-   - **Writes need the website.** `save_transaction` could once save through the public API, but without the checks a website save has: one save at a time, the look for a copy of a transfer, all the write limits, and the read-back. A token alone therefore can't change anything: the tool saves nothing and asks for `sign_in`, and `make_buxfer_request` refuses anything but a GET. Bringing it back with the same checks is [issue 77](https://github.com/spurkis/buxfer-mcp/issues/77).
+   - **Writes need the website.** `save_transaction` could once save through the public API, but without the checks a website save has: one save at a time, the look for a copy of a transfer, all the write limits, and the read-back. So this server changes nothing with a token alone: the tool saves nothing and asks for `sign_in`, and `make_buxfer_request` refuses anything but a GET. That is a limit of this server, not of the token, which still gives access to the account ([threat model](threat-model.md)). Bringing it back with the same checks is [issue 77](https://github.com/spurkis/buxfer-mcp/issues/77).
    - The answer of a tool that can use either API says which it used, to keep users and agents informed. `raw=true` is the exception: its JSON names the public API only when an expired session was the reason for using it.
 
 ## Reads

@@ -83,7 +83,7 @@ The window uses Playwright's Chromium if installed, otherwise your default brows
 
 ### 4. Save your API token (optional, once)
 
-You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. It only reads: it lists accounts, transactions, tags and this month's budgets through Buxfer's public API, which has fewer fields. Anything that changes your data needs the website session. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain.
+You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. This server only reads with it: it lists accounts, transactions, tags and this month's budgets through Buxfer's public API, which has fewer fields. Anything that changes your data needs the website session. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain. Keep the token as safe as your password: Buxfer itself also accepts changes made with it.
 
 **Warning:** this command sends your Buxfer email and password to Buxfer. Run it only in your own terminal, never through Claude or another agent, and don't paste your password into a chat.
 
