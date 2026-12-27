@@ -134,7 +134,7 @@ def test_every_account_that_can_sync_must_be_allowed(on, monkeypatch, extra, log
     site = Site(account(11), account(12, **extra), account(13, canSync=False))
     text, is_error = site.sync()
     assert is_error and text.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in text and 'Account 12: "Sample 12"' in text
-    assert "1 of the 2 accounts" in text and "13" not in text and "can't leave any out" in text and not site.posts and not log()
+    assert "1 of the 2 accounts" in text and "Account 13" not in text and "Sample 13" not in text and "can't leave any out" in text and not site.posts and not log()
 
 
 def test_a_refused_account_without_a_name_is_given_by_id(on, monkeypatch):

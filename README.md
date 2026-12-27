@@ -6,7 +6,7 @@ A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.bu
 
 ## Features
 
-- **Add Transactions**: Record expenses, income, refunds and transfers.
+- **Add Transactions**: Record expenses, income, refunds and transfers. Buxfer doesn't join the two sides of a transfer into one, so if an account may already have its own copy, nothing is saved and you see the likely copy first.
 - **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
 - **Edit Several at Once**: Change the description, amount, date, status, memo or URL of up to 50 transactions in one go, and add or remove tags without touching the others. Nothing changes if any of them can't be.
 - **Split Transactions**: Split a transaction into pieces with their own amounts, descriptions, tags and types, change the pieces, or remove the split.
@@ -222,6 +222,8 @@ Then restart Claude Desktop.
 Each transaction is now on one line, and every tool refuses arguments it doesn't know.
 
 **Typed arguments (December 2026).** Numbers, lists and fixed choices are now typed in each tool's schema, and a value that doesn't fit is refused, as is an unknown key in a split piece, rule filter or rule action. Comma-separated strings are still taken where a list is expected. Two things are stricter: `save_transaction` takes only `expense`, `income`, `refund` or `transfer` as `transaction_type` (before, the public API fallback passed any type on), and `list_transactions` refuses a type that Buxfer's API help doesn't list.
+
+**Transfers (December 2026).** When changing a transfer on the website, `save_transaction` now keeps the side that you don't pass; before, changing only `to_account_id` emptied the source. It refuses `account_id` there: use `from_account_id` or `to_account_id`. It also stops before a likely duplicate: see Add Transactions above.
 
 ## Usage
 

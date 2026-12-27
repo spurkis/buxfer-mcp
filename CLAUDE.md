@@ -11,6 +11,7 @@ The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `
 - `app.py`: the `MCPServer` object, logger, tool annotations (`READ_ONLY`, `WRITE`, `SAVES_FILE`, `SIGN_IN`) and `@tool`, which registers every tool: text starting with ❌ or 🔒 goes out with `isError`, and writes go to the audit log. The server refuses arguments a tool doesn't take; when you remove one, name it in `@tool(removed={...})` with what to use instead
 - `inputs.py`: the argument types. Give a number, list or fixed choice one of its types, never a plain `str`, and derive an object inside an argument from `Strict`; a tool turns lists and numbers back into text with `joined` and `number_text`. See docs/design.md, Refuse arguments that don't fit
 - `listing.py`: long lists. Any list that can grow goes through `transactions` or `whole` there, which cut it to `MAX_ANSWER` characters and give the next `start`
+- `transfers.py`: looks for a likely copy of a transfer before `save_transaction` gives it another account; nothing is saved until the caller names the copies in `not_duplicates`
 - `files.py`: saving a file on the computer. Call `files.target` before any request to Buxfer, then `files.save`; never write a file any other way. `safe_html.py` reduces a web page to text and layout before it is saved; `print_pdf.py` prints it as a PDF in its own process. `exports.py` checks a transactions export before it is saved
 - `audit.py`: the log of writes and saved files. A write tool calls `audit.write(ids, fields, before=...)` just before sending and `audit.done(...)` after reading back; values passed as `before`/`after` are kept only with `BUXFER_AUDIT_LOG_VALUES=on`, so never put them in other arguments
 - `tools/`: one module per kind of Buxfer data: `accounts`, `sync`, `tags`, `budgets` (list, create, change and delete), `repeats` (list, create, change and delete), `transactions` (list, count and save), `bulk` (delete and bulk edit), `splits`, `upload`, `download` (transactions to a file), `rules`, `membership`, `sign_in`. `tools/__init__.py` sets the order apps list them in
@@ -62,6 +63,7 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - Flexible account specification (by ID or name)
 - Optional date, tags, and status parameters
 - Returns formatted confirmation with transaction details
+- Changing one side of a transfer keeps the other. When a transfer gets an account that may already have its own copy, nothing is saved (`transfers.check_copies`; docs/design.md, Safeguards)
 
 **Validation**:
 - Requires: description, amount, account identifier (transfers: either that, or both `from_account_id` and `to_account_id`)
@@ -255,6 +257,7 @@ For every other tool, its own description says when to use it.
 - Read-only except save_transaction (create and edit), edit_transactions (bulk edit), split_transaction, unsplit_transaction, upload_statement (upload), delete_transactions, the tag and rule tools, save_repeat (create and change), delete_repeat, save_budget (create and change), delete_budget and sync_accounts
 - A sync covers every linked account; one account can't be synced by itself, and bank sign-ins are up to the person
 - A budget's period, type and start can't be changed, and a deleted period can't be put back
+- A transfer's side can be changed, not emptied
 - A split transaction's own fields (memo, url, ...) can't be edited while it's split: remove the split, edit, split again
 - A date of a repeating transaction (reminder) that was changed by itself, or is the only one left, can't be changed again here
 - No loan/group/contact management
@@ -304,9 +307,8 @@ For every other tool, its own description says when to use it.
 ## Extension Possibilities
 
 ### Potential Future Features
-1. **Transfer duplicates**: Warn when the other side of a transfer may already be there (docs/design.md, Safeguards; planned, not built)
-2. **Budget Management**: Change a budget's period, type or start (docs/ADR/0005)
-3. **Repeating transactions**: Change a date again that was already changed by itself (docs/ADR/0004)
+1. **Budget Management**: Change a budget's period, type or start (docs/ADR/0005)
+2. **Repeating transactions**: Change a date again that was already changed by itself (docs/ADR/0004)
 
 What's out of scope is listed in docs/design.md.
 
