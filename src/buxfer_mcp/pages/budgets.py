@@ -118,12 +118,9 @@ async def fetch_budget_entries(tag_id):
     one: by itself that proves little, as a real fault may look the same."""
     body = await apix.site_request("GET", BUDGET_EDIT, {"tagId": tag_id})
     if body.get("status") != "OK":
-        message = str(body.get("mesg") or "").strip()
-        if message == NO_BUDGET:
+        if str(body.get("mesg") or "").strip() == NO_BUDGET:
             return None
-        if apix.asks_to_sign_in(message):
-            raise apix.SessionError("Buxfer refused the website session. " + apix.SIGN_IN_MESSAGE)
-        raise apix.BuxferError(f"Buxfer {BUDGET_EDIT} returned an error", says=message)
+        raise apix.page_error(body, f"Buxfer {BUDGET_EDIT} returned an error")
     return parse_budget_list(body.get("html"))
 
 

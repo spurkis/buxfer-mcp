@@ -53,7 +53,7 @@ def _error_message(response):
         return ""
 
 
-def asks_to_sign_in(message):
+def _asks_to_sign_in(message):
     return "log in" in message.lower() or "login" in message.lower()
 
 
@@ -288,7 +288,7 @@ async def site_request(method, path, params=None, data=None, only_200=False, tim
     if not isinstance(body, dict):
         raise BuxferError(f"Buxfer {path} gave an unexpected answer")
     msg = str(body.get("mesg") or "").strip()
-    if r.status_code >= 500 and asks_to_sign_in(msg):  # callers would take these words for an expired session
+    if r.status_code >= 500 and _asks_to_sign_in(msg):  # callers would take these words for an expired session
         raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for {path})", says=msg)
     return body
 
@@ -302,11 +302,7 @@ async def get_form(path, params=None):
 async def get_form_page(path, params=None):
     """As get_form, plus the dialog's HTML (for its dropdowns' choices)."""
     body = await site_request("GET", path, params)
-    if body.get("status") != "OK":
-        msg = str(body.get("mesg") or "").strip()
-        if asks_to_sign_in(msg):
-            raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise BuxferError(f"Buxfer {path} returned an error", says=msg)
+    check_page(body, f"Buxfer {path} returned an error")
     action, fields = forms.parse_form(body.get("html"))
     if not action or not body.get("authToken"):
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
@@ -336,9 +332,7 @@ async def post_write(action, token, fields, **options):
 async def post_form(action, token, fields):
     """POST a website form. Returns Buxfer's message; raises BuxferError when it refuses, UnsureError when
     it may have been saved."""
-    body = await post_write(action, token, fields)
-    if body.get("status") != "OK":
-        raise BuxferError("Buxfer refused the change", says=body.get("mesg"))
+    body = await post_form_body(action, token, fields)
     return str(body.get("mesg") or "")
 
 
@@ -377,9 +371,15 @@ def parse_day(text):
     return None
 
 
+def page_error(body, text):
+    """The error for a page that isn't the one asked for: SessionError when Buxfer asks to log in, else ours, with text."""
+    msg = str(body.get("mesg") or "").strip()
+    if _asks_to_sign_in(msg):
+        return SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
+    return BuxferError(text, says=msg)
+
+
 def check_page(body, text):
+    """Raise unless Buxfer answered a page's request with OK."""
     if body.get("status") != "OK":
-        msg = str(body.get("mesg") or "").strip()
-        if asks_to_sign_in(msg):
-            raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise BuxferError(text, says=msg)
+        raise page_error(body, text)

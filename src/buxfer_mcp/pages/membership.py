@@ -105,11 +105,8 @@ async def fetch_membership():
     for label, value in p.fields:
         fields.setdefault(label.lower(), value)
     if not fields.get("plan"):
-        msg = str(body.get("mesg") or "").strip()
-        if apix.asks_to_sign_in(msg):
-            raise apix.SessionError("Buxfer refused the website session. " + apix.SIGN_IN_MESSAGE)
-        raise apix.BuxferError("Buxfer's Membership page has no plan. The session may have expired, or the website may have "
-                          "changed", says=msg)
+        raise apix.page_error(body, "Buxfer's Membership page has no plan. The session may have expired, or the website may "
+                                    "have changed")
     changed = apix.BuxferError("Buxfer's list of membership payments isn't as expected; the website may have changed")
     if not p.has_table:
         if "/membership/invoice" in html:
