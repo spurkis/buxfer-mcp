@@ -123,13 +123,6 @@ def test_far_ahead_dates_are_flagged():
     assert "more than 30 days ahead" in writes.date_note((today + datetime.timedelta(days=31)).isoformat())
 
 
-def test_public_api_fallback_checks_dates_too():
-    request = AsyncMock()
-    with patch.object(credentials, "get_token", return_value="t"), patch.object(public_api, "make_buxfer_request", request):
-        text, is_error = call("save_transaction", {"description": "x", "amount": "5", "account_id": "11", "date": "1970-01-01"})
-    assert is_error and "1980 to 2999" in text and not request.called
-
-
 # --- saving ---
 
 FORM = {f: "" for f in tools.transactions.FORM_FIELDS}
@@ -182,14 +175,6 @@ def test_audit_values_are_opt_in(log, monkeypatch):
 def test_audit_marks_a_write_that_reads_back_differently(log):
     _, is_error = call("save_transaction", {"transaction_id": "7", "description": "New"}, edit_patches(txn(7), []))
     assert log()[0]["result"] == "check" and not is_error  # an error would invite a second save
-
-
-def test_audit_logs_the_public_api_fallback(log):
-    answer = {"response": {"id": 5, "description": "x", "amount": 5}}
-    with patch.object(credentials, "get_token", return_value="t"), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=answer)):
-        call("save_transaction", {"transaction_id": "5", "description": "x"})
-    assert log()[0]["source"] == "public API" and log()[0]["ids"] == ["5"]
 
 
 def test_audit_skips_reads_and_refused_writes(log, monkeypatch):

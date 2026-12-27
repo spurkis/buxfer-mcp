@@ -1,16 +1,16 @@
 """BUXFER_ALLOW_DELETE and BUXFER_ALLOW_RECONCILE, and how rules follow the account limit."""
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, public_api, tools, write_policy
+from buxfer_mcp import apix, tools, write_policy
 
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
 import test_website_tags_rules as rules
 import test_website_upload as upload
 from test_hardening import call as call_server
-from test_website_writes import FakeSite, call as save, run, web_txn
+from test_website_writes import FakeSite, call as save, web_txn
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -145,15 +145,6 @@ def test_bulk_edit_may_not_reconcile(setting, ids):
     assert site.posts == [] and asked == []
     assert site.call(tools.bulk.edit_transactions, "8", status="reconciled", memo="m").startswith("✅")
     assert site.call(tools.bulk.edit_transactions, ids, memo="m", ctx=ctx).startswith("✅")
-
-
-@pytest.mark.parametrize("status", [" reconciled", "2", "reconciled "])
-def test_the_public_api_gets_no_unknown_status(status):
-    with patch.object(credentials, "get_session", return_value=""), \
-         patch.object(credentials, "get_token", return_value="t"), \
-         patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")) as post:
-        out = run(tools.transactions.save_transaction(description="d", amount="1", account_id="11", status=status))
-    assert not post.called and "status must be" in out
 
 
 MENU = [("0", "Cleared"), ("1", "Pending"), ("2", "Reconciled")]

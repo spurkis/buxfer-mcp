@@ -65,7 +65,7 @@ class Site:
 
     async def fetch_transaction(self, tid):
         if tid in self.splits or tid not in self.txns:
-            raise ValueError("Buxfer /apix/transaction returned an error")
+            raise apix.RefusedError("Buxfer /apix/transaction returned an error (HTTP 200)")
         return dict(self.txns[tid])  # a copy, so a later change does not alter what was read before
 
     async def fetch_items(self, path, params=None):

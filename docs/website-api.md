@@ -9,7 +9,7 @@ Observed from 2026-12-17 on, from Buxfer's own web app while signed in: reads fi
 | Base | `https://www.buxfer.com/api/<command>` | `https://www.buxfer.com/apix/<resource>` |
 | Docs | [buxfer.com/help/api](https://www.buxfer.com/help/api) | none |
 | Auth | `token` query parameter from `POST /api/login` | browser session cookie from `POST /apix/session` |
-| Used by | the MCP server's fallback, without a website session | the MCP server; Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
+| Used by | the MCP server's fallback for reads, without a website session | the MCP server; Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
 | Memo, currency, splits, attachments, rules | no | yes |
 
 ## Sign-in
@@ -93,7 +93,7 @@ Both are the transaction list's check boxes and action buttons, and both post to
 - Names: at most 100 characters (the part under the parent; "Tag name can not be longer than 100 characters"). A comma or a double quote is refused with a clear message. Other ASCII punctuation, including `\`, is accepted.
 - **A slash is accepted inside a name**: `A/B` or even `A / B` becomes one tag, not a nested pair, although `tagNames` on a transaction reads ` / ` as nesting. A write tool should refuse `/` in a name.
 - **Emoji cut the name**: the name is stored only up to the first 4-byte character (emoji), so everything after it is lost; accented and CJK characters are kept. A write tool should refuse such characters rather than let the name be cut.
-- Edit: `GET /tag/edit?id=` returns a form with `id`, `newName` (the part under the parent) and `parentTagName`; `POST /w/tag/edit?__mode=async` renames it. Changing `parentTagName` moves it (sent, not yet checked).
+- Edit: `GET /tag/edit?id=` returns a form with `id`, `newName` (the part under the parent) and `parentTagName`; `POST /w/tag/edit?__mode=async` renames it. Changing `parentTagName` moves it (sent, not yet checked). The tags under a renamed tag get the new name in their full names and keep their ids, and transactions show it (seen 2026-12-27).
 - Delete: `GET /tag/delete?id=` (confirm), then `POST /w/tag/delete?__mode=async` with `id`. Buxfer warns that this also removes the tag from its transactions and **deletes the tag's budgets**. **A tag under another one is replaced by that one** on its transactions, transfers, split transactions and their pieces; a repeating transaction just loses it (seen 2026-12-26; what happens to rules wasn't tried).
 - Both replies are a whole page, not a status; read `/apix/tags` afterwards to check.
 

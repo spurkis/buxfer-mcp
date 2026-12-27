@@ -1,12 +1,12 @@
 """Tags: list_tags, save_tag and delete_tags."""
 from mcp.server.mcpserver import Context
 
-from .. import apix, audit, credentials, inputs, listing, public_api, write_policy, writes
+from .. import apix, audit, inputs, listing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, failure, ident, name_of, quote
+from ..formatting import Problem, answer, ident, name_of, quote
 from ..inputs import joined
-from ..website import website_or_public, with_note, with_source
-from ..writes import DELETE_MAX, SIDES, confirm_items, side_ids, split_refs
+from ..website import website_or_public, with_note
+from ..writes import DELETE_MAX, SIDES, side_ids, split_refs
 
 def format_tag(tag):
     text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
@@ -19,8 +19,11 @@ def tag_line(tag):
     return f"• {name_of(tag)} (ID {ident(tag.get('id'))})"
 
 @tool(name="list_tags", title="List tags", annotations=READ_ONLY)
-async def list_tags(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's transaction tags with their IDs and parent tags. search keeps tags whose full name contains the text, case-insensitive. A long list is cut: the answer then gives the start to ask for next."""
+async def list_tags(
+        search: inputs.about(str, "Text in the full name, in any case") = "",
+        start: inputs.Start = 1,
+) -> str:
+    """Get Buxfer's transaction tags with their IDs and parent tags."""
     logger.info("Fetching tags list")
     if start < 1:
         return listing.BAD_START
@@ -45,6 +48,8 @@ def tag_path(name):
     for p in parts:
         if "," in p or '"' in p:
             raise Problem(f"Tag names can't hold a comma or a double quote: {p!r}")
+        if any(ord(c) > 0xFFFF for c in p):
+            raise Problem(f"Tag names can't hold emoji or other 4-byte characters, as Buxfer cuts the name there: {quote(p)}")
         if len(p) > TAG_PART_MAX:
             raise Problem(f"Each part of a tag name is at most {TAG_PART_MAX} characters: {p[:20]!r}...")
     return " / ".join(parts)
@@ -71,6 +76,32 @@ def find_tag(by_name, tags, ref):
         raise Problem(f"No tag named {quote(ref)} (see list_tags; give the full name)")
     return t
 
+def tags_under(tag, tags):
+    """Every tag under this one, at any depth, by full name or by parent id."""
+    start = f"{tag.get('name')} / ".lower()
+    under, ids, more = [], {str(tag.get("id"))}, True
+    while more:
+        more = [t for t in tags if str(t.get("id")) not in ids
+                and (str(t.get("name")).lower().startswith(start) or str(t.get("parentId")) in ids)]
+        ids |= {str(t.get("id")) for t in more}
+        under += more
+    return under
+
+def check_tags_under(old, new, under):
+    """Before a rename, which gives the tags under this one a new full name too: with tags limited, each must be allowed
+    as it is and as it would be."""
+    if write_policy.allowed_tags() is None or not under:
+        return
+    start = f"{old} / "
+    names = [str(t.get("name")) for t in under]
+    if any(not n.lower().startswith(start.lower()) for n in names):
+        raise apix.BuxferError("Buxfer's list of tags doesn't agree on which are under this one; nothing was changed")
+    try:
+        write_policy.check_tags([*names, *(f"{new} / {n[len(start):]}" for n in names)])
+    except write_policy.PolicyError as e:
+        raise write_policy.PolicyError(f"Renaming a tag renames the tags under it too, and nothing was changed. {e}",
+                                       e.rows) from None
+
 async def website_save_tag(name, tag_id, new_name):
     by_name, tags = await tags_by_name()
     if tag_id or new_name:
@@ -78,6 +109,8 @@ async def website_save_tag(name, tag_id, new_name):
         old = tag.get("name")
         new = tag_path(new_name or name if tag_id else new_name)
         write_policy.check_tags([old, new])
+        under = tags_under(tag, tags)
+        check_tags_under(old, new, under)
         if new.lower() == str(old).lower():
             return answer("ℹ️ The tag already has that name; nothing changed.", [tag_line(tag)])
         if new.lower() in by_name:
@@ -85,6 +118,11 @@ async def website_save_tag(name, tag_id, new_name):
         parent, last = split_tag(new)
         if parent and parent.lower() not in by_name:
             raise Problem(f"No parent tag named {quote(parent)}: create it first")
+        try:
+            await writes.check_tag_budgets([tag, *under], writes.RENAMES_BUDGET)
+            await check_tag_uses([tag, *under])
+        except Problem as e:
+            raise apix.BuxferError(f"Nothing was changed: the check of where the tag is used failed. {e}", rows=e.rows) from None
         token, action, fields = await apix.get_form("/tag/edit", {"id": tag.get("id")})
         if str(fields.get("id")) != str(tag.get("id")):
             raise apix.BuxferError("Buxfer's edit form is for a different tag; nothing was changed")
@@ -99,7 +137,7 @@ async def website_save_tag(name, tag_id, new_name):
             return writes.unchecked(e, f"Look for tag {ident(tag.get('id'))} with list_tags first.")
         audit.done(after={str(got.get("id")): got.get("name")})
         return answer("✅ Renamed the tag. Its transactions, rules and budgets follow it.",
-                      [f"Was: {quote(old)}", f"Now: {name_of(got)} (ID {ident(got.get('id'))})"])
+                      [f"Was: {quote(old)}", f"Now: {name_of(got)} (ID {ident(got.get('id'))})"], not_checked())
     path = tag_path(name)
     write_policy.check_tags([path])
     if path.lower() in by_name:
@@ -122,28 +160,22 @@ async def website_save_tag(name, tag_id, new_name):
     return answer("✅ Created the tag.", [tag_line(got)])
 
 @tool(name="save_tag", title="Add or rename a tag", annotations=WRITE)
-async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
-    """Create a Buxfer tag, or rename or move one. To create: name is the full new name, e.g. 'Home / Garden' (the parent must exist). To rename or move: give the tag (tag_id, or its full name as name) and new_name, its full new name; its transactions, rules and budgets keep it. A comma, a double quote or an empty part is refused, and ' / ' always means nesting. Only works when the server's config allows writes to the tag (BUXFER_WRITE_TAGS); needs the Buxfer website session (sign_in)."""
+async def save_tag(
+        name: inputs.about(str, "Full name: of the new tag, or of the one to rename") = "",
+        tag_id: inputs.about(str, "The tag to rename, instead of name") = "",
+        new_name: inputs.about(str, "The full new name, to rename or move") = "",
+) -> str:
+    """Create a Buxfer tag, or rename or move one. With new_name it renames or moves the tag given by tag_id or name: its transactions, rules and budgets keep it, and the tags under it move with it. Without, it creates name. ' / ' in a name always means nesting, e.g. 'Home / Garden', and the parent must exist."""
     logger.info("Saving a tag")
-    try:
-        if not (name or tag_id):
-            return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_save_tag(name, tag_id, new_name), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error saving a tag: {e}")
-        return failure(e)
+    if not (name or tag_id):
+        return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
+    return await writes.save(lambda: website_save_tag(name, tag_id, new_name), "saving a tag")
 
 USES_MAX = 500  # a tag's transactions are read 10 to 50 at a time
 
 async def check_tag_uses(tags):
-    """Before tags are deleted, which takes them off everything: with accounts limited, the transactions and repeating
-    transactions that have them must all be in allowed accounts. Any doubt refuses, as a delete can't be undone.
+    """Before tags are deleted or renamed, which changes everything that has them: with accounts limited,
+    the transactions and repeating transactions that have them must all be in allowed accounts. Any doubt refuses.
     Buxfer's lists leave out future-dated transactions, and split ones whose tag is on the whole and not on a piece, so
     those aren't checked."""
     if write_policy.all_accounts_allowed():
@@ -158,7 +190,7 @@ async def check_tag_uses(tags):
         if not all(allowed(accounts) for accounts, ids in repeats if str(tag.get("id")) in ids):
             raise uses_refused("a repeating transaction", tag)
         for t in await tagged_transactions(tag):
-            if not allowed({str(i) for i in writes.txn_accounts(t)}):
+            if not (writes.accounts_known(t) and allowed(writes.txn_accounts(t))):
                 raise uses_refused("a transaction", tag)
 
 def check_parent_tags(found, tags):
@@ -192,7 +224,7 @@ def what_happens(tags):
     return "Their transactions lose them, or get the tag above instead where there is one"
 
 def not_checked():
-    """What check_tag_uses can't see, for the person who approves the delete."""
+    """What check_tag_uses can't see, for the person."""
     return "" if write_policy.all_accounts_allowed() else (
         "Not checked against BUXFER_WRITE_ACCOUNTS, as Buxfer doesn't list them: transactions with a future date, and "
         "split ones that had the tag before the split.")
@@ -218,17 +250,18 @@ async def tagged_transactions(tag):
         start += len(page)  # the first page has 10, a later one up to 50
     if total > USES_MAX:
         raise Problem(f"This tag is on more than {USES_MAX} transactions, too many to check against "
-                      "BUXFER_WRITE_ACCOUNTS. The person can delete it in Buxfer.", [tag_line(tag)])
+                      "BUXFER_WRITE_ACCOUNTS. The person can do this in Buxfer.", [tag_line(tag)])
     if len({t.get("id") for t in found if not t.get("isForecastTransaction")}) != total:
         raise apix.BuxferError("Buxfer's pages don't agree on how many transactions have this tag.", rows=[tag_line(tag)])
     return found
 
 def uses_refused(what, tag):
     return write_policy.PolicyError(
-        f"Deleting a tag changes everything that has it. This one is on {what} outside the accounts that "
+        f"Deleting or renaming a tag changes everything that has it, and a rename the tags under it too. The tag named below is on {what} outside the accounts that "
         f"BUXFER_WRITE_ACCOUNTS allows ({write_policy.HOW_TO}). Nothing was changed.", [tag_line(tag)])
 
-async def website_delete_tags(refs, ctx):
+async def check_deletable(refs):
+    """The tags with these ids or names, read and checked."""
     write_policy.check_delete("tags")
     by_name, tags = await tags_by_name()
     found = [find_tag(by_name, tags, r) for r in refs]
@@ -243,12 +276,17 @@ async def website_delete_tags(refs, ctx):
         await check_tag_uses(found)
     except Problem as e:
         raise apix.BuxferError(f"Nothing was deleted: the check of where the tags are used failed. {e}", rows=e.rows) from None
+    return found
+
+def delete_question(tags):
+    return f"Delete these {len(tags)} Buxfer tags? {what_happens(tags)}, and their budgets are deleted. {not_checked()}".rstrip()
+
+async def website_delete_tags(refs, ctx):
+    found, note, stop = await writes.confirmed(ctx, lambda: check_deletable(refs), tag_line, delete_question, "deleted")
+    if stop:
+        return stop
     lines = [tag_line(t) for t in found]
-    note = ""
-    if len(found) > 1:
-        go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? {what_happens(found)}, and their budgets are deleted. {not_checked()}".rstrip(), lines)
-        if not go:
-            return "🛑 Not confirmed, so nothing was deleted."
+    ids = {str(t.get("id")) for t in found}
     # children before parents
     found.sort(key=lambda t: -str(t.get("name", "")).count(" / "))
     deleted = []
@@ -276,22 +314,15 @@ async def website_delete_tags(refs, ctx):
     return note + answer(done, lines, not_checked())
 
 @tool(name="delete_tags", title="Delete tags", annotations=WRITE)
-async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead, which BUXFER_WRITE_TAGS must allow too. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
+async def delete_tags(
+        tags: inputs.about(inputs.Names, "Up to 50 ids or full names"),
+        ctx: Context = None,
+) -> str:
+    """Delete Buxfer tags. Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead. A tag with tags under it is refused unless they're deleted in the same call. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting tags")
-    try:
-        refs = split_refs(joined(tags))
-        if not refs:
-            return "❌ Error: Give at least one tag"
-        if len(refs) > DELETE_MAX:
-            return f"❌ Error: At most {DELETE_MAX} tags per call"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_delete_tags(refs, ctx), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error deleting tags: {e}")
-        return failure(e)
+    refs = split_refs(joined(tags))
+    if not refs:
+        return "❌ Error: Give at least one tag"
+    if len(refs) > DELETE_MAX:
+        return f"❌ Error: At most {DELETE_MAX} tags per call"
+    return await writes.save(lambda: website_delete_tags(refs, ctx), "deleting tags")

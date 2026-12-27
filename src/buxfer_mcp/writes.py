@@ -1,22 +1,67 @@
 """Checks and helpers shared by the write tools: amounts, dates, tags, the write
 policy, reading a write back, ids and confirmation dialogs."""
 import asyncio
+import contextvars
 import datetime
 import os
 
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, audit, public_api, write_policy
+from . import apix, audit, write_policy
 from .app import logger
-from .formatting import Problem, answer, explain_sent, quote, quote_memo, word
+from .formatting import Problem, answer, explain_sent, ident, quote, quote_memo, word
+from .website import signed_in
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
 MEMO_MAX = 1000
 
-# One save at a time: two at once could each find the other's new transaction or repeat
+# One save at a time, from its first read to its last. Buxfer's forms post every field, so of two saves at once the
+# second would put back what the first changed; and each could find the other's new transaction, repeat or rule.
 SAVING = asyncio.Lock()
+MAX_QUEUE = 60  # seconds a save waits behind others. An app may stop waiting and send it again, so it mustn't run much later
+
+class Turn:
+    """One tool call's hold on SAVING. It can let go while a person answers a dialog, and take it again."""
+    last = None  # the call that took it last
+
+    def __init__(self):
+        self.lock = None
+
+    async def take(self):
+        """Wait for the lock. Returns whether another call has had it since this one did. Raises
+        Problem when that takes too long."""
+        lock = SAVING
+        try:
+            async with asyncio.timeout(MAX_QUEUE):
+                await lock.acquire()
+        except TimeoutError:
+            raise Problem("Another change to Buxfer is still running, so this one wasn't started and nothing was saved. "
+                          "Wait a minute before trying again") from None
+        self.lock, others, Turn.last = lock, Turn.last is not self, self
+        return others
+
+    def let_go(self):
+        lock, self.lock = self.lock, None
+        if lock:  # not when the call was cancelled while it waited: another one has the lock then
+            lock.release()
+
+_turn = contextvars.ContextVar("buxfer_saving_turn", default=None)
+
+async def save(work, doing, nothing=""):
+    """Run a tool's write: signed in, one at a time, and with what goes wrong turned into an answer (website.signed_in).
+    Every write tool goes through here. work reads, checks and writes; the lock isn't re-entrant, so it can't call save."""
+    async def alone():
+        turn = Turn()
+        await turn.take()
+        token = _turn.set(turn)
+        try:
+            return await work()
+        finally:
+            _turn.reset(token)
+            turn.let_go()
+    return await signed_in(alone, doing, nothing)
 
 def web_date(iso):
     """YYYY-MM-DD -> the form's '15 Jun 2025'; ValueError outside 1980-2999 (Buxfer drops or refuses those)."""
@@ -61,21 +106,31 @@ async def check_tags(tags):
         raise Problem(f"No tag named {', '.join(quote(m) for m in missing)} (see list_tags; give full names such as 'Parent / Child')")
     return ",".join(known[n.lower()] for n in names)
 
-async def check_policy(ids, public=False, kind="transactions"):
+async def check_policy(ids, kind="transactions"):
     """write_policy.check with account names looked up, when the policy names accounts."""
     names = {}
     if write_policy.needs_names():
-        if public:
-            result = await public_api.make_buxfer_request("GET", "accounts")
-            items = (result.get("response") or {}).get("accounts") or []
-        else:
-            items = await apix.fetch_items("accounts")
-        names = {str(i.get("id")): i.get("name") for i in items}
+        names = {str(i.get("id")): i.get("name") for i in await apix.fetch_items("accounts")}
     write_policy.check({str(i): names.get(str(i)) for i in ids}, kind)
 
-async def check_tag_budgets(tags):
-    """Before tags are deleted, which deletes their budgets too: with accounts limited, every budget entry must name an
-    allowed account, or the account limit could be got around by deleting the tag."""
+async def check_transactions(found, new_accounts=()):
+    """The account limit for transactions that are in Buxfer, as they are now. new_accounts: ids a change would put them
+    in. With accounts limited, each one's own accounts must be readable: one that can't be checked is refused."""
+    write_policy.check_on("transactions")
+    unread = [] if write_policy.all_accounts_allowed() else [t for t in found if not accounts_known(t)]
+    if unread:
+        raise write_policy.PolicyError(
+            "Buxfer doesn't say which account this is in, so it can't be checked against BUXFER_WRITE_ACCOUNTS "
+            f"({write_policy.HOW_TO}). Nothing was changed.",
+            [f"Transaction {ident(t.get('id'))}: {quote(t.get('description'))}" for t in unread])
+    await check_policy(set(new_accounts).union(*map(txn_accounts, found)))
+
+DELETES_BUDGET = "Deleting a tag deletes its budget too"
+RENAMES_BUDGET = "Renaming a tag renames it on its budget too"
+
+async def check_tag_budgets(tags, why=DELETES_BUDGET):
+    """Before tags are deleted or renamed, which reaches their budgets too: with accounts limited, every budget entry must
+    name an allowed account."""
     if write_policy.all_accounts_allowed():
         return
     listed = {str(b.get("id")) for b in (await apix.fetch_budgets())[0]}
@@ -85,33 +140,41 @@ async def check_tag_budgets(tags):
         entries = await apix.fetch_budget_entries(tag.get("id"))
         if entries is None:  # a general error, so two more signs must agree that there's no budget
             if str(tag.get("id")) in listed or not await apix.offers_new_budget(tag.get("name")):
-                raise Problem("Deleting a tag deletes its budget too, and Buxfer's pages don't agree on whether this tag "
-                              "has one.", row)
+                raise Problem(f"{why}, and Buxfer's pages don't agree on whether this tag has one.", row)
             continue
         for entry in entries:
             account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
             if account == "0":
                 raise write_policy.PolicyError(
-                    "Deleting a tag deletes its budget too. This tag's budget names no account, so it's for all accounts, "
+                    f"{why}. This tag's budget names no account, so it's for all accounts, "
                     f"and BUXFER_WRITE_ACCOUNTS allows only some ({write_policy.HOW_TO}). Nothing was changed.", row)
             try:
                 write_policy.check({account: names.get(account)}, "tags")
             except write_policy.PolicyError as e:
-                raise write_policy.PolicyError(f"Deleting a tag deletes its budget too, and nothing was changed. {e}",
+                raise write_policy.PolicyError(f"{why}, and nothing was changed. {e}",
                                                [*row, *e.rows]) from None
 
 SIDES = ("account", "fromAccount", "toAccount")
 
 def side_ids(r, side):
-    """The account ids a repeat has on one side, from the account itself and the id beside it."""
+    """The account ids a repeat or transaction has on one side, from the account itself and the id beside it."""
     account = r.get(side)
     found = (account.get("id") if isinstance(account, dict) else None, r.get(f"{side}Id"))
     return {str(i) for i in found if i not in (None, "", 0, "0")}
 
 def txn_accounts(t):
     """Account ids a website transaction touches."""
-    ids = {(t.get(k) or {}).get("id") for k in ("account", "fromAccount", "toAccount")}
-    return {i for i in ids if i}
+    return set().union(*(side_ids(t, side) for side in SIDES))
+
+def accounts_known(t):
+    """Whether a website transaction says which accounts it touches: at least one, and an id for each side it has. The
+    empty side of a transfer may be left out, or be an account of id 0 without a name or named "None"."""
+    def unread(side):
+        account = t.get(side)
+        empty = not account or (isinstance(account, dict) and str(account.get("id")) == "0"
+                                and account.get("name") in (None, "", "None"))
+        return not empty and not side_ids(t, side)
+    return bool(txn_accounts(t)) and not any(map(unread, SIDES))
 
 # quote() can make two different texts look the same
 HIDDEN_DIFFERENCE = "they differ only in line breaks, tabs, invisible characters or a part that was cut off"
@@ -166,6 +229,15 @@ async def read_url(transaction_id):
 DELETE_MAX = BULK_MAX = 50     # per call
 FIND_WAITS = (0, 1, 2, 4)  # seconds before each look for a new transaction: Buxfer's keyword search lags about 1 s
 
+def ids_of(text, most):
+    """parse_ids for a call that takes 1 to most ids."""
+    ids = parse_ids(text)
+    if not ids or most == 1 and len(ids) > 1:
+        raise Problem("Give one transaction id" if most == 1 else "Give at least one transaction id")
+    if len(ids) > most:
+        raise Problem(f"At most {most} transactions per call")
+    return ids
+
 def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]
     bad = [i for i in ids if not i.isdigit()]
@@ -189,8 +261,8 @@ def max_without_dialog():
     return int(raw)
 
 async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
-    """Ask the person in the app's own dialog (MCP elicitation) before a bulk write. Returns (go_ahead, note).
-    Without a dialog the app's tool approval is the only yes, so a larger bulk write is refused."""
+    """Ask the person in the app's own dialog (MCP elicitation) before a bulk write. Returns (go_ahead, note, others):
+    others is whether another save ran meanwhile, as they don't wait for the person. Without a dialog the app's tool approval is the only yes, so a larger bulk write is refused."""
     session = ctx.request_context.session if ctx else None
     if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
         most = max_without_dialog()
@@ -200,9 +272,37 @@ async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
                           f"and this has {len(lines)}. Nothing was changed. Make several smaller calls, so the "
                           "person can approve each one (limit: BUXFER_BULK_MAX_WITHOUT_DIALOG).")
         return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
-                      "its tool approval alone.\n\n")
+                      "its tool approval alone.\n\n"), False
+    turn = _turn.get()
+    if turn:
+        turn.let_go()
     result = await ctx.elicit(heading + "\n" + "\n".join(lines), schema)
-    return result.action == "accept" and result.data.confirm, ""
+    go = result.action == "accept" and result.data.confirm
+    others = await turn.take() if go and turn else False
+    return go, "", others
+
+async def confirmed(ctx, read, line, question, done, schema=ConfirmGo):
+    """Read and check the records of a bulk write and, when there are several, ask the person: (records, note, stop).
+    When stop isn't empty, nothing may be written, and it's the tool's answer.
+    read: coroutine function giving the records, checked, or the answer that refuses them. It runs again when another
+    save ran during the dialog. line and question: a record's line, and the question about all of them. done: 'deleted'."""
+    found = await read()
+    if isinstance(found, str):
+        return [], "", found
+    if len(found) < 2:
+        return found, "", ""
+    asked = question(found), [line(r) for r in found]
+    go, note, others = await confirm_items(ctx, *asked, schema)
+    if not go:
+        return [], "", f"🛑 Not confirmed, so nothing was {done}."
+    if others:
+        found = await read()
+        if isinstance(found, str):
+            return [], "", found
+        if (question(found), [line(r) for r in found]) != asked:
+            raise Problem("Another save changed some of these while the person was being asked, so they aren't as shown "
+                          f"in the dialog any more. Nothing was {done}. Make the same call again, so the person sees them as they are now")
+    return found, note, ""
 
 def unchecked(error, look, rows=(), *notes):
     """The answer when Buxfer accepted a write but reading it back failed. A warning, not a failure:

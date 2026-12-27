@@ -1,13 +1,13 @@
 """Splits: split_transaction and unsplit_transaction."""
 from pydantic import Field
 
-from .. import apix, audit, credentials, inputs, write_policy, writes
+from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import answer, explain_sent, failure, fmt_amount, ident, name_of, quote
+from ..formatting import Problem, answer, explain_sent, failure, fmt_amount, ident, name_of, quote
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
-from ..website import web_txn, with_source
-from ..writes import check_amount, check_policy, check_tags, parse_ids, txn_accounts
+from ..website import web_txn
+from ..writes import check_amount, check_tags, check_transactions, ids_of, txn_accounts
 
 # === SPLIT: one transaction into pieces, on the website ===
 
@@ -60,21 +60,20 @@ async def get_split_form(tid):
             raise apix.BuxferError(f"Buxfer's split form is missing {f}; nothing was changed")
     return token, action, fields
 
-async def split_accounts(fields):
-    """Accounts of the transaction in a split form. A split transaction can't be read on /apix/transaction,
-    but its pieces can, and they share its account."""
+async def split_records(fields):
+    """The records that say which accounts the transaction in a split form is in. A split transaction can't
+    be read on /apix/transaction, but its pieces can, and they share its account."""
     try:
-        return txn_accounts(await apix.fetch_transaction(str(fields["tid"])))
+        return [await apix.fetch_transaction(str(fields["tid"]))]
     except apix.SessionError:
         raise
-    except ValueError:
-        ids = set()
-        for row in split_rows(fields):
-            if row[4]:
-                ids |= txn_accounts(await apix.fetch_transaction(str(row[4])))
-        if not ids:
+    except ValueError as e:
+        pieces = [await apix.fetch_transaction(str(row[4])) for row in split_rows(fields) if row[4]]
+        if not pieces and not isinstance(e, apix.RefusedError):
+            raise  # it couldn't be read, which says nothing about its account
+        if not any(map(txn_accounts, pieces)):
             raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
-        return ids
+        return pieces
 
 def labelled(label, rows):
     """A label and a line per piece for the block; nothing without pieces."""
@@ -92,7 +91,7 @@ async def website_set_split(tid, pieces):
         return f"❌ Error: Give 2 to {SPLIT_ROWS} pieces"
     token, action, fields = await get_split_form(tid)
     top = str(fields["tid"])
-    await check_policy(await split_accounts(fields))
+    await check_transactions(await split_records(fields))
     before = split_rows(fields)
     if len(pieces) < len(before):  # the pieces left out would be deleted
         write_policy.check_delete()
@@ -170,25 +169,17 @@ async def website_set_split(tid, pieces):
     return answer(f"{head} (website)", lines, note, warning)
 
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
-async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
-    """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (a list of full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
-    logger.info(f"Splitting transaction {transaction_id}")
+async def split_transaction(
+        transaction_id: inputs.about(str, "The transaction, or any piece of a split one"),
+        pieces: inputs.about(list[SplitPiece], "2 to 50"),
+) -> str:
+    """Split one Buxfer transaction into pieces, each a transaction of its own, or replace the pieces it has. They must add up to the transaction's amount exactly, counting expenses as negative. Not for transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. Existing pieces are changed in place and keep their status, but giving fewer pieces than before makes the split again, with new piece ids."""
+    logger.info("Splitting a transaction")
     try:
-        tid = parse_ids(transaction_id)
-        if len(tid) != 1:
-            return "❌ Error: Give one transaction id"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_set_split(tid[0], pieces), "website")
-    except apix.SessionError as e:
-        return failure(e, "🔒")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
+        [tid] = ids_of(transaction_id, 1)
+    except Problem as e:
         return failure(e)
-    except Exception as e:
-        logger.error(f"Error splitting transaction: {e}")
-        return failure(e)
+    return await writes.save(lambda: website_set_split(tid, pieces), "splitting transaction")
 
 async def remove_split(tid):
     token, action, form = await apix.get_form("/split/remove", {"tid": tid})
@@ -203,7 +194,7 @@ async def website_delete_split(tid):
     if not before:
         return "ℹ️ This transaction isn't split, so nothing was changed."
     write_policy.check_delete()  # the pieces are transactions of their own
-    await check_policy(await split_accounts(fields))
+    await check_transactions(await split_records(fields))
     # The transaction comes back with its own tags; what's only on the pieces is lost
     own = {t.strip().lower() for t in fields["tags"].split(",")}
     old_tags = piece_tags(before)
@@ -224,22 +215,11 @@ async def website_delete_split(tid):
                   "⚠️ Buxfer still marks it as split." if after.get("isSplit") else "")
 
 @tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
-async def unsplit_transaction(transaction_id: str) -> str:
-    """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
-    logger.info(f"Removing splits of {transaction_id}")
+async def unsplit_transaction(transaction_id: inputs.about(str, "The split transaction, or any of its pieces")) -> str:
+    """Remove all the pieces of a split Buxfer transaction, so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed."""
+    logger.info("Removing a split")
     try:
-        tid = parse_ids(transaction_id)
-        if len(tid) != 1:
-            return "❌ Error: Give one transaction id"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_delete_split(tid[0]), "website")
-    except apix.SessionError as e:
-        return failure(e, "🔒")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
+        [tid] = ids_of(transaction_id, 1)
+    except Problem as e:
         return failure(e)
-    except Exception as e:
-        logger.error(f"Error removing splits: {e}")
-        return failure(e)
+    return await writes.save(lambda: website_delete_split(tid), "removing splits")

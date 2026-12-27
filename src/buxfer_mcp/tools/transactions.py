@@ -3,13 +3,13 @@ import asyncio
 import calendar
 import datetime
 
-from .. import apix, audit, credentials, inputs, listing, public_api, transfers, write_policy, writes
-from ..app import FAILED, READ_ONLY, WRITE, logger, tool
+from .. import apix, audit, inputs, listing, public_api, transfers, write_policy, writes
+from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, explain, failure, filters_line, ident, quote, word
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
-from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
-from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, diffs_note, parse_ids, readback, snapshot, txn_accounts, web_date
+from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_source
+from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, check_transactions, compare, date_note, diffs_note, parse_ids, readback, snapshot, web_date
 
 # --- transactions ---
 
@@ -163,8 +163,26 @@ WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast")
     "by_account": "is now an argument of the tool count_transactions",
     "details": "is gone: the website's answers always have the memo, currency, split and attachment flags",
     "page": "is now `start`, the first record wanted (each answer gives the next one)"})
-async def list_transactions(account_id: str = "", account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: inputs.Status = "", transaction_type: inputs.ListType = "", untagged: bool = False, keywords: str = "", match_type: inputs.TextMatch = "", amount: inputs.OptionalNumber = None, amount_match: inputs.AmountMatch = "", include_forecast: bool = False, limit: inputs.whole(DEFAULT_LIMIT) = DEFAULT_LIMIT, start: int = 1, raw: bool = False) -> str:
-    """Find Buxfer transactions, one per line. Filters: account_id or account_name; tag_name (full name, e.g. 'Home / Repairs') or untagged=true; start_date and end_date (YYYY-MM-DD) or month (e.g. 'jan 2024'); status (cleared/pending/reconciled); transaction_type (expense/income/transfer/refund/...); keywords, searched in description and memo, with match_type any (default; any word), phrase, exact, starts_with or wildcard (* ends a word; alone it finds nothing); amount with amount_match =, >, >=, < or <= (on the absolute amount). Looks through up to limit transactions (default 50, max 500), fewer when the answer is full; when there may be more, it gives the start to ask for next (begin again at 1 if the answer's source changes). Buxfer's forecast (future repeats within 30 days) is left out unless include_forecast=true. Buxfer leaves saved transactions with a future date out, whatever the dates asked for: only keywords find them. raw=true returns Buxfer's JSON, which keeps a memo's line breaks. To count, use count_transactions. Uses the Buxfer website session (sign_in); without one, falls back to the public API, which has no keyword, amount or forecast options and no memo."""
+async def list_transactions(
+        account_id: str = "",
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        tag_name: inputs.about(str, "Full name, e.g. 'Home / Repairs'") = "",
+        start_date: inputs.about(str, "YYYY-MM-DD") = "",
+        end_date: inputs.about(str, "YYYY-MM-DD") = "",
+        month: inputs.Month = "",
+        status: inputs.Status = "",
+        transaction_type: inputs.ListType = "",
+        untagged: inputs.about(bool, "true: only those without a tag") = False,
+        keywords: inputs.about(str, "Searched in description and memo") = "",
+        match_type: inputs.about(inputs.TextMatch, "For keywords. any (default): any word; wildcard: * ends a word") = "",
+        amount: inputs.about(inputs.OptionalNumber, "Compared without its sign") = None,
+        amount_match: inputs.about(inputs.AmountMatch, "Default =") = "",
+        include_forecast: inputs.about(bool, "true adds Buxfer's forecast: future repeats within 30 days") = False,
+        limit: inputs.about(inputs.whole(DEFAULT_LIMIT), "How many to look through, at most 500; fewer when the answer is full") = DEFAULT_LIMIT,
+        start: inputs.about(int, "The first record wanted. When there may be more, the answer gives the next one; begin again at 1 if the answer's source changes") = 1,
+        raw: inputs.about(bool, "true returns Buxfer's JSON, which keeps a memo's line breaks") = False,
+) -> str:
+    """Find Buxfer transactions, one per line. To count them, use count_transactions. Saved transactions with a future date are left out, whatever the dates asked for: only keywords find them. Without a website session (sign_in) it may answer from the public API, which has no keyword, amount or forecast options and no memo."""
     logger.info("Fetching transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
@@ -192,8 +210,23 @@ async def list_transactions(account_id: str = "", account_name: str = "", tag_na
     return await website_or_public(website, public, start)
 
 @tool(name="count_transactions", title="Count transactions", annotations=READ_ONLY)
-async def count_transactions(account_id: inputs.Names = [], account_name: str = "", tag_name: str = "", start_date: str = "", end_date: str = "", month: str = "", status: inputs.Status = "", transaction_type: inputs.CountType = "", untagged: bool = False, keywords: str = "", match_type: inputs.TextMatch = "", amount: inputs.OptionalNumber = None, amount_match: inputs.AmountMatch = "", by_account: bool = False) -> str:
-    """Count Buxfer transactions by status (pending, cleared, reconciled), e.g. how many need reconciling. Takes the filters of list_transactions, in the same form, except that account_id is a list and may hold several ids, and transaction_type only expense, income, transfer or refund. by_account=true adds a row per account; it is slower, with up to three more requests for each account. The forecast isn't counted. Needs the Buxfer website session (sign_in)."""
+async def count_transactions(
+        account_id: inputs.about(inputs.Names, "One or more ids") = [],
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        tag_name: inputs.about(str, "Full name, e.g. 'Home / Repairs'") = "",
+        start_date: inputs.about(str, "YYYY-MM-DD") = "",
+        end_date: inputs.about(str, "YYYY-MM-DD") = "",
+        month: inputs.Month = "",
+        status: inputs.Status = "",
+        transaction_type: inputs.CountType = "",
+        untagged: inputs.about(bool, "true: only those without a tag") = False,
+        keywords: inputs.about(str, "Searched in description and memo") = "",
+        match_type: inputs.about(inputs.TextMatch, "For keywords. any (default): any word; wildcard: * ends a word") = "",
+        amount: inputs.about(inputs.OptionalNumber, "Compared without its sign") = None,
+        amount_match: inputs.about(inputs.AmountMatch, "Default =") = "",
+        by_account: inputs.about(bool, "true adds a row per account; slower, with up to three more requests for each") = False,
+) -> str:
+    """Count Buxfer transactions by status (pending, cleared, reconciled), e.g. how many need reconciling. Takes the filters of list_transactions. Buxfer's forecast isn't counted, nor are saved transactions with a future date, unless keywords find them."""
     logger.info("Counting transactions")
     f = dict(account_id=joined(account_id), account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
@@ -206,10 +239,9 @@ async def count_transactions(account_id: inputs.Names = [], account_name: str = 
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
-        logger.error(f"Error counting transactions: {type(e).__name__}")
         return failure(e)
 
-# === WRITES: transactions on the website, public API as the fallback ===
+# === WRITES: transactions, on the website only ===
 
 # Fields the add/edit form must carry, or the write stops (fail closed: the website may have changed).
 FORM_FIELDS = ("transType", "description", "amount", "accountId", "fromAccountId", "toAccountId",
@@ -284,7 +316,7 @@ async def website_set_transaction(a, not_duplicates=()):
             return ("❌ Error: account_id doesn't say which side of the transfer it is, so nothing was changed: use "
                     "from_account_id or to_account_id. The side you don't pass stays as it is")
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
-        await check_policy(txn_accounts(before) | new_accounts)
+        await check_transactions([before], new_accounts)
         if wanted.get("status") == "reconciled":
             write_policy.check_reconcile([before.get("status")])
         if not wanted and not new_accounts:
@@ -382,7 +414,7 @@ async def website_set_transaction(a, not_duplicates=()):
         raise apix.BuxferError(f"{e} {look}", e.rows) from None
     try:
         return await read_saved(tid, wanted, accounts, *((before,) if tid else (None, query, existing, queries))) + copies_note
-    except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
+    except Exception as e:  # whatever went wrong, it's saved: never a failure
         return writes.unchecked(e, look) + date_note(wanted.get("date")) + copies_note
 
 def how_to_find(query, description, queries):
@@ -467,61 +499,33 @@ async def read_saved(tid, wanted, accounts, before, query=None, existing=(), que
     return answer(heading, rows, diffs_note(diffs), left_out, date_note(wanted.get("date")))
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
-async def save_transaction(transaction_id: str = "", description: str = "", amount: inputs.OptionalNumber = None, account_id: str = "", account_name: str = "", date: str = "", tags: inputs.Names = [], transaction_type: inputs.SaveType = "", status: inputs.Status = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "", not_duplicates: inputs.Names = []) -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is, and account_id isn't accepted. Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one. not_duplicates (a list of their ids) is only for different transfers, and works for a new transfer; on a change, Buxfer itself can leave the account out. The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
+async def save_transaction(
+        transaction_id: inputs.about(str, "The one to change, from list_transactions") = "",
+        description: str = "",
+        amount: inputs.about(inputs.OptionalNumber, "More than 0; the type sets the direction") = None,
+        account_id: inputs.about(str, "From list_accounts. Not for changing a transfer") = "",
+        account_name: inputs.about(str, "Instead of account_id, for a new transaction only") = "",
+        date: inputs.about(str, "YYYY-MM-DD; a new one's default is today") = "",
+        tags: inputs.about(inputs.Names, "Full names of existing tags, e.g. ['Home / Repairs']. They replace the transaction's tags; an empty list changes nothing") = [],
+        transaction_type: inputs.about(inputs.SaveType, "A new one's default is expense") = "",
+        status: inputs.about(inputs.Status, "A new one's default is cleared") = "",
+        memo: inputs.about(str, "Notes, up to 1,000 characters") = "",
+        url: str = "",
+        from_account_id: inputs.about(str, "For a transfer. On a change, a side you leave out stays as it is") = "",
+        to_account_id: inputs.about(str, "For a transfer, like from_account_id") = "",
+        not_duplicates: inputs.about(inputs.Names, "Ids of the likely copies the answer listed, only when they are different transfers. Works for a new transfer; on a change, Buxfer itself can leave the account out") = [],
+) -> str:
+    """Create a Buxfer transaction or, with transaction_id, change only the fields you pass. To create: description, amount and an account are required (for a transfer, from_account_id and/or to_account_id).
+
+    Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one.
+
+    The answer shows the transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked."""
     logger.info("Saving a transaction")
     amount, tags = number_text(amount), joined(tags)
     account_id, from_account_id, to_account_id = account_id.strip(), from_account_id.strip(), to_account_id.strip()
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
              status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
-    try:
-        if credentials.get_session():
-            try:
-                async with writes.SAVING:
-                    return with_source(await website_set_transaction(a, parse_ids(joined(not_duplicates))), "website")
-            except apix.SessionError as e:
-                if not credentials.get_token():
-                    return failure(e, "🔒")
-                note = FALLBACK_NOTE
-        elif credentials.get_token():
-            note = ""
-        else:
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        # Public API fallback: fewer fields
-        if status and status.lower() not in STATUS_CODES:  # or " reconciled" would get past the next check
-            return "❌ Error: status must be cleared, pending or reconciled"
-        if memo or url or status.lower() == "reconciled":
-            return f"🔒 memo, url and reconciled status need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
-        if date:
-            web_date(date)
-        accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
-        if transaction_id:
-            accounts |= {"unknown"}  # the public API can't say which account it's in
-        await check_policy(accounts, public=True)
-        if account_name and not write_policy.is_allowed("", account_name):
-            raise write_policy.PolicyError(
-                f"Writes to account {quote(account_name)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
-        if tags and transaction_id and write_policy.allowed_tags() is not None:
-            raise write_policy.PolicyError(  # the public API can't say which tags this would replace
-                "With BUXFER_WRITE_TAGS set, changing a transaction's tags needs Buxfer's website "
-                f"({write_policy.HOW_TO}). {apix.SIGN_IN_MESSAGE}")
-        write_policy.check_transaction_tags([((), tags.split(","))])
-        changed = [{"transaction_type": "type"}.get(k, k) for k, v in a.items() if v and k != "transaction_id"]
-        audit.write([transaction_id] if transaction_id else [], changed, source="public API",
-                    action="edit" if transaction_id else "create")
-        text = await public_api.public_set_transaction(
-            transaction_id, description, amount, account_id, account_name, date, tags, transaction_type,
-            status, from_account_id, to_account_id)
-        if not text.startswith(FAILED):
-            text += date_note(date)
-            if (from_account_id or to_account_id) and (transaction_id or (to_account_id and (from_account_id or account_id))):
-                text += transfers.UNCHECKED
-        return with_source(with_note(note, text), "public API")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error setting transaction: {e}")
-        return failure(e)
+    # Once it was sent, an expired session is an UnsureError or a warning, so "nothing was saved" is true
+    return await writes.save(lambda: website_set_transaction(a, parse_ids(joined(not_duplicates))), "saving a transaction",
+                             nothing="Nothing was saved.")

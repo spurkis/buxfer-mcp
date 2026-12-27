@@ -8,11 +8,12 @@ import typing
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 from pydantic import BaseModel, ValidationError
 
 from . import audit, pacing, write_policy
-from .formatting import word
+from .formatting import failure, word
 from .version import __version__
 
 # Configure logging to stderr
@@ -132,8 +133,13 @@ def tool(name, title, annotations, removed=None):
     def register(fn):
         @functools.wraps(fn)
         async def call(*args, **kwargs):
-            with pacing.tool_call(), audit.recording(name) as entry:
-                text = await fn(*args, **kwargs)
+            with pacing.tool_call(), write_policy.tool_call(), audit.recording(name) as entry:
+                try:
+                    text = await fn(*args, **kwargs)
+                except MCPError:
+                    raise
+                except Exception as e:  # here, as the SDK would log its text, which may hold Buxfer's
+                    text = failure(e)
                 failed = text.startswith(FAILED)
                 if failed:
                     entry.result = entry.failure
@@ -144,8 +150,11 @@ def tool(name, title, annotations, removed=None):
                 return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
             return text
         for p in inspect.signature(fn).parameters.values():
-            if typing.get_origin(p.annotation) is list:
-                item = typing.get_args(p.annotation)[0]
+            kind = p.annotation
+            if typing.get_origin(kind) is typing.Annotated:  # it has a description
+                kind = kind.__origin__
+            if typing.get_origin(kind) is list:
+                item = typing.get_args(kind)[0]
                 if isinstance(item, type) and issubclass(item, BaseModel):
                     OBJECTS.setdefault(name, {})[p.name] = list(item.model_fields)
         ARGUMENTS[name] = ([p for p in inspect.signature(fn).parameters if p != "ctx"], removed or {})  # ctx is the SDK's

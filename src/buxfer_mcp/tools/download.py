@@ -3,7 +3,7 @@ import datetime
 
 from .. import apix, audit, exports, files, inputs
 from ..app import SAVES_FILE, logger, tool
-from ..formatting import Problem, answer, failure, name_of, quote
+from ..formatting import Problem, answer, failure, name_of, place, quote
 from ..website import find_by_name, with_source
 from .transactions import month_range
 
@@ -47,7 +47,7 @@ async def buxfer_total(ids, start, end):
     try:
         return await apix.fetch_total({"accountId": ",".join(ids), "startDate": start, "endDate": end})
     except Exception as e:
-        logger.warning(f"Couldn't count transactions for a download: {type(e).__name__}")
+        logger.warning(f"Couldn't count transactions for a download: {place(e)}")
         return None
 
 def count_note(count, total):
@@ -71,8 +71,16 @@ def nothing_found(total, start, end, future):
     return answer(f"ℹ️ Buxfer has no transactions from {start} to {end} for what was asked, so no file was saved.", (), future)
 
 @tool(name="download_transactions", title="Download transactions to a file", annotations=SAVES_FILE)
-async def download_transactions(start_date: str = "", end_date: str = "", month: str = "", account_id: inputs.Names = [], account_name: str = "", format: inputs.FileFormat = "csv", save_to: str = "") -> str:
-    """Save transactions as a file on the computer the server runs on, with Buxfer's own export. Give the period: start_date and end_date (YYYY-MM-DD), or month (e.g. 'jan 2024'). account_id (a list) or account_name; with neither, every account. format: csv (default; has memo, tags and status), ofx (memo, but no tags or status), or qif (memo and tags, no status; one account only, as it doesn't name accounts). If one format fails, ask the person before using another. save_to: an existing folder, or a full path with a file name that ends in the format; ~ is fine; left out, the Downloads folder. It never overwrites: a name that's taken gets a number. Transactions dated after today are left out. The answer gives the full path and the number of rows, never the contents. To read transactions here, use list_transactions. Changes nothing in Buxfer. Needs the website session (sign_in)."""
+async def download_transactions(
+        start_date: inputs.about(str, "YYYY-MM-DD") = "",
+        end_date: inputs.about(str, "YYYY-MM-DD") = "",
+        month: inputs.Month = "",
+        account_id: inputs.about(inputs.Names, "One or more ids; every account when no account is given") = [],
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        format: inputs.about(inputs.FileFormat, "csv has memo, tags and status; ofx has the memo, but no tags or status; qif has memo and tags, no status, and takes one account only, as it doesn't name accounts") = "csv",
+        save_to: inputs.about(str, "An existing folder, or a full path with a file name that ends in the format; ~ is fine. Default: the Downloads folder. A name that's taken gets a number") = "",
+) -> str:
+    """Save the transactions of a period as a file on the computer the server runs on, with Buxfer's own export. To read transactions here, use list_transactions. Give start_date and end_date, or month. Transactions dated after today are left out. If one format fails, ask the person before using another. The answer gives the full path and the number of rows, never the contents."""
     try:
         start, end = check_period(start_date, end_date, month)
         if account_id and account_name.strip():

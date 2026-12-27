@@ -4,10 +4,10 @@ import math
 import re
 import time
 
-from .. import apix, audit, credentials, pacing, write_policy, writes
-from ..app import READ_ONLY, WRITE, logger, tool
+from .. import apix, audit, pacing, write_policy, writes
+from ..app import READ_ONLY, WRITE, tool
 from ..formatting import Problem, answer, explain, failure, ident, quote
-from ..website import with_source
+from ..website import signed_in
 
 WAITS = (0, 2, 3, 5)   # seconds before each look for the new sync in the progress
 UNRESOLVED = 600       # seconds that a start which hasn't shown blocks the next one
@@ -185,30 +185,14 @@ async def start():
                   f"Don't start it again. {LATER}", STALLED if running else "")
 
 
-async def reading(work):
-    """Run work signed in to the website, and turn what goes wrong into an answer."""
-    try:
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await work(), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except Exception as e:
-        logger.error(f"Sync tool failed: {type(e).__name__}")
-        return failure(e)
-
-
 @tool(name="sync_accounts", title="Sync accounts", annotations=WRITE)
 async def sync_accounts() -> str:
-    """Start Buxfer's Sync All, which fetches new transactions from the banks for every linked account, real ones included; none can be left out. Call it only when the person asks for a sync, and only once: each sync signs in to their banks. It returns within a minute, while the sync takes minutes; use check_sync later for progress. It can't be undone, and Buxfer never matches the two sides of a transfer, so it can bring in duplicates. After a ⚠️ don't call it again. Needs `sync` in BUXFER_WRITES and, if BUXFER_WRITE_ACCOUNTS is set, every account that can sync in it."""
-    async def work():
-        async with writes.SAVING:
-            return await start()
+    """Start Buxfer's Sync All, which fetches new transactions from the banks for every linked account, real ones included; none can be left out. Call it only when the person asks for a sync, and only once: each sync signs in to their banks. It can't be undone, and Buxfer never matches the two sides of a transfer, so it can bring in duplicates. It returns within a minute, while the sync takes minutes; use check_sync later for progress. After a ⚠️ don't call it again."""
     try:
         write_policy.check_on("sync")
     except write_policy.PolicyError as e:
         return failure(e, "🔒")
-    return await reading(work)
+    return await writes.save(start, "starting a sync")
 
 
 # --- check_sync ---
@@ -265,4 +249,4 @@ async def progress():
 @tool(name="check_sync", title="Check sync", annotations=READ_ONLY)
 async def check_sync() -> str:
     """See whether a sync with the banks is running, how far it is or how the last one ended, and which accounts need the person to sync them in Buxfer, with Buxfer's error. It only reads and never starts a sync. A sync takes minutes, so leave a few minutes between calls."""
-    return await reading(progress)
+    return await signed_in(progress, "checking a sync")

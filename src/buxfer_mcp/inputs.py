@@ -8,6 +8,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 
+def about(kind, text):
+    """An argument's type with its description, which apps show the model beside the argument. What the person or the
+    agent must know before calling the tool belongs in the tool's own description instead."""
+    return Annotated[kind, Field(description=text)]
+
+
 class Strict(BaseModel):
     """An object inside an argument, such as a split piece. A key it doesn't have is refused, not dropped: a
     mistyped `tag` would otherwise leave the tags out without a word."""
@@ -136,3 +142,9 @@ def _column(v):
 
 
 Columns = Annotated[list[Annotated[Literal[COLUMNS], BeforeValidator(_column)]], BeforeValidator(_split)]
+
+
+# --- arguments that several tools share ---
+
+Start = about(int, "The first record wanted. A long list is cut, and the answer then gives the next one")
+Month = about(str, "Instead of start_date and end_date, e.g. 'jan 2024'")

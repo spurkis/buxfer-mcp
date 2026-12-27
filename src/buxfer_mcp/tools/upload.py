@@ -2,11 +2,11 @@
 import os
 import re
 
-from .. import apix, audit, credentials, inputs, write_policy, writes
+from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, failure, quote, word
+from ..formatting import Problem, answer, quote, word
 from ..inputs import joined
-from ..website import find_by_name, with_source
+from ..website import find_by_name
 from ..writes import check_policy
 
 # === UPLOAD: a statement file into one account, on the website ===
@@ -182,20 +182,17 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
-async def upload_statement(account_id: str = "", account_name: str = "", file_path: str = "", content: str = "", file_name: str = "", upload_type: inputs.UploadType = "auto", csv_columns: inputs.Columns = [], date_format: str = "") -> str:
-    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account (account_id or account_name) and the file: file_path is a file on the computer running this server; or pass the file's text as content with a file_name such as 'statement.ofx'. upload_type is auto (default, from the file) or the format. Rows already in the account are matched, not duplicated. A CSV needs a column map: the first call returns Buxfer's suggestion and imports nothing; call again with csv_columns, a list with the role of each column in order (date, description, amount, debit, credit, tags, memo, type, balance or ignore), and date_format if needed (e.g. 'MM/DD/YYYY'). Never creates repeating transactions. The answer gives how many transactions were added, not counting any dated after today. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
+async def upload_statement(
+        account_id: inputs.about(str, "From list_accounts. Or give account_name") = "",
+        account_name: inputs.about(str, "Instead of account_id") = "",
+        file_path: inputs.about(str, "A file on the computer running this server") = "",
+        content: inputs.about(str, "The file's text, instead of file_path") = "",
+        file_name: inputs.about(str, "With content, e.g. 'statement.ofx'") = "",
+        upload_type: inputs.about(inputs.UploadType, "auto: from the file") = "auto",
+        csv_columns: inputs.about(inputs.Columns, "The role of each column of a CSV, in order") = [],
+        date_format: inputs.about(str, "For a CSV, if needed, e.g. 'MM/DD/YYYY'") = "",
+) -> str:
+    """Upload a bank statement (OFX/QFX, CSV, QIF, IIF or JSON) into one Buxfer account, like Buxfer's Upload button. Give the account, and the file as file_path, or as content with file_name. Rows already in the account are matched, not duplicated. A CSV takes two calls: the first returns Buxfer's suggested column map and imports nothing; call again with csv_columns. The answer gives how many transactions were added, not counting any dated after today."""
     logger.info("Uploading a statement")
-    try:
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_upload(account_id, account_name, upload_type, file_path, content,
-                                                file_name, joined(csv_columns), date_format), "website")
-    except apix.SessionError as e:
-        return failure(e, "🔒")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error uploading a statement: {e}")
-        return failure(e)
+    return await writes.save(lambda: website_upload(account_id, account_name, upload_type, file_path, content, file_name,
+                                                    joined(csv_columns), date_format), "uploading a statement")

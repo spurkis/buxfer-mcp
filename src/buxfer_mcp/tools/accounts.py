@@ -26,6 +26,6 @@ async def web_accounts():
 
 @tool(name="list_accounts", title="List accounts", annotations=READ_ONLY)
 async def list_accounts() -> str:
-    """Get all Buxfer accounts with their IDs, types, banks, balances (with currency when not your default) and last sync times."""
+    """Get all Buxfer accounts: IDs, types, banks, balances (with currency when not the default) and last sync times."""
     logger.info("Fetching accounts list")
     return await website_or_public(web_accounts, public_api.public_tx_accounts)

@@ -1,5 +1,5 @@
 """What the tools say when something fails after a write was sent: never an invitation to send it again,
-never a second save through the public API, and always what is already gone. Also what reaches the log."""
+and always what is already gone. Also what reaches the log."""
 import json
 import logging
 import urllib.parse
@@ -8,7 +8,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, audit, credentials, tools, writes
+from buxfer_mcp import apix, audit, credentials, tools
 
 from test_hardening import ahead, call, log  # noqa: F401 (log is a fixture)
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
@@ -56,6 +56,10 @@ class Buxfer:
                                          "html": f'<form action="/w/transaction/add">{fields}</form>'})
 
     def create(self, days=0, session="s=1"):
+        return self.call("save_transaction", {"description": "Private words", "amount": "4", "account_id": "11",
+                                              "date": ahead(days)}, days, session)
+
+    def call(self, name, args, days=0, session="s=1"):
         self.days = days
         handle = self.handle
 
@@ -63,7 +67,7 @@ class Buxfer:
             r = await handle(transport, request)
             r.request = request
             return r
-        return call("save_transaction", {"description": "Private words", "amount": "4", "account_id": "11", "date": ahead(days)},
+        return call(name, args,
                     [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
                      patch.object(credentials, "get_session", return_value=session),
                      patch.object(credentials, "get_token", return_value="made-up-token")])
@@ -94,6 +98,26 @@ def test_create_without_a_clear_answer_says_it_may_be_saved(log, how):
     assert log()[0]["result"] == "error"
 
 
+def test_without_a_session_nothing_is_sent(log):
+    """The API token is no way round the sign-in."""
+    site = Buxfer()
+    text, is_error = site.create(session="")
+    assert is_error and text.startswith("🔒 Nothing was saved.") and "sign_in" in text
+    assert site.requests == [] and log() == []
+
+
+def test_a_session_that_expired_before_the_save_sends_nothing(log):
+    site = Buxfer(None, "signed out")
+
+    async def handle(transport, request):
+        site.requests.append((request.method, request.url.path, {}))
+        return site.fail(request)
+    site.handle = handle
+    text, is_error = site.create()
+    assert is_error and text.startswith("🔒 Nothing was saved.") and "expired" in text and "sign_in" in text
+    assert [m for m, _, _ in site.requests] == ["GET"] and log() == []
+
+
 @pytest.mark.parametrize("fail_on", ["post", "list"])
 @pytest.mark.parametrize("days", [1, 10, 30])
 def test_advice_after_a_create_is_to_search_by_keyword(fail_on, days):
@@ -103,23 +127,13 @@ def test_advice_after_a_create_is_to_search_by_keyword(fail_on, days):
     assert "without them, a list leaves out future transactions" in text
 
 
-@pytest.mark.parametrize("how", ["timeout", "bad gateway"])
-def test_public_api_write_without_a_clear_answer_says_it_may_be_saved(how):
-    site = Buxfer(None, how)
-
-    async def handle(transport, request):
-        return site.fail(request)
-    site.handle = handle
-    text, is_error = site.create(session="")
-    assert is_error and "may have been saved" in text and "made-up-token" not in text
-
-
-@pytest.mark.parametrize("session", ["s=1", ""])
-def test_request_addresses_stay_out_of_the_log(caplog, session):
+@pytest.mark.parametrize("session, name, args", [
+    ("s=1", "save_transaction", None), ("", "list_tags", {})])
+def test_request_addresses_stay_out_of_the_log(caplog, session, name, args):
     """They hold the description (a far-ahead lookup) and the API token."""
     with caplog.at_level(logging.INFO):
         site = Buxfer()
-        site.create(60, session)
+        site.call(name, args, 60, session) if args is not None else site.create(60, session)
     assert site.requests and any("keywords" in q or "token" in q for _, _, q in site.requests)
     for secret in ("made-up-token", "Private", "keywords="):
         assert secret not in caplog.text

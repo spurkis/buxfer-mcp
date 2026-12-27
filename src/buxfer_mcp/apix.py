@@ -1,4 +1,4 @@
-"""Read-only client for Buxfer's website API (/apix). See docs/website-api.md.
+"""Client for Buxfer's website: its API (/apix), and the pages and forms that writes go through. See docs/website-api.md.
 
 Undocumented and subject to change: everything here is isolated so a Buxfer
 change only breaks the tools that use it.
@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import httpx
 
-from . import credentials, pacing
+from . import audit, credentials, pacing, write_policy
 from .formatting import Problem, explain, quote
 from .version import USER_AGENT
 
@@ -36,6 +36,18 @@ class SessionError(Exception):
     rows = ()  # the text is all ours: see formatting.explain
 
 
+class BuxferError(Problem):
+    """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
+
+
+class RefusedError(BuxferError):
+    """Buxfer understood a read and answered with an error of its own, as it does for a record it doesn't have. A
+    timeout, a server that is down or an unreadable answer is never one: they say nothing about the record."""
+
+
+SERVER_PROBLEM = "Buxfer's own server had a problem"
+
+
 async def apix_get(path, params=None):
     cookie = credentials.get_session()
     if not cookie:
@@ -53,7 +65,11 @@ async def apix_get(path, params=None):
 
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
-    if "json" not in r.headers.get("content-type", ""):
+    is_json = "json" in r.headers.get("content-type", "")
+    if r.status_code >= 500 and not is_json:
+        raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for /apix/{path}). This says nothing about the sign-in "
+                          "or the record. Try again later")
+    if not is_json:
         raise SessionError("Buxfer returned a web page instead of data; the session has probably expired. " + SIGN_IN_MESSAGE)
     try:
         data = r.json()
@@ -64,7 +80,8 @@ async def apix_get(path, params=None):
         msg = err.get("message", "") if isinstance(err, dict) else str(err or "")
         if any(w in msg.lower() for w in ("access denied", "log in", "login", "session")):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise Problem(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
+        kind = RefusedError if r.status_code < 500 else BuxferError
+        raise kind(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
     return data
 
 
@@ -153,8 +170,7 @@ async def fetch_total(params):
     /a/transactions returns the list as HTML (the account page's own request); only the total is
     read from it, so no rows are scraped. Same filters as /apix/transactions; forecast left out."""
     body = await _site_request("GET", "/a/transactions", {**params, "enableForecast": "false"})
-    if body.get("status") != "OK":
-        raise BuxferError("Buxfer's transaction list returned an error", says=body.get("mesg"))
+    _check_page(body, "Buxfer's transaction list returned an error")
     html = body.get("html") or ""
     m = TOTAL_RE.search(html)
     if m:
@@ -166,13 +182,9 @@ async def fetch_total(params):
 
 # === Website forms (writes). See docs/website-api.md, "Adding a transaction". ===
 
-class BuxferError(Problem):
-    """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
-
-
 class UnsureError(BuxferError):
-    """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, so
-    nothing sends the write again through the public API."""
+    """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, as
+    those say that nothing was saved."""
 
     no_reply = False  # whether it only ran out of time waiting for the reply
 
@@ -295,15 +307,58 @@ def _site_headers(cookie):
             "accept": "application/json, text/javascript, */*"}
 
 
-async def _site_request(method, path, params=None, data=None, only_200=False, timeout=30.0):
+# Where each dialog's form posts, for those whose caller doesn't check it
+FORM_ACTIONS = {
+    "/transaction/add": "/w/transaction/add", "/transaction/edit": "/w/transaction/add",
+    "/transaction/delete": "/w/transaction/delete",
+    "/tag/add": "/w/tag/add", "/tag/edit": "/w/tag/edit", "/tag/delete": "/w/tag/delete",
+    "/rule/add": "/w/rule/add", "/rule/edit": "/w/rule/add", "/rule/delete": "/w/rule/delete",
+}
+
+
+def site_url(path):
+    """The full address of a path on Buxfer's website. The session goes with every request, so anything else is
+    refused, a form's own action included."""
+    try:
+        url = httpx.URL(f"{SITE}{path}") if re.match(r"/(?![/\\])", str(path)) else None
+    except httpx.InvalidURL:
+        url = None
+    if not url or (url.scheme, url.host, url.port, url.userinfo) != ("https", "www.buxfer.com", None, b""):
+        raise BuxferError("Buxfer's page has an address that isn't as expected, so nothing was sent to it; the website "
+                          "may have changed")
+    return url
+
+
+def check_action(action, expected):
+    """Raise unless a form posts where it should. A query is fine: Buxfer's own pages may add one."""
+    if site_url(action).path != expected:
+        raise BuxferError("Buxfer's form doesn't post where it should, so it wasn't sent; the website may have changed. "
+                          "Nothing was changed")
+
+
+def must_have_checked():
+    """Call before anything that may change Buxfer: raises PolicyError when no write check passed in this tool call."""
+    try:
+        write_policy.must_have_checked()
+    except write_policy.PolicyError:
+        audit.held_back()
+        raise
+
+
+async def _site_request(method, path, params=None, data=None, only_200=False, timeout=30.0, reads=False):
+    """reads: a POST that changes nothing in Buxfer. Any other is refused unless the write policy was checked."""
+    if method != "GET" and not reads:
+        must_have_checked()
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
+    url = site_url(path)
+    path, url = url.path, str(url)  # errors name the path only, never a query
     send = pacing.read if method == "GET" else pacing.write
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
             r = await send(lambda: client.request(
-                method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
+                method, url, params={**(params or {}), "__mode": "async"},
                 data=data, headers=_site_headers(cookie)))
     except httpx.HTTPError as e:
         error = Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}")
@@ -318,7 +373,8 @@ async def _site_request(method, path, params=None, data=None, only_200=False, ti
     except ValueError:
         unchanged = "; nothing was changed by this step" if method == "GET" else ""
         raise BuxferError(f"Buxfer {path} didn't answer with data (HTTP {r.status_code}){unchanged}. "
-                          "The website may have changed or the session expired.") from None
+                          + (f"{SERVER_PROBLEM}." if r.status_code >= 500 else
+                             "The website may have changed or the session expired.")) from None
     if not isinstance(body, dict):
         raise BuxferError(f"Buxfer {path} gave an unexpected answer")
     return body
@@ -341,10 +397,13 @@ async def get_form_page(path, params=None):
     action, fields = parse_form(body.get("html"))
     if not action or not body.get("authToken"):
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    if path in FORM_ACTIONS:
+        check_action(action, FORM_ACTIONS[path])
     return body["authToken"], action, fields, body.get("html") or ""
 
 
 async def _post_write(action, token, fields, **options):
+    site_url(action)  # before the try: when it's refused, nothing was sent
     try:
         body = await _site_request("POST", action, data={**fields, "__authToken": token}, **options)
     except pacing.BusyError as e:
@@ -384,11 +443,11 @@ async def post_for_form(path, token, data):
         body = await _site_request("POST", path, data={**data, "__authToken": token})
     except pacing.BusyError as e:
         raise BuxferError(f"{e} This only asked for a form; nothing was changed") from None
-    if body.get("status") != "OK":
-        raise BuxferError(f"Buxfer {path} returned an error", says=body.get("mesg"))
+    _check_page(body, f"Buxfer {path} returned an error")
     action, fields = parse_form(body.get("html"))
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    check_action(action, path)  # Buxfer's bulk dialog posts to the address it came from
     return body.get("authToken") or token, action, fields
 
 
@@ -421,8 +480,7 @@ async def fetch_repeat_dates(repeat_id, offset):
     links to /reminder?id=&eventDate= are read. An unreadable date in one stops it: taken for no date, it would look
     skipped or deleted."""
     body = await _site_request("GET", "/reminders", {"periodType": "month_current", "periodOffset": offset})
-    if body.get("status") != "OK":
-        raise BuxferError("Buxfer's calendar of repeating transactions returned an error", says=body.get("mesg"))
+    _check_page(body, "Buxfer's calendar of repeating transactions returned an error")
     p = _LinkParser()
     p.feed(body.get("html") if isinstance(body.get("html"), str) else "")
     dates = {}
@@ -906,6 +964,7 @@ def _redact(text, limit=300):
 
 async def upload_file(file_name, data):
     """Stage a file with Buxfer (POST /w/upload/file). Returns its uploadId. Imports nothing by itself."""
+    must_have_checked()
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
@@ -983,6 +1042,8 @@ async def fetch_invoice(invoice_id):
         err = body.get("error")
         raise BuxferError("Buxfer didn't return the invoice",
                           says=body.get("mesg") or (err.get("message") if isinstance(err, dict) else err))
+    if r.status_code >= 500:
+        raise BuxferError(f"Buxfer didn't return the invoice: {SERVER_PROBLEM} (HTTP {r.status_code}). Try again later")
     if r.status_code != 200 or len(r.content) > INVOICE_MAX or not INVOICE_RE.search(r.text):
         raise BuxferError(f"Buxfer didn't return an invoice (HTTP {r.status_code}). The id may be wrong, the session "
                           "may have expired, or the website may have changed")
@@ -1112,7 +1173,7 @@ async def export_transactions(account_ids, start, end, kind):
     fields = {k: v for k, v in fields.items() if k and k != "__authToken"}
     fields.update({**wanted, "format": kind, "downloadType": "transactions", "tags": "-1"})
     try:
-        body = await _site_request("POST", action, data={**fields, "__authToken": token})
+        body = await _site_request("POST", action, data={**fields, "__authToken": token}, reads=True)
     except pacing.BusyError as e:
         raise BuxferError(f"{e} {NOT_SAVED}") from None
     except SessionError:

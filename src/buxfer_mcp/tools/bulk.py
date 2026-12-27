@@ -4,12 +4,12 @@ import json
 from mcp.server.mcpserver import Context
 from pydantic import BaseModel, Field
 
-from .. import apix, audit, credentials, inputs, write_policy, writes
+from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
 from ..inputs import joined, number_text
-from ..website import web_txn, with_note, with_source
-from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
+from ..website import web_txn, with_note
+from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_tags, check_transactions, compare, date_note, ids_of, readback, snapshot, web_date
 from .transactions import FORM_FIELDS, account_diffs, kept_accounts
 
 # === DELETE: transactions on the website ===
@@ -25,19 +25,27 @@ def delete_line(t):
     return (f"• {ident(w['id'])}: {day(w.get('date'))} {name_of(w, 'description')} | {word(w.get('type'))} "
             f"{fmt_amount(w.get('amount'))} | {format_txn_account(w)} | {word(w.get('status'))}")
 
-async def confirm_bulk(ctx, lines, verb="Delete"):
-    return await writes.confirm_items(ctx, f"{verb} these {len(lines)} Buxfer transactions?", lines,
-                                      ConfirmDelete if verb == "Delete" else ConfirmChange)
+def bulk_question(verb):
+    return lambda found: f"{verb} these {len(found)} Buxfer transactions?"
 
-async def website_delete_transactions(ids, ctx):
+async def read_transaction(tid, undone):
+    """The transaction, or None when Buxfer says it has none that can be read. Anything else that goes wrong (a timeout,
+    say) stops the call: it says nothing about the transaction. undone: what to say then."""
+    try:
+        return await apix.fetch_transaction(tid)
+    except apix.RefusedError:
+        return None
+    except ValueError as e:
+        text, rows = explain(e)
+        raise Problem(f"{undone}, because transaction {tid} couldn't be read: {text}", rows) from None
+
+async def check_deletable(ids):
+    """The transactions, read and checked, or why none can be deleted."""
     write_policy.check_delete()
     found, problems = [], []
     for tid in ids:
-        try:
-            t = await apix.fetch_transaction(tid)
-        except apix.SessionError:
-            raise
-        except ValueError:
+        t = await read_transaction(tid, "Nothing was deleted")
+        if t is None:
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:
@@ -46,18 +54,15 @@ async def website_delete_transactions(ids, ctx):
             found.append(t)
     if problems:
         return "❌ Nothing was deleted:\n" + "\n".join(f"• {p}" for p in problems)
+    await check_transactions(found)
+    return found
 
-    accounts = set()
-    for t in found:
-        accounts |= txn_accounts(t)
-    await check_policy(accounts)
-
+async def website_delete_transactions(ids, ctx):
+    found, note, stop = await writes.confirmed(ctx, lambda: check_deletable(ids), delete_line, bulk_question("Delete"),
+                                               "deleted", ConfirmDelete)
+    if stop:
+        return stop
     lines = [delete_line(t) for t in found]
-    note = ""
-    if len(found) > 1:
-        go, note = await confirm_bulk(ctx, lines)
-        if not go:
-            return "🛑 Not confirmed, so nothing was deleted."
 
     deleted = []
     for n, t in enumerate(found):
@@ -91,27 +96,17 @@ async def check_deleted(tid):
     raise apix.BuxferError("Buxfer still shows it after the delete")
 
 @tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
-async def delete_transactions(transaction_ids: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer transactions by id (a list of up to 50; ids from list_transactions). Buxfer keeps deleted transactions restorable for 45 days. Every transaction is checked first: nothing is deleted if any id is missing, part of a split, or in an account the server's config doesn't allow. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each delete is checked afterwards. Needs the Buxfer website session (sign_in)."""
+async def delete_transactions(
+        transaction_ids: inputs.about(inputs.Names, "Up to 50, from list_transactions"),
+        ctx: Context = None,
+) -> str:
+    """Delete Buxfer transactions. The person can restore them in Buxfer for 45 days. Each is checked first: if any is missing, part of a split or not allowed, nothing is deleted. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting transactions")
     try:
-        ids = parse_ids(joined(transaction_ids))
-        if not ids:
-            return "❌ Error: Give at least one transaction id"
-        if len(ids) > DELETE_MAX:
-            return f"❌ Error: At most {DELETE_MAX} transactions per call"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_delete_transactions(ids, ctx), "website")
-    except apix.SessionError as e:
-        return failure(e, "🔒")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
+        ids = ids_of(joined(transaction_ids), DELETE_MAX)
+    except Problem as e:
         return failure(e)
-    except Exception as e:
-        logger.error(f"Error deleting transactions: {e}")
-        return failure(e)
+    return await writes.save(lambda: website_delete_transactions(ids, ctx), "deleting transactions")
 
 # === BULK EDIT: several transactions at once, on the website ===
 
@@ -122,11 +117,8 @@ async def check_writable(ids):
     """Read every transaction first: (found, problems). Split transactions can't be bulk-edited or deleted."""
     found, problems = [], []
     for tid in ids:
-        try:
-            t = await apix.fetch_transaction(tid)
-        except apix.SessionError:
-            raise
-        except ValueError:
+        t = await read_transaction(tid, "Nothing was changed")
+        if t is None:
             problems.append(f"{tid}: not found (or the top of a split)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:
@@ -137,6 +129,10 @@ async def check_writable(ids):
 
 def tag_set(t):
     return {x.lower() for x in t.get("tagNames") or []}
+
+def tag_names(text):
+    """The names in a comma-separated list of tags, to compare."""
+    return {x.lower() for x in text.split(",") if x}
 
 def fill_wanted(fields, wanted):
     """Put the fields to change on an edit form."""
@@ -203,36 +199,33 @@ async def website_bulk_edit(ids, a, ctx):
         wanted["memo"] = a["memo"]
     if a["url"]:
         wanted["url"] = a["url"]
-    add = await check_tags(a["tags_to_add"]) if a["tags_to_add"] else ""
-    remove = await check_tags(a["tags_to_remove"]) if a["tags_to_remove"] else ""
-    add_set = {x.lower() for x in add.split(",") if x}
-    remove_set = {x.lower() for x in remove.split(",") if x}
-    if add_set & remove_set:
-        return "❌ Error: a tag can't be both added and removed"
-    if not wanted and not add and not remove:
+    if not wanted and not a["tags_to_add"] and not a["tags_to_remove"]:
         return "❌ Error: Provide at least one field to change"
 
-    found, problems = await check_writable(ids)
-    if problems:
-        return "❌ Nothing was changed:\n" + "\n".join(f"• {p}: this server can't bulk-edit it" for p in problems)
-    accounts = set()
-    for t in found:
-        accounts |= txn_accounts(t)
-    await check_policy(accounts)
-    write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
-    if wanted.get("status") == "reconciled":
-        write_policy.check_reconcile([t.get("status") for t in found])
+    add = remove = ""
+    async def check():
+        """The transactions, read and checked, or why none can be changed. Looks the tags up too."""
+        nonlocal add, remove
+        add = await check_tags(a["tags_to_add"]) if a["tags_to_add"] else ""
+        remove = await check_tags(a["tags_to_remove"]) if a["tags_to_remove"] else ""
+        if tag_names(add) & tag_names(remove):
+            return "❌ Error: a tag can't be both added and removed"
+        found, problems = await check_writable(ids)
+        if problems:
+            return "❌ Nothing was changed:\n" + "\n".join(f"• {p}: this server can't bulk-edit it" for p in problems)
+        await check_transactions(found)
+        write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
+        if wanted.get("status") == "reconciled":
+            write_policy.check_reconcile([t.get("status") for t in found])
+        return found
 
-    lines = [delete_line(t) for t in found]
-    note = ""
-    if len(found) > 1:
-        go, note = await confirm_bulk(ctx, lines, "Change")
-        if not go:
-            return "🛑 Not confirmed, so nothing was changed."
+    found, note, stop = await writes.confirmed(ctx, check, delete_line, bulk_question("Change"), "changed", ConfirmChange)
+    if stop:
+        return stop
 
     token, action, fields = await apix.get_form("/transaction/edit", {"id": ids[0]})
     if len(ids) == 1:
-        fields = single_edit_fields(found[0], fields, wanted, add, remove_set)
+        fields = single_edit_fields(found[0], fields, wanted, add, tag_names(remove))
     else:
         token, action, fields = await bulk_edit_form(token, ids, wanted, add, remove)
     changed = list(wanted) + (["tags"] if add or remove else [])
@@ -262,26 +255,24 @@ async def website_bulk_edit(ids, a, ctx):
     return note + answer(f"{head} (website):", out, date_note(wanted.get("date")))
 
 @tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
-async def edit_transactions(transaction_ids: inputs.Names, description: str = "", amount: inputs.OptionalNumber = None, date: str = "", status: inputs.Status = "", memo: str = "", url: str = "", tags_to_add: inputs.Names = [], tags_to_remove: inputs.Names = [], ctx: Context = None) -> str:
-    """Change several Buxfer transactions at once (a list of up to 50 ids from list_transactions). Only the fields you pass change, on every one of them: description, amount (more than 0), date (YYYY-MM-DD), status (cleared, pending or reconciled), memo (up to 1,000 characters), url. tags_to_add and tags_to_remove are lists of full names of existing tags and leave the other tags alone. Every transaction is checked first: nothing changes if any id is missing, split, or in an account the server's config doesn't allow, or if it doesn't allow a tag to add or remove. Changing more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Each is read back afterwards. Needs the Buxfer website session (sign_in)."""
+async def edit_transactions(
+        transaction_ids: inputs.about(inputs.Names, "Up to 50, from list_transactions"),
+        description: str = "",
+        amount: inputs.about(inputs.OptionalNumber, "More than 0") = None,
+        date: inputs.about(str, "YYYY-MM-DD") = "",
+        status: inputs.Status = "",
+        memo: inputs.about(str, "Up to 1,000 characters") = "",
+        url: str = "",
+        tags_to_add: inputs.about(inputs.Names, "Full names of existing tags; the other tags stay") = [],
+        tags_to_remove: inputs.about(inputs.Names, "Full names; the other tags stay") = [],
+        ctx: Context = None,
+) -> str:
+    """Change several Buxfer transactions at once. Only the fields you pass change, to the same value on every one. Each is checked first: if any is missing, split or not allowed, nothing changes. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Bulk-editing transactions")
     a = dict(description=description, amount=number_text(amount), date=date, status=status, memo=memo, url=url,
              tags_to_add=joined(tags_to_add), tags_to_remove=joined(tags_to_remove))
     try:
-        ids = parse_ids(joined(transaction_ids))
-        if not ids:
-            return "❌ Error: Give at least one transaction id"
-        if len(ids) > BULK_MAX:
-            return f"❌ Error: At most {BULK_MAX} transactions per call"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_bulk_edit(ids, a, ctx), "website")
-    except apix.SessionError as e:
-        return failure(e, "🔒")
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
+        ids = ids_of(joined(transaction_ids), BULK_MAX)
+    except Problem as e:
         return failure(e)
-    except Exception as e:
-        logger.error(f"Error bulk-editing transactions: {e}")
-        return failure(e)
+    return await writes.save(lambda: website_bulk_edit(ids, a, ctx), "bulk-editing transactions")

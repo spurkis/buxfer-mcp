@@ -3,7 +3,7 @@ name lookups and the transaction-search vocabulary."""
 
 import json
 
-from . import apix, credentials
+from . import apix, credentials, write_policy
 from .app import FAILED, logger
 from .formatting import Problem, failure, quote, raw_json
 
@@ -45,11 +45,27 @@ async def website_or_public(website, public, start=1):
             logger.info("Website session expired; using the public API")
             return with_source(with_note(FALLBACK_NOTE + (START_NOTE if start > 1 else ""), await public()), "public API")
         except Exception as e:
-            logger.error(f"Website read failed: {e}")
             return failure(e)
     if not credentials.get_token():
         return f"🔒 {apix.SIGN_IN_MESSAGE}"
     return with_source(await public(), "public API")
+
+async def signed_in(work, doing, nothing=""):
+    """Run work, a coroutine function that returns a tool's answer, signed in to the website, and turn what goes wrong
+    into an answer. doing: what to call it in the log. nothing: words to put before a request to sign in.
+    A tool that writes calls writes.save instead."""
+    try:
+        if not credentials.get_session():
+            raise apix.SessionError(apix.SIGN_IN_MESSAGE)
+        return with_source(await work(), "website")
+    except apix.SessionError as e:
+        return failure(e, f"🔒 {nothing}".strip())
+    except write_policy.PolicyError as e:
+        return failure(e, "🔒")
+    except Exception as e:
+        if not hasattr(e, "rows"):  # ours are expected, and the answer says it all
+            logger.error(f"Error {doing}")  # failure() logs what and where
+        return failure(e)
 
 MATCH_TYPES = {"any": "contains_text", "contains": "contains_text", "contains_text": "contains_text",
                "phrase": "phrase", "exact": "exact_match", "exact_match": "exact_match",

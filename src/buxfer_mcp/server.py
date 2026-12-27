@@ -7,6 +7,7 @@ import sys
 
 from . import credentials, tools, write_policy
 from .app import logger, mcp
+from .formatting import place
 from .version import __version__
 
 # Importing tools registers every tool with mcp.
@@ -24,14 +25,14 @@ def main():
     
     credentials.migrate_token_from_env()
     if not credentials.get_token():
-        logger.info("No Buxfer API token - tools need the website session (no public-API fallback)")
+        logger.info("No Buxfer API token - every tool needs the website session (reads have no fallback)")
     if not credentials.get_session():
         logger.info("No Buxfer website session - reads fall back to the public API; writes need sign_in")
     
     try:
         mcp.run(transport='stdio')
     except Exception as e:
-        logger.error(f"Server error: {e}", exc_info=True)
+        logger.error(f"Server error: {place(e)}")
         sys.exit(1)
 
 if __name__ == "__main__":

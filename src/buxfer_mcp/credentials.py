@@ -105,7 +105,22 @@ def set_session(cookie_header):
 
 
 def clear_session():
-    return _keyring_delete(SESSION_ENTRY)
+    """Remove the saved session: "removed", "none" when there was none, or "failed" when it's still there or that can't
+    be told. One in the environment stays: see session_in_env."""
+    if not keyring_available():
+        return "none"
+    try:
+        if not keyring.get_password(SERVICE, SESSION_ENTRY):
+            return "none"
+        _keyring_delete(SESSION_ENTRY)
+        return "failed" if keyring.get_password(SERVICE, SESSION_ENTRY) else "removed"
+    except Exception as e:  # locked, or access denied
+        logger.warning(f"Could not clear the session from the keyring ({type(e).__name__})")
+        return "failed"
+
+
+def session_in_env():
+    return bool(os.environ.get(SESSION_ENV))
 
 
 def migrate_token_from_env():

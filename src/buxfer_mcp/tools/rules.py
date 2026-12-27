@@ -6,12 +6,12 @@ import unicodedata
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
-from .. import apix, audit, credentials, inputs, listing, write_policy, writes
+from .. import apix, audit, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, quote, word
 from ..inputs import joined
-from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note, with_source
-from ..writes import DELETE_MAX, STATUS_NAMES, check_amount, check_policy, check_tags, confirm_items, split_refs, web_date
+from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, with_note
+from ..writes import DELETE_MAX, STATUS_NAMES, check_amount, check_policy, check_tags, split_refs, web_date
 
 def format_rule(rule):
     """Format one rule from /apix/rules: its filters (all must match) and actions."""
@@ -42,8 +42,11 @@ def matches(rule, needle):
     return needle in json.dumps(rule.get("data", {}), ensure_ascii=False).lower()
 
 @tool(name="list_rules", title="List rules", annotations=READ_ONLY)
-async def list_rules(search: str = "", start: int = 1) -> str:
-    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status). search keeps rules whose filters or actions contain the text, case-insensitive (e.g. a supplier name or a tag). A long list is cut: the answer then gives the start to ask for next. Read-only; needs a Buxfer website session from sign_in."""
+async def list_rules(
+        search: inputs.about(str, "Text in the filters or actions, such as a supplier or a tag, in any case") = "",
+        start: inputs.Start = 1,
+) -> str:
+    """Get Buxfer's auto-categorisation rules: each rule's filters (description, account, amount, type, date; all must match) and actions (add tags, set description, type or status)."""
     logger.info("Fetching rules")
     if start < 1:
         return listing.BAD_START
@@ -52,7 +55,6 @@ async def list_rules(search: str = "", start: int = 1) -> str:
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
-        logger.error(f"Error listing rules: {e}")
         return failure(e)
     return listing.whole("⚙️ **Buxfer Rules**", "rules", rules, format_rule, matches, search, start)
 
@@ -210,7 +212,7 @@ async def check_rule_policy(account_filters, transfers, tag_names):
         raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
                                        f"for an allowed account ({write_policy.HOW_TO}).")
     ids = {i for i, _ in account_filters} | {i for _, i in transfers}
-    # Anything but an id can't be checked, and 0 could mean any account (write_policy.check passes over it)
+    # Anything but an id can't be checked, and 0 could mean any account
     if not write_policy.all_accounts_allowed() and any(not i.isdecimal() or not int(i) for i in ids):
         raise write_policy.PolicyError("An account in this rule couldn't be read, so it can't be checked against "
                                        f"BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}). Nothing was changed.")
@@ -278,24 +280,21 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     return answer(f"✅ {verb} the rule.{past}", [format_rule(got)])
 
 @tool(name="save_rule", title="Add or replace a rule", annotations=WRITE)
-async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
-    """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (an account name or id; the same rule must also have type_edit with the value transfer). apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
+async def save_rule(
+        filters: inputs.about(list[RuleFilter], "Up to 5; all must match"),
+        actions: inputs.about(list[RuleAction], "Up to 5"),
+        rule_id: inputs.about(str, "The one to replace, from list_rules") = "",
+        apply_to_past: inputs.about(bool, "true also runs it on existing transactions; only when the person asked for that") = False,
+) -> str:
+    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one."""
     logger.info("Saving a rule")
-    try:
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        if rule_id and not str(rule_id).strip().isdigit():
-            return "❌ Error: rule_id is a number from list_rules"
-        return with_source(await website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error saving a rule: {e}")
-        return failure(e)
+    if rule_id and not str(rule_id).strip().isdigit():  # a blank one too: it was meant to replace a rule
+        return "❌ Error: rule_id is a number from list_rules"
+    return await writes.save(lambda: website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past),
+                             "saving a rule")
 
-async def website_delete_rules(ids, ctx):
+async def check_deletable(ids):
+    """The rules with these ids, read and checked."""
     write_policy.check_delete("rules")
     rules = {str(r.get("id")): r for r in await apix.fetch_rules()}
     missing = [i for i in ids if i not in rules]
@@ -303,18 +302,21 @@ async def website_delete_rules(ids, ctx):
         raise Problem(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
     for i in ids:
         await check_rule_policy(*rule_scope(rules[i]))
-    lines = [format_rule(rules[i]) for i in ids]
-    note = ""
-    if len(ids) > 1:
-        go, note = await confirm_items(ctx, f"Delete these {len(ids)} Buxfer rules? This can't be undone.", lines)
-        if not go:
-            return "🛑 Not confirmed, so nothing was deleted."
+    return [rules[i] for i in ids]
+
+async def website_delete_rules(ids, ctx):
+    found, note, stop = await writes.confirmed(
+        ctx, lambda: check_deletable(ids), format_rule,
+        lambda rules: f"Delete these {len(rules)} Buxfer rules? This can't be undone.", "deleted")
+    if stop:
+        return stop
+    lines = [format_rule(r) for r in found]
     for n, i in enumerate(ids):
         try:
             token, action, fields = await apix.get_form("/rule/delete", {"id": i})
             if str(fields.get("id")) != i or "all" in str(action).lower():
                 raise apix.BuxferError(f"Buxfer's delete form isn't for rule {i}; it wasn't deleted")
-            audit.write([i], before={i: rules[i].get("data")})
+            audit.write([i], before={i: found[n].get("data")})
             await apix.post_form(action, token, fields)
         except Exception as e:
             return with_note(note, writes.stopped(len(ids), lines[n], e, lines[:n]))
@@ -330,23 +332,16 @@ async def website_delete_rules(ids, ctx):
     return note + answer(done, lines)
 
 @tool(name="delete_rules", title="Delete rules", annotations=WRITE)
-async def delete_rules(rule_ids: inputs.Names, ctx: Context = None) -> str:
-    """Delete Buxfer rules by id (a list of up to 50 ids from list_rules). Can't be undone; tags they already added stay. Every rule is checked first, and nothing is deleted if any id is missing or outside what the server's config allows (with BUXFER_WRITE_ACCOUNTS set, each rule must have an 'account =' filter for an allowed account, and any transfer source or destination must be allowed too). Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Needs the Buxfer website session (sign_in)."""
+async def delete_rules(
+        rule_ids: inputs.about(inputs.Names, "Up to 50, from list_rules"),
+        ctx: Context = None,
+) -> str:
+    """Delete Buxfer rules. Can't be undone; tags they already added stay. Each is checked first: if any is missing or not allowed, nothing is deleted. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting rules")
-    try:
-        ids = split_refs(joined(rule_ids))
-        bad = [i for i in ids if not i.isdigit()]
-        if bad or not ids:
-            return f"❌ Error: Give rule ids (numbers from list_rules){': ' + repr(bad[0]) if bad else ''}"
-        if len(ids) > DELETE_MAX:
-            return f"❌ Error: At most {DELETE_MAX} rules per call"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_delete_rules(ids, ctx), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error deleting rules: {e}")
-        return failure(e)
+    ids = split_refs(joined(rule_ids))
+    bad = [i for i in ids if not i.isdigit()]
+    if bad or not ids:
+        return f"❌ Error: Give rule ids (numbers from list_rules){': ' + repr(bad[0]) if bad else ''}"
+    if len(ids) > DELETE_MAX:
+        return f"❌ Error: At most {DELETE_MAX} rules per call"
+    return await writes.save(lambda: website_delete_rules(ids, ctx), "deleting rules")
