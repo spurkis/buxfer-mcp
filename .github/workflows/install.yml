@@ -1,0 +1,46 @@
+name: Install
+
+# requirements*.txt have the versions for every system, so check that they install on each, without a compiler.
+# Only when they may have changed, as GitHub can be short of Macs: a job that gets none within a while is cancelled,
+# which shows as a failure. Then run it again.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "requirements*"
+      - pyproject.toml
+      - .github/workflows/install.yml
+  schedule:
+    - cron: "29 5 * * 1" # weekly, as the systems and Python change too
+
+permissions:
+  contents: read
+
+concurrency: # a new push to a pull request stops the runs of the one before
+  group: install-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: "pip install --require-hashes --only-binary :all: -r requirements.txt"
+      - run: pip check
+      # Before the packages for tests, which would hide one missing from requirements.txt
+      - run: python -c "import sys; sys.path.insert(0, 'src'); import buxfer_mcp.server"
+      - run: "pip install --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt"
+      - run: python -m pip install --no-deps --no-build-isolation -e . # built with the locked setuptools
+      - run: python -c "import buxfer_mcp.server"

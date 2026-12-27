@@ -349,7 +349,7 @@ uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-new
 
 That changes only what it must. Before a release, add `--upgrade` to bring everything underneath up to date as well: Dependabot's weekly PRs cover only the packages in the `.in` files, and its security PRs the rest. `--exclude-newer 7d` leaves out releases under a week old, as a hijacked one is often noticed within days.
 
-CI installs both files with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
+When these files change, on `main` and weekly, CI installs both with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
 
 ## Design review (21 Dec 2026)
 
