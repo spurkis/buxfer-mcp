@@ -48,6 +48,18 @@ class RefusedError(BuxferError):
 SERVER_PROBLEM = "Buxfer's own server had a problem"
 
 
+def _error_message(response):
+    """The message in an error of /apix, or "" when there is none that can be read."""
+    try:
+        return str(response.json()["error"]["message"] or "")
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+def _asks_to_sign_in(message):
+    return "log in" in message.lower() or "login" in message.lower()
+
+
 async def apix_get(path, params=None):
     cookie = credentials.get_session()
     if not cookie:
@@ -65,11 +77,10 @@ async def apix_get(path, params=None):
 
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
-    is_json = "json" in r.headers.get("content-type", "")
-    if r.status_code >= 500 and not is_json:
+    if r.status_code >= 500:  # before the words of its message: they may name a session or a login
         raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for /apix/{path}). This says nothing about the sign-in "
-                          "or the record. Try again later")
-    if not is_json:
+                          "or the record. Try again later", says=_error_message(r))
+    if "json" not in r.headers.get("content-type", ""):
         raise SessionError("Buxfer returned a web page instead of data; the session has probably expired. " + SIGN_IN_MESSAGE)
     try:
         data = r.json()
@@ -80,8 +91,7 @@ async def apix_get(path, params=None):
         msg = err.get("message", "") if isinstance(err, dict) else str(err or "")
         if any(w in msg.lower() for w in ("access denied", "log in", "login", "session")):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        kind = RefusedError if r.status_code < 500 else BuxferError
-        raise kind(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
+        raise RefusedError(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
     return data
 
 
@@ -377,6 +387,9 @@ async def _site_request(method, path, params=None, data=None, only_200=False, ti
                              "The website may have changed or the session expired.")) from None
     if not isinstance(body, dict):
         raise BuxferError(f"Buxfer {path} gave an unexpected answer")
+    msg = str(body.get("mesg") or "").strip()
+    if r.status_code >= 500 and _asks_to_sign_in(msg):  # callers would take these words for an expired session
+        raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for {path})", says=msg)
     return body
 
 
@@ -391,7 +404,7 @@ async def get_form_page(path, params=None):
     body = await _site_request("GET", path, params)
     if body.get("status") != "OK":
         msg = str(body.get("mesg") or "").strip()
-        if "log in" in msg.lower() or "login" in msg.lower():
+        if _asks_to_sign_in(msg):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
         raise BuxferError(f"Buxfer {path} returned an error", says=msg)
     action, fields = parse_form(body.get("html"))
@@ -617,7 +630,7 @@ async def fetch_budget_entries(tag_id):
         message = str(body.get("mesg") or "").strip()
         if message == NO_BUDGET:
             return None
-        if "log in" in message.lower() or "login" in message.lower():
+        if _asks_to_sign_in(message):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
         raise BuxferError(f"Buxfer {BUDGET_EDIT} returned an error", says=message)
     return parse_budget_list(body.get("html"))
@@ -775,7 +788,7 @@ def _sync_progress(body):
 def _check_page(body, text):
     if body.get("status") != "OK":
         msg = str(body.get("mesg") or "").strip()
-        if "log in" in msg.lower() or "login" in msg.lower():
+        if _asks_to_sign_in(msg):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
         raise BuxferError(text, says=msg)
 
@@ -1117,7 +1130,7 @@ async def fetch_membership():
         fields.setdefault(label.lower(), value)
     if not fields.get("plan"):
         msg = str(body.get("mesg") or "").strip()
-        if "log in" in msg.lower() or "login" in msg.lower():
+        if _asks_to_sign_in(msg):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
         raise BuxferError("Buxfer's Membership page has no plan. The session may have expired, or the website may have "
                           "changed", says=msg)
