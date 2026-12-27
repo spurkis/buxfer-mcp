@@ -4,9 +4,15 @@
 # reports a known hole in an action, update the pin by hand instead of waiting for the weekly PR.
 version: 2
 updates:
+  # uv, not pip: it keeps the versions for every system, and the hashes, when it makes requirements*.txt again
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: pip
     directories:
-      - /
       - /.github/scanners/*
     schedule:
       interval: weekly

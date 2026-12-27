@@ -617,7 +617,7 @@ def parse_budget_list(html):
         entries = [_budget_entry(names, row) for row in rows]
         if len({e["budget_id"] for e in entries}) != 1 or len({e["start"] for e in entries}) != len(entries):
             raise ValueError
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, OverflowError):  # OverflowError: a date past the year 9999
         raise BuxferError("Buxfer's list of this budget's entries isn't as expected; the website may have changed") from None
     return sorted(entries, key=lambda e: e["start"])
 
@@ -1093,7 +1093,10 @@ class _MembershipParser(HTMLParser):
             elif tag in ("td", "th") and self.rows:
                 self.rows[-1]["cells"].append("")
             elif tag == "a" and self.rows:
-                link = urllib.parse.urlsplit(a.get("href") or "")
+                try:
+                    link = urllib.parse.urlsplit(a.get("href") or "")
+                except ValueError:
+                    return
                 if link.path == "/membership/invoice":
                     self.rows[-1]["invoice"] = urllib.parse.parse_qs(link.query).get("id", [""])[0]
 

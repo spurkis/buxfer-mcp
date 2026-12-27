@@ -1,0 +1,4 @@
+# To run the tests, on top of requirements.txt. requirements-dev.txt is made from this file.
+-c requirements.txt
+pytest
+hypothesis
