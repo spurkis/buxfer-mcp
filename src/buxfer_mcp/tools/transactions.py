@@ -229,13 +229,14 @@ def place_accounts(fields, ttype, account_id, from_id, to_id):
         fields["accountId"] = fields["fromAccountId"] = account_id
         fields["toAccountId"] = ""
 
-def transfer_sides(ttype, fields):
-    """(from, to) of a transaction of this type, from its edit form: what a transfer keeps on a side that isn't passed."""
-    sides = [fields.get(f) or "" for f in ("fromAccountId", "toAccountId")]
-    if ttype != "transfer":  # its one account is on the side the money goes
-        account = fields.get("accountId") or sides[0] or sides[1]
-        sides = ["", account] if ttype in ("income", "refund") else [account, ""]
-    return ["" if s == "0" else s for s in sides]
+def transfer_sides(t):
+    """(from, to) ids of a website transaction: what it keeps as a transfer on a side that isn't passed. Taken from the
+    record, whose accounts have passed the write limits, and never from the edit form, which may hold others."""
+    kind = t.get("transactionType")
+    if kind == "transfer":
+        return transfers.side_id(t, "fromAccount"), transfers.side_id(t, "toAccount")
+    account = transfers.side_id(t, "account")  # on the side the money goes
+    return ("", account) if kind in ("income", "refund") else (account, "")
 
 async def website_set_transaction(a, not_duplicates=()):
     """Create or change a transaction on the website. a: the tool's arguments. not_duplicates: ids that the caller
@@ -279,6 +280,9 @@ async def website_set_transaction(a, not_duplicates=()):
             return answer("❌ Error: this server can't edit this type of transaction yet", [f"Type: {word(ttype)}"])
         if before.get("isSplit") or before.get("canEdit") is False:
             return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
+        if ttype == "transfer" and account_id:
+            return ("❌ Error: account_id doesn't say which side of the transfer it is, so nothing was changed: use "
+                    "from_account_id or to_account_id. The side you don't pass stays as it is")
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
         await check_policy(txn_accounts(before) | new_accounts)
         if wanted.get("status") == "reconciled":
@@ -300,6 +304,8 @@ async def website_set_transaction(a, not_duplicates=()):
         if ttype == "transfer":
             if not (a["from_account_id"] or a["to_account_id"] or account_id):
                 return "❌ Error: A transfer needs from_account_id and/or to_account_id"
+            if account_id and a["from_account_id"]:
+                return "❌ Error: Give a transfer's source once: as from_account_id, or as account_id or account_name"
         elif not account_id or a["from_account_id"] or a["to_account_id"]:
             return "❌ Error: Give account_id or account_name (from_account_id/to_account_id are only for transfers)"
         accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
@@ -331,16 +337,27 @@ async def website_set_transaction(a, not_duplicates=()):
     if "periodUnit" in fields:
         fields["periodUnit"] = "never"  # any other value makes a repeating transaction
 
-    old_url = fields["url"]
+    old_url, copies_note = fields["url"], ""
     fields["transType"] = str(apix.TYPE_CODES[ttype])
     if wanted.get("type") or account_id or a["from_account_id"] or a["to_account_id"]:
         from_id, to_id = a["from_account_id"], a["to_account_id"]
-        if tid and ttype == "transfer" and not account_id:
-            old_from, old_to = transfer_sides(before.get("transactionType"), fields)
-            from_id, to_id = from_id or old_from, to_id or old_to
+        old_sides = transfer_sides(before) if tid else ("", "")
+        if tid and ttype == "transfer":
+            from_id, to_id = from_id or old_sides[0], to_id or old_sides[1]
         elif tid and not (account_id or from_id or to_id):
             account_id = fields.get("accountId") or fields.get("fromAccountId") or fields.get("toAccountId")
         place_accounts(fields, ttype, account_id, from_id, to_id)
+        if ttype == "transfer":
+            sides = (fields["fromAccountId"], fields["toAccountId"])
+            if sides[0] == sides[1]:
+                return ("❌ Error: A transfer needs two different accounts, so nothing was saved"
+                        + (". To turn it round, pass both from_account_id and to_account_id" if tid else ""))
+            refusal, copies_note = await transfers.check_copies(
+                tid, sides, old_sides, wanted.get("amount") or readback(before, None)["amount"],
+                wanted.get("date") or (before["date"] if tid else datetime.date.today().isoformat()),
+                wanted.get("description") or before.get("description") or "", not_duplicates)
+            if refusal:
+                return refusal
     for field, form_field in (("description", "description"), ("amount", "amount"), ("memo", "memo"),
                               ("url", "url"), ("tags", "tagNames")):
         if field in wanted:
@@ -349,15 +366,6 @@ async def website_set_transaction(a, not_duplicates=()):
         fields["status"] = STATUS_CODES[wanted["status"]]
     # Always send the full date: the form shows this year's dates without a year
     fields["date"] = web_date(wanted.get("date") or (before.get("date") if tid else datetime.date.today().isoformat()))
-
-    if ttype == "transfer":
-        had = {str(i) for i in txn_accounts(before)} if tid else set()
-        refusal = await transfers.check_copies(
-            tid, fields["fromAccountId"], fields["toAccountId"], had, wanted.get("amount") or readback(before, None)["amount"],
-            wanted.get("date") or (before["date"] if tid else datetime.date.today().isoformat()),
-            fields["description"], not_duplicates)
-        if refusal:
-            return refusal
 
     changed = list(wanted) + [k for k in ACCOUNT_ARGS if a[k]]
     audit.write([tid] if tid else [], changed, before=snapshot(before, old_url) if tid else None,
@@ -368,9 +376,9 @@ async def website_set_transaction(a, not_duplicates=()):
     except apix.UnsureError as e:
         raise apix.BuxferError(f"{e} {look}", e.rows) from None
     try:
-        return await read_saved(tid, wanted, *((before,) if tid else (None, query, existing, queries)))
+        return await read_saved(tid, wanted, *((before,) if tid else (None, query, existing, queries))) + copies_note
     except Exception as e:  # whatever went wrong, it's saved: never a failure, nor a public-API fallback
-        return writes.unchecked(e, look) + date_note(wanted.get("date"))
+        return writes.unchecked(e, look) + date_note(wanted.get("date")) + copies_note
 
 def how_to_find(query, description, queries):
     """How to look for a new transaction that couldn't be checked. Listing its date alone isn't enough: Buxfer
@@ -433,7 +441,7 @@ async def read_saved(tid, wanted, before, query=None, existing=(), queries=()):
 
 @tool(name="save_transaction", title="Add or edit a transaction", annotations=WRITE)
 async def save_transaction(transaction_id: str = "", description: str = "", amount: inputs.OptionalNumber = None, account_id: str = "", account_name: str = "", date: str = "", tags: inputs.Names = [], transaction_type: inputs.SaveType = "", status: inputs.Status = "", memo: str = "", url: str = "", from_account_id: str = "", to_account_id: str = "", not_duplicates: inputs.Names = []) -> str:
-    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is. Buxfer never matches the two sides of a transfer, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies: delete the extra one, or, only if they are different transfers, call again with their ids in not_duplicates (a list). The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
+    """Create or change a Buxfer transaction; transaction_id decides. With transaction_id, only the fields you pass change (account_name isn't accepted there; use account_id). Without it, a new transaction is made: description, amount (more than 0) and account_id or account_name are required; transaction_type is expense (default), income, refund or transfer; status is cleared (default), pending or reconciled. tags: a list of full names of existing tags (e.g. ['Home / Repairs']); it replaces the transaction's tags, and an empty list changes nothing. memo (up to 1,000 characters) and url hold notes and links. Date is YYYY-MM-DD. For a transfer pass from_account_id and/or to_account_id; when changing one, a side you leave out stays as it is, and account_id isn't accepted. Buxfer never matches the two sides of a transfer, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies: delete the extra one, or, only if they are different transfers, call again with their ids in not_duplicates (a list). The answer shows the saved transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked. Only works when the server's config allows writes to that account, and any tags added or removed."""
     logger.info("Saving a transaction")
     amount, tags = number_text(amount), joined(tags)
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,

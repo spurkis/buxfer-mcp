@@ -19,9 +19,11 @@ def txn(i, source=None, target=None, account=None, kind="transfer", date="2026-0
 
 
 class Site:
-    """A Buxfer that holds transactions, lists them by account, dates and amount, and saves what is posted."""
+    """A Buxfer that holds transactions, lists them by account, dates and amount, and saves what is posted.
+    form: fields in which its edit form differs from the record."""
 
-    def __init__(self, *rows, broken_search=False):
+    def __init__(self, *rows, broken_search=False, form=None):
+        self.form = form or {}
         self.rows, self.queries, self.posted, self.broken_search = {str(t["id"]): t for t in rows}, [], [], broken_search
 
     async def fetch_transaction(self, i):
@@ -52,6 +54,7 @@ class Site:
                 source = account
             fields.update(parentTid=str(t["id"]), description=t["description"], amount=f"{t['totalAmount']:,}", status="0",
                           accountId=account or source or target, fromAccountId=source, toAccountId=target)
+            fields.update(self.form)
         return "tok", "/w/transaction/add", fields
 
     async def post_form(self, action, token, fields):
@@ -132,7 +135,7 @@ def test_other_edits_look_for_nothing():
     assert site.save(transaction_id="7", description="New").startswith("✅")
     assert site.save(transaction_id="7", from_account_id="12", to_account_id="11").startswith("✅")  # turned round
     assert site.save(transaction_id="7", transaction_type="transfer", amount=5).startswith("✅")
-    assert site.sides(2) == ("12", "11") and not site.queries
+    assert site.sides(2) == ("12", "11") and len(site.queries) == 2  # only for turning it round
     one_sided = Site(txn(7, A), txn(8, target=B))
     assert one_sided.save(transaction_id="7", description="New").startswith("✅") and not one_sided.queries
 
@@ -154,6 +157,39 @@ def test_a_side_that_is_not_passed_stays(before, args, sides):
     """It used to be emptied, which moved the transfer to the other account instead of adding that account."""
     site = Site(txn(7, **before))
     assert site.save(transaction_id="7", **args).startswith("✅") and site.sides() == sides
+
+
+@pytest.mark.parametrize("empty", ["", "0", "13"])
+def test_the_kept_side_comes_from_the_record_not_the_form(empty, monkeypatch):
+    """The limit is checked against the record: an account that only the form has must never be saved."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = Site(txn(7, A), form={"toAccountId": empty})
+    assert site.save(transaction_id="7", from_account_id="11").startswith("✅") and site.sides() == ("11", "")
+
+
+def test_a_form_with_0_for_the_empty_side_looks_for_nothing():
+    site = Site(txn(7, A), form={"toAccountId": "0"})
+    assert site.save(transaction_id="7", description="New").startswith("✅") and not site.queries
+
+
+@pytest.mark.parametrize("before, args, says", [
+    (dict(target=B), {"account_id": "11"}, "which side"),
+    (dict(account=B, kind="income"), {"transaction_type": "transfer", "account_id": "12", "from_account_id": "11"}, "which side"),
+    (dict(source=A, target=B), {"to_account_id": "11"}, "two different accounts"),
+    (None, {"account_id": "13", "from_account_id": "11", "to_account_id": "12"}, "source once"),
+    (None, {"from_account_id": "11", "to_account_id": "11"}, "two different accounts")])
+def test_unclear_sides_are_refused(before, args, says):
+    site = Site(txn(7, **before)) if before else Site()
+    out = site.save(**({"transaction_id": "7"} if before else NEW), **args)
+    assert out.startswith("❌") and says in out and not site.posted
+
+
+def test_a_side_whose_account_changes_direction_is_checked():
+    site = Site(txn(7, A, B), txn(8, B))
+    assert "• 8 |" in site.save(transaction_id="7", from_account_id="12", to_account_id="13") and not site.posted
+    site = Site(txn(7, account=A, kind="income"), txn(8, A))
+    out = site.save(transaction_id="7", transaction_type="transfer", from_account_id="11", to_account_id="12")
+    assert "• 8 |" in out and not site.posted
 
 
 def test_an_expense_made_a_transfer_is_checked():
@@ -188,6 +224,7 @@ def test_a_future_copy_is_searched_for_by_keyword(broken):
     site = Site(txn(7, A, date=day), txn(8, target=B, date=day), broken_search=broken)
     out = site.save(transaction_id="7", to_account_id="12")
     assert out.startswith("✅" if broken else "❌ Not saved") and bool(site.posted) == broken
+    assert ("may have been missed" in out) == broken
 
 
 def test_a_check_that_fails_saves_nothing():

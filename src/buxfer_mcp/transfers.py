@@ -13,11 +13,15 @@ CODE = re.compile(r"[a-z0-9]{5,}")
 UNCHECKED = ("\n\n⚠️ Not checked for duplicates: Buxfer never matches the two sides of a transfer, and looking for a copy "
              "in the other account needs Buxfer's website (sign_in). Look for one with list_transactions.")
 
+NO_SEARCH = ("\n\n⚠️ Buxfer couldn't search for this description, so a copy with a future date in the other account may have been "
+             "missed. Look for one with list_transactions, by other keywords.")
+
 def codes(text):
     """The words of a description that look like a reference: 5 or more letters and digits, with a digit."""
     return {w for w in CODE.findall(str(text or "").lower()) if re.search(r"\d", w)}
 
-def _id(t, key):
+def side_id(t, key):
+    """The id of the account a transaction has under key; "" when that side is empty."""
     account = t.get(key)
     found = account.get("id") if isinstance(account, dict) else None
     return "" if found in (None, "", 0, "0") else str(found)
@@ -34,19 +38,19 @@ def is_copy(t, side, account_id, other_id, amount):
     kind = t.get("transactionType")
     if kind == "transfer":
         this, that = ("toAccount", "fromAccount") if side == "to" else ("fromAccount", "toAccount")
-        return _id(t, this) == account_id and _id(t, that) in ("", other_id)
+        return side_id(t, this) == account_id and side_id(t, that) in ("", other_id)
     # A bank import often has one side of a transfer as plain money in or out
     return kind in (("income", "refund") if side == "to" else ("expense",))
 
-async def find_copies(tid, from_id, to_id, had, amount, date, description):
-    """[(transaction, codes it shares)] for the likely copies in the accounts that the transfer newly gets, best
-    first. had: the ids of the accounts it was in before."""
+async def find_copies(tid, sides, old_sides, amount, date, description):
+    """([(transaction, codes it shares)], note): the likely copies on the sides whose account is new, best first, and
+    what to add to the answer if some couldn't be looked for. sides: the (from, to) account ids."""
     day = datetime.date.fromisoformat(date[:10])
     near = datetime.timedelta(days=NEAR)
     value = float(amount)
-    found = {}
-    for side, account, other in (("from", from_id, to_id), ("to", to_id, from_id)):
-        if account in had:
+    found, note = {}, ""
+    for side, account, other, old in (("from", *sides, old_sides[0]), ("to", *sides[::-1], old_sides[1])):
+        if account == old:
             continue
         query = {"accountId": account, "startDate": (day - near).isoformat(), "endDate": (day + near).isoformat(),
                  "amount": f"{value:.2f}", "amount-matchType": "equal"}
@@ -57,21 +61,21 @@ async def find_copies(tid, from_id, to_id, had, amount, date, description):
                 items = items + (await apix.fetch_transactions(
                     {**query, "keywords": description[:200], "keywords-matchType": "contains_text"}, 200))[0]
             except ValueError:
-                pass  # some descriptions can't be searched for, and that mustn't block the save for good
+                note = NO_SEARCH  # some descriptions can't be searched for, and that mustn't block the save for good
         for t in items:
             if str(t.get("id")) != str(tid) and is_copy(t, side, account, other, value):
                 found[str(t.get("id"))] = (t, codes(description) & codes(t.get("description")))
-    return sorted(found.values(), key=lambda c: not c[1])
+    return sorted(found.values(), key=lambda c: not c[1]), note
 
-async def check_copies(tid, from_id, to_id, had, amount, date, description, not_duplicates):
-    """The answer that stops a save which would probably count a transfer twice, or "" when it can go on."""
-    from_id, to_id = str(from_id or ""), str(to_id or "")
-    if not (from_id and to_id) or {from_id, to_id} <= had:
-        return ""
-    copies = [c for c in await find_copies(tid, from_id, to_id, had, amount, date, description)
-              if str(c[0].get("id")) not in not_duplicates]
+async def check_copies(tid, sides, old_sides, amount, date, description, not_duplicates):
+    """(refusal, note): the answer that stops a save which would probably count a transfer twice, or "" when it can
+    go on, and a note for the answer to the save."""
+    if not all(sides):
+        return "", ""
+    copies, note = await find_copies(tid, sides, old_sides, amount, date, description)
+    copies = [c for c in copies if str(c[0].get("id")) not in not_duplicates]
     if not copies:
-        return ""
+        return "", note
     rows = []
     for t, shared in copies:
         same = f" | same code in both descriptions: {', '.join(quote(c) for c in sorted(shared))}" if shared else ""
@@ -89,4 +93,4 @@ async def check_copies(tid, from_id, to_id, had, amount, date, description, not_
             "don't add another. If the one that's there has only one account, make it a transfer between both "
             "(save_transaction with its id)."),
         "If they're different transfers, call again with the same arguments and their ids in not_duplicates "
-        f"({ids}). If you can't tell, ask the person.")
+        f"({ids}). If you can't tell, ask the person."), ""

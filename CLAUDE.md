@@ -257,6 +257,7 @@ For every other tool, its own description says when to use it.
 - Read-only except save_transaction (create and edit), edit_transactions (bulk edit), split_transaction, unsplit_transaction, upload_statement (upload), delete_transactions, the tag and rule tools, save_repeat (create and change), delete_repeat, save_budget (create and change), delete_budget and sync_accounts
 - A sync covers every linked account; one account can't be synced by itself, and bank sign-ins are up to the person
 - A budget's period, type and start can't be changed, and a deleted period can't be put back
+- A transfer's side can be changed, not emptied
 - A split transaction's own fields (memo, url, ...) can't be edited while it's split: remove the split, edit, split again
 - A date of a repeating transaction (reminder) that was changed by itself, or is the only one left, can't be changed again here
 - No loan/group/contact management
