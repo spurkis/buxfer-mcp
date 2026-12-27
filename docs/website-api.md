@@ -32,7 +32,7 @@ All return JSON. Lists return `{items, numTotalItems, navStart, listSize, ...}`.
 | `GET /apix/rules?navStart=1` | all rules (several hundred came back in one page) | each `{id, data: {filters[], actions[]}}`. Filter: `{filter, matchType, value, valueForDisplay}`, e.g. `description`/`phrase`, `account`/`equal` (value is the account id). Action: `{action, value, valueForDisplay}`, e.g. `tag_add` with a list of `{id, name, relativeName, parentId}` tags. |
 | `GET /apix/accounts?navStart=1` | accounts | adds `type`, `typeName`, `sectionName`, `bank`, `currency` (via ts-client), `balanceInDefaultCurrency`. |
 
-Web pages such as `/a/transactions` and `/transaction/details` return HTML fragments for the old UI, not JSON. Ignore them.
+Web pages such as `/a/transactions` and `/transaction/details` return HTML fragments for the old UI, not JSON. The server reads only the total from `/a/transactions` (see [The list page's own request](#the-list-pages-own-request-website)).
 
 ## What this means for the fields we want
 

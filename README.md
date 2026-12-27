@@ -17,7 +17,7 @@ A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.bu
 - **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
-- **Tags**: List them, create one, rename or move one, or delete them. Deleting a tag takes it off its transactions and deletes its budget.
+- **Tags**: List them, create one, rename or move one, or delete them. Deleting a tag deletes its budget and takes it off its transactions, which get the tag it was under instead, if there is one.
 - **Budgets**: List this month's budgets, see all of one tag's budget, past and future periods included, create a budget for a tag that has none, change its amount, account or rollover, and delete it. A change or delete is for one period, or for a period and all later ones; a delete can also be for the whole budget. A tag has only one budget, and Claude can't replace it by creating another. A budget is for one account or for all of them; for all, every account must be allowed.
 - **Repeating Transactions**: List them, create one, change it, skip one of its dates, or delete it. A change is for one date, or for a date and all later ones. A new one adds its transactions by itself on each date unless you ask for a reminder only. A date you changed by itself can't be changed a second time here, only in Buxfer.
 - **Rules**: List Buxfer's auto-categorisation rules, optionally searching by supplier or tag. Create, replace or delete them, and run one on past transactions if you ask.
@@ -83,7 +83,9 @@ The window uses Playwright's Chromium if installed, otherwise your default brows
 
 ### 4. Save your API token (optional, once)
 
-You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. It works for listing accounts, transactions, tags and this month's budgets, and for adding or editing a single transaction, all through Buxfer's public API, which has fewer fields. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain:
+You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. It works for listing accounts, transactions, tags and this month's budgets, and for adding or editing a single transaction, all through Buxfer's public API, which has fewer fields. Editing isn't possible this way while `BUXFER_WRITE_ACCOUNTS` (step 5) lists only some accounts, as that API can't say which account a transaction is in. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain.
+
+**Warning:** this command sends your Buxfer email and password to Buxfer. Run it only in your own terminal, never through Claude or another agent, and don't paste your password into a chat.
 
 ```bash
 .venv/bin/python -c '

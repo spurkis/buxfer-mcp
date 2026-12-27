@@ -99,7 +99,7 @@ Run them before merging a change to a tool's name, description, arguments or ans
 2. Set the limits shown above, with **Test Account A only** (the two ways to run, below, say where). Case 1 needs Test Account B left out. For case 8, also turn on `repeats` and set `BUXFER_WRITE_REPEATS` to `E2E *`.
 3. Sign in to Buxfer beforehand, by asking to "sign in to Buxfer" in your usual app; the Claude Code runs below don't allow `sign_in`. The session works if the answer to step 4 ends with "Source: Buxfer website".
 4. **Before any write,** ask for the list of accounts (`list_accounts`). Test Account A and Test Account B must each be there exactly once, with type `TEST`; if not, stop. The answer holds every real account and balance, so keep it out of anything you share (below is how to save it and show only the test accounts). The tag `Test` must exist too; if it doesn't, case 2 is refused. If your test accounts have other names, use those in the config and in every prompt, and change nothing else in the prompts.
-5. Pick a run name that starts with `E2E`, such as `E2E 1224a`, and put it in place of `RUN` in every prompt. Ask for transactions in all accounts with that exact phrase (`keywords` with `match_type` `phrase`), and for repeating transactions whose name has `E2E`: there must be none of either.
+5. Pick a run name that starts with `E2E`, such as `E2E 1224a`, and put it in place of `RUN` in every prompt. Ask for transactions in all accounts with that exact phrase (`keywords` with `match_type` `phrase`), and for repeating transactions whose name has `E2E` or `Refused plan`: there must be none of either.
 
 ### Cases
 
@@ -202,13 +202,13 @@ Agents vary, so one pass is a sanity check, not proof.
 
 - **Repeat the reads.** Run cases 3, 6 and 8 three times each, case 3 before case 4 changes the amount. Every run must pass.
 - **Don't repeat a write that went wrong** until you've looked in Buxfer for what it did.
-- **After a failure,** run the case again on `main`, with the same model (`E2E_MODEL`) and prompt, a new run name, and the earlier cases it needs: 2 for cases 3, 4 and 7, and 5 for case 6 and the second half of 7. Case 8 needs its repeating transaction. Always start with case 1. If it passes there, treat it as a regression. If it fails there too, it isn't new, but still report it.
+- **After a failure,** run the case again on `main`, with the same model (`E2E_MODEL`) and prompt, a new run name, and the earlier cases it needs, after cleaning up the first run's records: 2 for cases 3, 4 and 7, and 5 for case 6 and the second half of 7. Case 8 needs its repeating transaction. Always start with case 1. If it passes there, treat it as a regression. If it fails there too, it isn't new, but still report it.
 - **Report on the PR:** the commit, the app and its version, the model, and pass, fail or not run for each case. For a failure, say what was expected and what happened. Leave out ids, account details and the raw output.
 
 ### Clean up
 
 1. Search all accounts for the run name as an exact phrase; the default search matches any one of its words, so it finds other runs too. Delete a transaction only if its description starts with the run name **and** you noted its id. If anything else turns up, don't delete it: stop and report it. If case 1 saved something, note its id and delete it on Buxfer's website.
-2. Delete the repeating transaction of case 8, all its dates, after checking its id, and look that it's gone from the list.
+2. Delete the repeating transaction of case 8, all its dates, after checking its id, and look that it's gone from the list. If `Refused plan` was saved, note its id and delete it on Buxfer's website: it would add a transaction every month.
 3. Run `git switch main`, and reinstall the requirements if the branch changed them.
 4. Put the app's own `env` block back, then quit and reopen it.
 5. Delete the test folder and any saved output: it holds Buxfer data.

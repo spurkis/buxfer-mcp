@@ -134,7 +134,7 @@ Because the public API only supports a small subset of actions users need. Linki
    2. **Force HTTPS**, so all requests are encrypted.
    3. **Credentials live in the OS keychain by default.** That means the website `session` and API `token`, on macOS, Windows and Linux via the `keyring` library.
    4. **Credentials in environment variables is a fallback option**, and the server logs a warning whenever it uses one as plain-text is less secure. This includes the Claude config.
-   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched by a short snippet in the README that the person runs, not by the server. It reads the password at a hidden prompt, sends it to Buxfer’s `/api/login` over HTTPS and saves only the token in the keychain. The password never reaches a file, the shell history, the process list, Claude or the server. The README also has a command for anyone who already has a token.
+   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched by a short snippet in the README that the person runs, not by the server. It reads the password at a hidden prompt, sends it to Buxfer’s `/api/login` over HTTPS and saves only the token in the keychain. The password never reaches a file, the shell history, the process list, Claude or the server. The README warns what the snippet does, and to run it only in one's own terminal, never through an agent. It also has a command for anyone who already has a token.
 3. **The user experience is simple.**
    1. **Avoid manual steps**, so users can get started without deep tech skills.
    2. **Prefer browser-based sign-in**, for a familiar experience.
@@ -143,7 +143,7 @@ Because the public API only supports a small subset of actions users need. Linki
 4. **Optional extras are available.**
    1. **Optional commands and config are well documented**, for people who need or prefer specific controls. The README gives exact commands.
 5. **The website API is the default,** and the public API is the fallback because it only supports a small subset of what users need.
-   - The answer of a tool that can use either API says which it used, to keep users and agents informed.
+   - The answer of a tool that can use either API says which it used, to keep users and agents informed. `raw=true` is the exception: its JSON names the public API only when an expired session was the reason for using it.
 
 ## Reads
 
@@ -298,7 +298,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** everything uses the website API.
-- **No session (or expired), token saved:** `list_accounts`, `list_transactions`, `list_tags`, `list_budgets` and `save_transaction` use the public API and say so. Their website-only options (`keywords`, `amount` as a filter, `include_forecast`, one tag's budget, `memo`, `url`, the Reconciled status) and every other tool ask the person to sign in.
+- **No session (or expired), token saved:** `list_accounts`, `list_transactions`, `list_tags`, `list_budgets` and `save_transaction` use the public API and say so. Their website-only options (`keywords`, `amount` as a filter, `include_forecast`, one tag's budget, `memo`, `url`, the Reconciled status) and every other tool ask the person to sign in. An edit with `save_transaction` is refused while `BUXFER_WRITE_ACCOUNTS` lists only some accounts, as the public API can't say which account a transaction is in.
 - **Neither:** tools ask the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `sign_in` explains how to install it; everything else works.
