@@ -45,7 +45,6 @@ async def website_or_public(website, public, start=1):
             logger.info("Website session expired; using the public API")
             return with_source(with_note(FALLBACK_NOTE + (START_NOTE if start > 1 else ""), await public()), "public API")
         except Exception as e:
-            logger.error(f"Website read failed: {e}")
             return failure(e)
     if not credentials.get_token():
         return f"🔒 {apix.SIGN_IN_MESSAGE}"
@@ -64,8 +63,8 @@ async def signed_in(work, doing, nothing=""):
     except write_policy.PolicyError as e:
         return failure(e, "🔒")
     except Exception as e:
-        if not isinstance(e, (ValueError, apix.BuxferError)):  # those are expected, and the answer says it all
-            logger.error(f"Error {doing}: {type(e).__name__}")
+        if not hasattr(e, "rows"):  # ours are expected, and the answer says it all
+            logger.error(f"Error {doing}")  # failure() logs what and where
         return failure(e)
 
 MATCH_TYPES = {"any": "contains_text", "contains": "contains_text", "contains_text": "contains_text",

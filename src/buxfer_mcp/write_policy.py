@@ -3,11 +3,11 @@
 BUXFER_WRITES says which kinds of write are on: `on`, `yes`, `true` or `all` for every kind, or a comma-separated
 list of KINDS (e.g. `transactions, tags`). Unset, empty, `off`, `no` or `false`: none. BUXFER_WRITE_ACCOUNTS lists the
 accounts writes may change, comma-separated: account ids, account names, or name patterns where
-`*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, `all` or `*` allows every
+`*` matches any characters (e.g. `Loan *`). Names ignore case. Unset, or `all` or `*` by itself, allows every
 account. BUXFER_WRITE_TAGS does the same for tags, and BUXFER_WRITE_REPEATS for repeating transactions (below). Set them in the `env` block of the Claude
 config; changes apply after restarting Claude. BUXFER_ALLOW_RECONCILE and BUXFER_ALLOW_DELETE turn those
 two off inside the kinds that are on (below). A limit that is there but empty, an unclear value or a
-misspelled BUXFER_WRITE... or BUXFER_ALLOW... name stops every tool: see settings_problem.
+misspelled name stops every tool: see settings_problem.
 """
 import contextlib
 import contextvars
@@ -24,6 +24,9 @@ LIMITS = ("BUXFER_WRITE_ACCOUNTS", "BUXFER_WRITE_TAGS", "BUXFER_WRITE_REPEATS")
 ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_ALLOW_DELETE")
 SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
 PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
+KNOWN = (*SETTINGS, "BUXFER_BULK_MAX_WITHOUT_DIALOG", "BUXFER_AUDIT_LOG", "BUXFER_AUDIT_LOG_VALUES", "BUXFER_REQUEST_DELAY",
+         "BUXFER_TOKEN", "BUXFER_SESSION_COOKIE")  # every setting of the server
+TYPOS = 2  # letters added, left out or changed that still make a name a misspelled setting
 HOW_TO = "see the README, 'Allow writes'"
 
 # Whether a check has passed in this tool call: apix.py sends no write before that (must_have_checked)
@@ -49,24 +52,56 @@ def must_have_checked():
 
 
 def settings_problem():
-    """What is wrong with the write settings' names, empty limits or unclear switches; "" when nothing is. A limit
-    the server doesn't see allows everything, so a mistake here must stop the server rather than pass unnoticed.
-    Only names that start with one of PREFIXES are checked. The text never shows a setting's value."""
-    unknown = [f"{quote(name)} isn't a setting (the write settings are {', '.join(SETTINGS)})"
-               for name in sorted(os.environ)
-               if name.strip().upper().startswith(PREFIXES) and name not in SETTINGS]
-    problems = list(unknown)
+    """What is wrong with the settings' names, the limits or the switches; "" when nothing is. A limit the server
+    doesn't see allows everything, so a mistake here must stop the server rather than pass unnoticed. Names are
+    checked that start with one of PREFIXES, or with BUXFER and are nearly a setting's. The text never shows a value."""
+    problems, writes = [], False
+    for name in sorted(os.environ):
+        upper = name.strip().upper()
+        if name in KNOWN or not upper.startswith("BUXFER"):
+            continue
+        meant = meant_setting(upper)
+        about_writes = upper.startswith(PREFIXES) or meant in SETTINGS
+        if not meant and not about_writes:
+            continue
+        hints = ([f"did you mean {meant}?"] if meant else []) + (
+            [f"the write settings are {', '.join(SETTINGS)}"] if about_writes else [])
+        problems.append(f"{quote(name)} isn't a setting ({'; '.join(hints)})")
+        writes = writes or about_writes
     problems += [f"{name} is empty: list what writes may change, use `all`, or remove the setting to allow everything"
                  for name in LIMITS if name in os.environ and not os.environ[name].replace(",", " ").strip()]
+    problems += [f"{name} has `all` or `*` beside other entries: use `all` by itself for everything, or remove it to allow "
+                 "only the others" for name in LIMITS if ALL & (found := _lower(name)) and found - ALL]
     problems += [f"{name} must be `yes` or `no` (true, on, false and off work too), or be removed, which means yes"
                  for name in SWITCHES if name in os.environ and _switch(name) not in YES | NO]
     if not problems:
         return ""
-    return (f"The Buxfer server's write settings have a mistake, so it does nothing until it's fixed: "
+    return (f"The Buxfer server's settings have a mistake, so it does nothing until it's fixed: "
             f"{'; '.join(problems)}. The person has to correct the `env` block of the server's entry in the app's "
             f"config and restart the app ({HOW_TO})."
             + (" Correct a misspelled name rather than delete it: leaving out an account, tag or repeat "
-               "limit allows every one of them, and leaving out a BUXFER_ALLOW setting allows what it's about." if unknown else ""))
+               "limit allows every one of them, and leaving out a BUXFER_ALLOW setting allows what it's about." if writes else ""))
+
+
+def meant_setting(name):
+    """The setting that a name is at most TYPOS letters away from, or ""."""
+    away, nearest = min((_distance(name, known), known) for known in KNOWN)
+    return nearest if away <= TYPOS else ""
+
+
+def _distance(a, b):
+    """How many letters to add, leave out or change to make a into b."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row = row, [i]
+        for j, y in enumerate(b, 1):
+            row.append(min(last[j] + 1, row[-1] + 1, last[j - 1] + (x != y)))
+    return row[-1]
+
+
+def _lower(setting):
+    """A list setting's entries, in lower case."""
+    return {e.strip().lower() for e in os.environ.get(setting, "").split(",") if e.strip()}
 
 
 def _switch(name):
@@ -81,7 +116,7 @@ def writes_on(kind="transactions"):
 
 def _kinds():
     """The BUXFER_WRITES entries, in lower case."""
-    return {e.strip().lower() for e in os.environ.get("BUXFER_WRITES", "").split(",") if e.strip()}
+    return _lower("BUXFER_WRITES")
 
 
 def check_on(kind="transactions"):
@@ -112,7 +147,7 @@ class PolicyError(Exception):
 def _entries(setting):
     """A limit's entries; None means everything."""
     entries = [e.strip() for e in os.environ.get(setting, "").split(",") if e.strip()]
-    if not entries or ALL & {e.lower() for e in entries}:
+    if all(e.lower() in ALL for e in entries):  # beside other entries it's a mistake: see settings_problem
         return None
     return entries
 

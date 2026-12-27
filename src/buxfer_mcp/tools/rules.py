@@ -52,7 +52,6 @@ async def list_rules(search: str = "", start: int = 1) -> str:
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
-        logger.error(f"Error listing rules: {e}")
         return failure(e)
     return listing.whole("⚙️ **Buxfer Rules**", "rules", rules, format_rule, matches, search, start)
 

@@ -4,7 +4,7 @@ import re
 
 from .. import apix, audit, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, place, quote, word
 from ..inputs import joined, number_text
 from ..website import find_by_name
 from ..writes import SIDES, check_amount, check_policy, check_tags, compare, diffs_note, side_ids, web_date
@@ -80,7 +80,6 @@ async def list_repeats(search: str = "", start: int = 1) -> str:
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
-        logger.error(f"Error listing repeats: {e}")
         return failure(e)
     return listing.whole("🔁 **Buxfer Repeating Transactions**", "repeating transactions", repeats, format_repeat,
                          matches, search, start)
@@ -422,7 +421,7 @@ async def find_date(r, date, apply_to):
         try:
             dates, last = await calendar_past(repeat_id, following, following)
         except ValueError as e:  # the list has vouched for the date; the answer says what wasn't checked
-            logger.warning(f"Couldn't read the calendar before a skip: {type(e).__name__}")
+            logger.warning(f"Couldn't read the calendar before a skip: {place(e)}")
             dates, last = {}, 0
         return following, following, dates if following in dates else None, last
     if apply_to == "one_date":

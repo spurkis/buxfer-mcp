@@ -3,7 +3,7 @@ import datetime
 
 from .. import apix, audit, inputs, pacing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, explain_sent, fmt_amount, ident, name_of, quote
+from ..formatting import Problem, answer, explain_sent, fmt_amount, ident, name_of, place, quote
 from ..inputs import number_text
 from ..website import find_by_name, website_or_public
 from ..writes import check_amount, web_date
@@ -71,7 +71,7 @@ async def budget_of_tag(ref):
         except (apix.SessionError, pacing.BusyError):
             raise
         except ValueError as e:
-            logger.warning(f"Couldn't read a budget entry's form: {type(e).__name__}")
+            logger.warning(f"Couldn't read a budget entry's form: {place(e)}")
             unread += 1
     return answer(f"📊 **Budget of one tag** ({len(entries)} {'entry' if len(entries) == 1 else 'entries'}, oldest first)",
                   [f"Tag: {name_of(tag)} (ID {ident(tag.get('id'))})",

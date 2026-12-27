@@ -67,8 +67,10 @@ async def split_records(fields):
         return [await apix.fetch_transaction(str(fields["tid"]))]
     except apix.SessionError:
         raise
-    except ValueError:
+    except ValueError as e:
         pieces = [await apix.fetch_transaction(str(row[4])) for row in split_rows(fields) if row[4]]
+        if not pieces and not isinstance(e, apix.RefusedError):
+            raise  # it couldn't be read, which says nothing about its account
         if not any(map(txn_accounts, pieces)):
             raise apix.BuxferError("Couldn't tell which account this split transaction is in, so nothing was changed")
         return pieces
@@ -169,7 +171,7 @@ async def website_set_split(tid, pieces):
 @tool(name="split_transaction", title="Split a transaction", annotations=WRITE)
 async def split_transaction(transaction_id: str, pieces: list[SplitPiece]) -> str:
     """Split one Buxfer transaction into pieces, or replace its existing pieces (transaction_id may be the split transaction or any of its pieces; existing pieces are changed in place, keeping their status, but giving fewer pieces than before makes the split again, with new piece ids). Each piece has an amount (more than 0) and optionally a description (default: the transaction's), tags (a list of full names of existing tags) and transaction_type (expense, income or refund; default: the transaction's). The pieces must add up to the transaction's amount exactly, counting expenses as negative; give 2 to 50. Each piece becomes its own transaction in Buxfer. Expenses, income and refunds only, not transfers. Set the memo and url before splitting: Buxfer can't change them on a split transaction. The answer shows the pieces, with their ids, as Buxfer reads them back. Only works when the server's config allows writes to that account, and any tags added or removed; needs the Buxfer website session (sign_in)."""
-    logger.info(f"Splitting transaction {transaction_id}")
+    logger.info("Splitting a transaction")
     try:
         [tid] = ids_of(transaction_id, 1)
     except Problem as e:
@@ -212,7 +214,7 @@ async def website_delete_split(tid):
 @tool(name="unsplit_transaction", title="Remove splits", annotations=WRITE)
 async def unsplit_transaction(transaction_id: str) -> str:
     """Remove all the pieces of a split Buxfer transaction (give its id or any piece's id), so it is one transaction again (same id, same amount). Its memo and url can then be changed with save_transaction, and it can be split again with split_transaction. The answer lists the pieces that were removed. Only works when the server's config allows writes to that account; needs the Buxfer website session (sign_in)."""
-    logger.info(f"Removing splits of {transaction_id}")
+    logger.info("Removing a split")
     try:
         [tid] = ids_of(transaction_id, 1)
     except Problem as e:

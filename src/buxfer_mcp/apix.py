@@ -36,6 +36,18 @@ class SessionError(Exception):
     rows = ()  # the text is all ours: see formatting.explain
 
 
+class BuxferError(Problem):
+    """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
+
+
+class RefusedError(BuxferError):
+    """Buxfer understood a read and answered with an error of its own, as it does for a record it doesn't have. A
+    timeout, a server that is down or an unreadable answer is never one: they say nothing about the record."""
+
+
+SERVER_PROBLEM = "Buxfer's own server had a problem"
+
+
 async def apix_get(path, params=None):
     cookie = credentials.get_session()
     if not cookie:
@@ -53,7 +65,11 @@ async def apix_get(path, params=None):
 
     if r.status_code in (301, 302, 303, 307, 308, 401, 403):
         raise SessionError("Buxfer website session has expired. " + SIGN_IN_MESSAGE)
-    if "json" not in r.headers.get("content-type", ""):
+    is_json = "json" in r.headers.get("content-type", "")
+    if r.status_code >= 500 and not is_json:
+        raise BuxferError(f"{SERVER_PROBLEM} (HTTP {r.status_code} for /apix/{path}). This says nothing about the sign-in "
+                          "or the record. Try again later")
+    if not is_json:
         raise SessionError("Buxfer returned a web page instead of data; the session has probably expired. " + SIGN_IN_MESSAGE)
     try:
         data = r.json()
@@ -64,7 +80,8 @@ async def apix_get(path, params=None):
         msg = err.get("message", "") if isinstance(err, dict) else str(err or "")
         if any(w in msg.lower() for w in ("access denied", "log in", "login", "session")):
             raise SessionError("Buxfer refused the website session. " + SIGN_IN_MESSAGE)
-        raise Problem(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
+        kind = RefusedError if r.status_code < 500 else BuxferError
+        raise kind(f"Buxfer /apix/{path} returned an error (HTTP {r.status_code})", says=msg)
     return data
 
 
@@ -153,8 +170,7 @@ async def fetch_total(params):
     /a/transactions returns the list as HTML (the account page's own request); only the total is
     read from it, so no rows are scraped. Same filters as /apix/transactions; forecast left out."""
     body = await _site_request("GET", "/a/transactions", {**params, "enableForecast": "false"})
-    if body.get("status") != "OK":
-        raise BuxferError("Buxfer's transaction list returned an error", says=body.get("mesg"))
+    _check_page(body, "Buxfer's transaction list returned an error")
     html = body.get("html") or ""
     m = TOTAL_RE.search(html)
     if m:
@@ -165,10 +181,6 @@ async def fetch_total(params):
 
 
 # === Website forms (writes). See docs/website-api.md, "Adding a transaction". ===
-
-class BuxferError(Problem):
-    """Buxfer refused a write, or answered in a way we don't recognise (fail closed)."""
-
 
 class UnsureError(BuxferError):
     """A write was sent, but without a clear answer: it may have been saved. Never a SessionError, as
@@ -361,7 +373,8 @@ async def _site_request(method, path, params=None, data=None, only_200=False, ti
     except ValueError:
         unchanged = "; nothing was changed by this step" if method == "GET" else ""
         raise BuxferError(f"Buxfer {path} didn't answer with data (HTTP {r.status_code}){unchanged}. "
-                          "The website may have changed or the session expired.") from None
+                          + (f"{SERVER_PROBLEM}." if r.status_code >= 500 else
+                             "The website may have changed or the session expired.")) from None
     if not isinstance(body, dict):
         raise BuxferError(f"Buxfer {path} gave an unexpected answer")
     return body
@@ -430,8 +443,7 @@ async def post_for_form(path, token, data):
         body = await _site_request("POST", path, data={**data, "__authToken": token})
     except pacing.BusyError as e:
         raise BuxferError(f"{e} This only asked for a form; nothing was changed") from None
-    if body.get("status") != "OK":
-        raise BuxferError(f"Buxfer {path} returned an error", says=body.get("mesg"))
+    _check_page(body, f"Buxfer {path} returned an error")
     action, fields = parse_form(body.get("html"))
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
@@ -468,8 +480,7 @@ async def fetch_repeat_dates(repeat_id, offset):
     links to /reminder?id=&eventDate= are read. An unreadable date in one stops it: taken for no date, it would look
     skipped or deleted."""
     body = await _site_request("GET", "/reminders", {"periodType": "month_current", "periodOffset": offset})
-    if body.get("status") != "OK":
-        raise BuxferError("Buxfer's calendar of repeating transactions returned an error", says=body.get("mesg"))
+    _check_page(body, "Buxfer's calendar of repeating transactions returned an error")
     p = _LinkParser()
     p.feed(body.get("html") if isinstance(body.get("html"), str) else "")
     dates = {}
@@ -1031,6 +1042,8 @@ async def fetch_invoice(invoice_id):
         err = body.get("error")
         raise BuxferError("Buxfer didn't return the invoice",
                           says=body.get("mesg") or (err.get("message") if isinstance(err, dict) else err))
+    if r.status_code >= 500:
+        raise BuxferError(f"Buxfer didn't return the invoice: {SERVER_PROBLEM} (HTTP {r.status_code}). Try again later")
     if r.status_code != 200 or len(r.content) > INVOICE_MAX or not INVOICE_RE.search(r.text):
         raise BuxferError(f"Buxfer didn't return an invoice (HTTP {r.status_code}). The id may be wrong, the session "
                           "may have expired, or the website may have changed")

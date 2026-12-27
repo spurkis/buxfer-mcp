@@ -6,9 +6,13 @@ answer() makes. See docs/ADR/0002-safer-shorter-reads.md.
 """
 import functools
 import json
+import logging
+import os
 import re
 import secrets
 import unicodedata
+
+logger = logging.getLogger("buxfer-server")
 
 # === TEXT FROM BUXFER ===
 
@@ -86,10 +90,27 @@ class Problem(ValueError):
         self.says = str(says or "").strip()
         self.rows = [*rows, *([f"Buxfer says: {quote(self.says)}"] if self.says else [])]
 
+PACKAGE = os.path.dirname(os.path.abspath(__file__))
+
+def place(error):
+    """An exception for the log: its type, and the last line of our code it came through. Never its text, which may
+    repeat a value from Buxfer."""
+    while isinstance(error, BaseExceptionGroup):
+        error = error.exceptions[0]
+    where, trace = "", error.__traceback__
+    while trace:
+        path = os.path.abspath(trace.tb_frame.f_code.co_filename)
+        if path.startswith(PACKAGE + os.sep):
+            where = f" at {os.path.relpath(path, PACKAGE).replace(os.sep, '/')}:{trace.tb_lineno}"
+        trace = trace.tb_next
+    return type(error).__name__ + where
+
 def explain(error):
-    """(text, rows) of an exception. One that isn't ours may repeat a value from Buxfer, so it's quoted."""
+    """(text, rows) of an exception. One that isn't ours may repeat a value from Buxfer, so it's quoted; as it wasn't
+    expected, the log gets its place. The answer says all there is to say about ours."""
     if hasattr(error, "rows"):
         return str(error), list(error.rows)
+    logger.error(f"Unexpected {place(error)}")
     return f"unexpected {type(error).__name__}.", [f"Details: {quote(error)}"] if str(error) else []
 
 NO_CHANGE = re.compile(r"[;.] nothing was (?:changed|deleted|saved)\.?$", re.I)

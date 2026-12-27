@@ -45,6 +45,8 @@ def tag_path(name):
     for p in parts:
         if "," in p or '"' in p:
             raise Problem(f"Tag names can't hold a comma or a double quote: {p!r}")
+        if any(ord(c) > 0xFFFF for c in p):
+            raise Problem(f"Tag names can't hold emoji or other 4-byte characters, as Buxfer cuts the name there: {quote(p)}")
         if len(p) > TAG_PART_MAX:
             raise Problem(f"Each part of a tag name is at most {TAG_PART_MAX} characters: {p[:20]!r}...")
     return " / ".join(parts)

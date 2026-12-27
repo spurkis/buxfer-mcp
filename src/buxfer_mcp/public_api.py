@@ -105,7 +105,6 @@ async def public_tx_accounts() -> str:
         return "❌ Error: Unexpected response format from Buxfer API"
         
     except Exception as e:
-        logger.error(f"Error listing accounts: {e}")
         return failure(e)
 
 PAGE_SIZE = 100  # /api/transactions returns 100 per page
@@ -152,7 +151,6 @@ async def public_tx_transactions(account_id: str = "", account_name: str = "", t
         return await listing.transactions(fetch, start, limit, keep, lambda t: (t, None), used, raw, notes)
 
     except Exception as e:
-        logger.error(f"Error listing transactions: {e}")
         return failure(e)
 
 def format_budget(budget):
@@ -184,7 +182,6 @@ async def public_tx_budgets() -> str:
         return "❌ Error: Unexpected response format from Buxfer API"
 
     except Exception as e:
-        logger.error(f"Error listing budgets: {e}")
         return failure(e)
 
 def format_tag(tag):
@@ -209,5 +206,4 @@ async def public_tx_tags(search: str = "", start: int = 1) -> str:
         return "❌ Error: Unexpected response format from Buxfer API"
 
     except Exception as e:
-        logger.error(f"Error listing tags: {e}")
         return failure(e)

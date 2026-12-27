@@ -8,11 +8,12 @@ import typing
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 from pydantic import BaseModel, ValidationError
 
 from . import audit, pacing, write_policy
-from .formatting import word
+from .formatting import failure, word
 from .version import __version__
 
 # Configure logging to stderr
@@ -133,7 +134,12 @@ def tool(name, title, annotations, removed=None):
         @functools.wraps(fn)
         async def call(*args, **kwargs):
             with pacing.tool_call(), write_policy.tool_call(), audit.recording(name) as entry:
-                text = await fn(*args, **kwargs)
+                try:
+                    text = await fn(*args, **kwargs)
+                except MCPError:
+                    raise
+                except Exception as e:  # here, as the SDK would log its text, which may hold Buxfer's
+                    text = failure(e)
                 failed = text.startswith(FAILED)
                 if failed:
                     entry.result = entry.failure
