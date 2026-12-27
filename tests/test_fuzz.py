@@ -257,8 +257,9 @@ def test_a_saved_page_keeps_its_text_in_place(first, second):
 # --- files, JSON and small values ---
 
 START, END = "2025-01-01", "2025-01-31"
-csv_file = st.sampled_from(["", "ID,Date,Amount,Account\n"]).flatmap(lambda head: st.lists(st.lists(st.sampled_from(["ID", "Date", "Amount", "Account", "IOU", "2025-01-05", "1", "Sample", "=1+1", '"', '"x"y']) | text,
-                             max_size=6).map(",".join), max_size=6).map(lambda lines: head + "\n".join(lines)))
+CELLS = ["ID", "Date", "Amount", "Account", "IOU", "2025-01-05", "1", "Sample", "=1+1", '"', '"x"y']
+csv_lines = st.lists(st.lists(st.sampled_from(CELLS) | text, max_size=6).map(",".join), max_size=6).map("\n".join)
+csv_file = st.builds(lambda head, lines: head + lines, st.sampled_from(["", "ID,Date,Amount,Account\n"]), csv_lines)
 ofx_file = st.lists(st.sampled_from(["<OFX>", "</OFX>", "<STMTRS>", "<CCSTMTRS>", "<INVSTMTRS>", "<STMTTRN>", "</STMTTRN>", "<ACCTID>1",
                                      "<FITID>1", "<DTPOSTED>20250105", "<DTPOSTED>2025", "<BALAMT>1"]) | text, max_size=14).map(
                                          lambda parts: "<OFX>" + "\n".join(parts) + "</OFX>")
@@ -266,10 +267,11 @@ qif_file = st.lists(st.sampled_from(["!Type:Bank", "D2025-01-05", "D2024-01-05",
     lambda lines: "!Type:Bank\n" + "\n".join(lines))
 
 
+@pytest.mark.parametrize("files", [csv_file, ofx_file, qif_file, text], ids=["csv", "ofx", "qif", "text"])
 @fuzz
-@given(csv_file | ofx_file | qif_file | text, st.binary(max_size=20), st.none() | st.just(("1",)) | st.just(("Sample",)))
-def test_an_export_is_checked_or_refused(content, extra, allowed):
-    data = content.encode("utf-8", "surrogatepass")
+@given(st.data(), st.binary(max_size=20), st.none() | st.just(("1",)) | st.just(("Sample",)))
+def test_an_export_is_checked_or_refused(files, data, extra, allowed):
+    data = data.draw(files).encode("utf-8", "surrogatepass")
     for check in exports.CHECKS.values():
         for file in (data, data + extra, extra + data):
             try:
