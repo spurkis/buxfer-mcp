@@ -185,6 +185,14 @@ def test_edit_changes_only_given_fields_and_reads_back(policy):
     assert out.endswith("_Source: Buxfer website_")
 
 
+def test_editing_a_transaction_that_a_repeat_added_never_sends_a_repeat(policy):
+    policy("on", "11")
+    form = FORM_HTML.replace('name="periodUnit" value="never"', 'name="periodUnit" value="2"')
+    site = FakeSite(web_txn(), web_txn(totalAmount=5, amount=-5), form=form)
+    assert call(site, transaction_id="7", amount="5").startswith("✅ Transaction updated")
+    assert site.posted["periodUnit"] == "never" and site.posted["parentTid"] == "7" and site.posted["amount"] == "5.00"
+
+
 @pytest.mark.parametrize("after, shown", [("cleared", False), ("pending", True)])
 def test_edit_shows_a_status_change_only_when_there_is_one(policy, after, shown):
     policy("on", "11")

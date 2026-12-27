@@ -898,6 +898,23 @@ def test_move_one_date(n):
     assert to in left(site) and month_on(n) not in left(site) and len(site.posts) == 1
 
 
+def test_a_change_never_reaches_a_date_already_added(log):
+    """The calendar also links the dates whose transactions Buxfer has added."""
+    added = LATER - datetime.timedelta(days=1)  # in the same month, so the server reads it
+    site, asked = Site(repeat(nextExecution=str(LATER))), []
+    site.dates = lambda i, offset: [added] * (offset == 2) + Site.dates(site, i, offset)
+    answer = site.answer
+    site.answer = lambda method, path, query, form: asked.append(query.get("eventDate")) or answer(method, path, query, form)
+    for apply_to in ("one_date", "this_and_future"):
+        text, is_error = site.change(apply_to, str(added), amount=120)
+        assert is_error and "before the next date" in text and site.posts == [] and log() == [], text
+    text, _ = site.change(amount=120)
+    assert text.startswith(f"✅ Changed {LATER} and the dates after it."), text
+    (path, form), = site.posts
+    assert path == "/w/reminder/save" and form["eventDate"] == str(LATER) and form["editMode"] == "schedule_future"
+    assert str(LATER) in asked and str(added) not in asked
+
+
 def test_change_from_a_later_date():
     site = Site(repeat())
     text, _ = site.change(date=str(LAST), amount=120)
