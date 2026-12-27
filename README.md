@@ -172,7 +172,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 **What the account limit does on uploads.** With `BUXFER_WRITE_ACCOUNTS` listing only some accounts, `upload_statement` refuses a file that names another account, or that it can't check:
 
 - **OFX, QFX:** one account's statement per file, without the account number of a transfer's other side.
-- **QIF:** a bank, cash or credit card list, whose categories (`L` lines) may not name an account. Leave out split lines (`S`, `E`, `$`).
+- **QIF:** a bank, cash or credit card list, without square brackets, and whose categories (`L` lines) may not name an account. Leave out split lines (`S`, `E`, `$`).
 - **CSV:** no limit, as its columns can't hold an account.
 - **IIF, JSON:** refused.
 
