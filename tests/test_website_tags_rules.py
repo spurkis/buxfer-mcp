@@ -401,3 +401,9 @@ def test_delete_rules(monkeypatch):
     assert site.posts == []
     out = site.call(tools.rules.delete_rules, "500")
     assert site.posts == [("/w/rule/delete", {"id": "500"})] and out.startswith("🗑️ Deleted 1 rule")
+
+
+def test_a_blank_rule_id_makes_no_new_rule():
+    site = Site()
+    out = site.call(tools.rules.save_rule, [RF(field="description", value="x")], [RA(action="tag_add", value="Other")], rule_id="  ")
+    assert out.startswith("❌") and "rule_id is a number" in out and site.posts == []

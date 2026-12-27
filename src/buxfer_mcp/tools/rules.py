@@ -280,10 +280,10 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
 async def save_rule(filters: list[RuleFilter], actions: list[RuleAction], rule_id: str = "", apply_to_past: bool = False) -> str:
     """Create a Buxfer rule, or replace one as a whole (give rule_id from list_rules). filters (all must match, up to 5): field description, amount, date, account or transaction_type, with match and value. actions (up to 5): tag_add (full tag names, comma-separated; tags must exist), description_edit, description_remove, type_edit, status_edit, transfer_set_source or transfer_set_destination (an account name or id; the same rule must also have type_edit with the value transfer). apply_to_past=true also runs it on existing transactions. When the server's config limits accounts (BUXFER_WRITE_ACCOUNTS), the rule needs an 'account =' filter for an allowed account, a transfer source or destination must be allowed too, and replacing a rule needs the same of the old one; tags it adds must be allowed by BUXFER_WRITE_TAGS. Needs the Buxfer website session (sign_in)."""
     logger.info("Saving a rule")
-    rule_id = str(rule_id).strip()
-    if rule_id and not rule_id.isdigit():
+    if rule_id and not str(rule_id).strip().isdigit():  # a blank one too: it was meant to replace a rule
         return "❌ Error: rule_id is a number from list_rules"
-    return await writes.save(lambda: website_save_rule(rule_id, filters, actions, apply_to_past), "saving a rule")
+    return await writes.save(lambda: website_save_rule(str(rule_id).strip(), filters, actions, apply_to_past),
+                             "saving a rule")
 
 async def check_deletable(ids):
     """The rules with these ids, read and checked."""

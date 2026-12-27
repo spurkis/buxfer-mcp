@@ -250,7 +250,7 @@ async def tagged_transactions(tag):
 
 def uses_refused(what, tag):
     return write_policy.PolicyError(
-        f"Deleting or renaming a tag changes everything that has it. This one is on {what} outside the accounts that "
+        f"Deleting or renaming a tag changes everything that has it, and a rename the tags under it too. The tag named below is on {what} outside the accounts that "
         f"BUXFER_WRITE_ACCOUNTS allows ({write_policy.HOW_TO}). Nothing was changed.", [tag_line(tag)])
 
 async def check_deletable(refs):

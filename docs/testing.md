@@ -225,7 +225,7 @@ Agents vary, so one pass is a sanity check, not proof.
 - Whether a JSON or OFX statement can bring in transactions as Reconciled (QIF and IIF don't: see [website-api.md](website-api.md)). With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
-- Renaming or moving a tag that has tags under it: the server takes it that their full names change too.
+- Renaming a tag, or one above it, when it has a budget or is on a repeating transaction or on more than 500 transactions; moving a tag that has tags under it to another parent.
 - Whether a rule's `account =` filter also matches the other side of a transfer, and whether a QIF or IIF file that names another account adds anything there.
 - Which kinds of transactions Buxfer returns without an account. While accounts are limited, the server refuses to change them.
 - A budget made before its account was archived, one whose account was deleted, moving one from an archived account to another, and one period of a budget on an archived account or for all accounts; changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.

@@ -20,6 +20,7 @@ MEMO_MAX = 1000
 # One save at a time, from its first read to its last. Buxfer's forms post every field, so of two saves at once the
 # second would put back what the first changed; and each could find the other's new transaction, repeat or rule.
 SAVING = asyncio.Lock()
+MAX_QUEUE = 60  # seconds a save waits behind others. An app may stop waiting and send it again, so it mustn't run much later
 
 class Turn:
     """One tool call's hold on SAVING. It can let go while a person answers a dialog, and take it again."""
@@ -29,9 +30,15 @@ class Turn:
         self.lock = None
 
     async def take(self):
-        """Wait for the lock. Returns whether another call has had it since this one did."""
+        """Wait for the lock. Returns whether another call has had it since this one did. Raises
+        Problem when that takes too long."""
         lock = SAVING
-        await lock.acquire()
+        try:
+            async with asyncio.timeout(MAX_QUEUE):
+                await lock.acquire()
+        except TimeoutError:
+            raise Problem("Another change to Buxfer is still running, so this one wasn't started and nothing was saved. "
+                          "Wait a minute before trying again") from None
         self.lock, others, Turn.last = lock, Turn.last is not self, self
         return others
 
