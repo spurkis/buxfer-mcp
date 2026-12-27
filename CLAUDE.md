@@ -22,7 +22,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 - Never log an exception's text, which may hold Buxfer's (`formatting.place` gives what may be logged).
 
 **Requests to Buxfer**
-- Website calls stay in `apix.py`, and public API calls in `public_api.py`. The public API only reads: don't add a write there without the checks a website save has.
+- Website calls stay in `apix.py` and `pages/`, and public API calls in `public_api.py`. The public API only reads: don't add a write there without the checks a website save has.
 - Every request goes through `pacing.read` or `pacing.write` (any POST). Never add a delay in a tool, and never send a write again.
 - A missing or expired website session must never break the reads that fall back to the public API.
 - Never open `/sync?accountId=`, which may start a sync, and never start a sync in a test without the maintainer's yes for that run.
@@ -30,7 +30,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 
 **Writes**
 - Run every write tool's work through `writes.save(work, doing)`. It holds the lock that makes saves run one at a time, and isn't re-entrant. Check arguments that need no request before it.
-- Check the write limits first, with `write_policy.check` or `check_on`, or a check that calls one. `apix.py` refuses to send a POST when none passed in the same tool call; `_site_request(reads=True)` is only for a POST that changes nothing.
+- Check the write limits first, with `write_policy.check` or `check_on`, or a check that calls one. `apix.py` refuses to send a POST when none passed in the same tool call; `site_request(reads=True)` is only for a POST that changes nothing.
   - A tool that deletes also calls `write_policy.check_delete` first, and one that sets a status calls `check_reconcile`.
   - A write to transactions that exist calls `writes.check_transactions`, which refuses one whose accounts can't be read while accounts are limited.
   - A budget without an account is for all accounts: `check_account` in `tools/budgets.py` refuses it unless every account is allowed.
@@ -70,7 +70,9 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 | `writes.py` | the lock, checks and confirmations that write tools share |
 | `write_policy.py` | the write limits, from the `BUXFER_WRITE…` and `BUXFER_ALLOW…` settings |
 | `transfers.py` | looks for a likely copy of a transfer before `save_transaction` gives it another account |
-| `apix.py` | the website client. Every form, and every page read with `_site_request`, goes through `site_url`; the other requests use fixed paths or their own check. A new dialog's form address goes in `FORM_ACTIONS`, unless its caller checks it |
+| `apix.py` | the website client: errors, the session, the requests that every page and form goes through, and the `/apix` reads. A request opens its client with `connect` and calls `check_signed_in` on the answer. Every form, and every page read with `site_request`, goes through `site_url`; the other requests use fixed paths or their own check. A new dialog's form address goes in `FORM_ACTIONS`, unless its caller checks it |
+| `pages/` | what is particular to one part of Buxfer's website, its requests and how its HTML is read: `repeats` (the calendar), `budgets`, `sync`, `upload`, `membership`, `export`. Call them as `pages.budgets.…`. When Buxfer changes a page, start here |
+| `forms.py` | reads a form's fields, check boxes and choices from HTML. Buxfer's own dropdowns aren't `<select>`s |
 | `public_api.py` | the public API client. The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way |
 | `pacing.py` | the gate for every request: gaps, and back-off on 429 and 503 |
 | `formatting.py`, `listing.py` | how answers and long lists are written |
@@ -104,4 +106,4 @@ Dependencies go in `requirements.in`. Never edit `requirements.txt` by hand: it'
 
 ## Tests
 
-Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names.
+Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `pages.budgets.fetch_budget_entries`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names.

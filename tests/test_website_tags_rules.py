@@ -263,6 +263,18 @@ def test_rule_menus_keep_to_their_own_choices():
                                              "value-transaction_type-filter-0": [("3", "Expense")]}
 
 
+def test_a_dropdowns_choices_are_read_whatever_is_between_their_tags():
+    html = """<div class="UIDropdown"> <input type="hidden" name="a" value="2"> <div class="x"> <!-- never closed -->
+        <div value="1" class="realOption">
+          <div class="optionValue"> <div>One &amp; only</div> <span>more</span></div>
+        </div>
+        <div class="selected realOption" value="2"><img src="x"/>Two</div>
+        <div name="b" class="UIDropdown"><div class="realOption" value="3">Three</div></div>
+        <div name="c" class="UIDropdown"></div>"""
+    assert forms.parse_choices(html) == {"a": [("1", "One & only", False), ("2", "Two", True)], "b": [("3", "Three", False)]}
+    assert forms.parse_form_options(html) == {"a": [("1", "One & only"), ("2", "Two")], "b": [("3", "Three")]}
+
+
 def test_rule_filters_on_a_type_by_name():
     site = Site()
     site.call(tools.rules.save_rule, [RF(field="account", value="11"), RF(field="transaction_type", value="expense")],
