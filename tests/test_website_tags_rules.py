@@ -11,7 +11,7 @@ pytestmark = pytest.mark.usefixtures("allow_writes")
 RF, RA = tools.rules.RuleFilter, tools.rules.RuleAction
 
 
-EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": "3"}  # a filter, as Buxfer keeps it
+EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": 3}  # a filter, as Buxfer keeps it
 
 
 class Site:
@@ -249,11 +249,11 @@ def test_a_dropdowns_choices_are_read_whatever_is_between_their_tags():
         <div value="1" class="realOption">
           <div class="optionValue"> <div>One &amp; only</div> <span>more</span></div>
         </div>
-        <div class="selected realOption" value="2"><img src="x"/>Two</div>
-        <div name="b" class="UIDropdown"><div class="realOption" value="3">Three</div></div>
+        <div class="selected realOption" value="2"><img src="x"/>Two<b>B</b></div>
+        <div name="b" class="UIDropdown"><div class="realOption" value="3"><i></i>Three</div></div>
         <div name="c" class="UIDropdown"></div>"""
-    assert forms.parse_choices(html) == {"a": [("1", "One & only", False), ("2", "Two", True)], "b": [("3", "Three", False)]}
-    assert forms.parse_form_options(html) == {"a": [("1", "One & only"), ("2", "Two")], "b": [("3", "Three")]}
+    assert forms.parse_choices(html) == {"a": [("1", "One & only more", False), ("2", "TwoB", True)], "b": [("3", "Three", False)]}
+    assert forms.parse_form_options(html) == {"a": [("1", "One & only"), ("2", "Two")], "b": [("3", "")]}
 
 
 def test_rule_filters_on_a_type_by_name():
@@ -315,7 +315,7 @@ def test_a_type_that_is_not_from_buxfers_menu_does_not_count(monkeypatch):
 
 
 @pytest.mark.parametrize("type_filter, allowed", [
-    (EXPENSE, True), ({**EXPENSE, "value": 9}, True), ({**EXPENSE, "value": "Income"}, True),
+    (EXPENSE, True), ({**EXPENSE, "value": 9, "valueForDisplay": "Refund"}, True), ({**EXPENSE, "value": 10}, False), ({**EXPENSE, "value": "Income"}, True),
     (None, False), ({**EXPENSE, "matchType": "not_equal"}, False), ({**EXPENSE, "value": "6"}, False),
     ({**EXPENSE, "value": ["3", "6"]}, False), ({**EXPENSE, "value": None}, False), ({**EXPENSE, "value": []}, False)])
 def test_an_old_rules_type_filter_is_checked(monkeypatch, type_filter, allowed):

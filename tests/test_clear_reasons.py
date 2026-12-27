@@ -132,6 +132,12 @@ def test_a_sent_write_stays_unsure_after_a_server_problem(buxfer, write_checked)
             run(apix.post_form("/w/tag/add", "tok", {}))
 
 
+def test_an_upload_recognises_an_expired_session(buxfer, write_checked):
+    buxfer(302, "")
+    with pytest.raises(apix.SessionError, match="expired"):
+        run(pages.upload.upload_file("a.csv", b"x"))
+
+
 def test_a_form_by_post_recognises_an_expired_session(buxfer, write_checked):
     buxfer(200, {"status": "ERROR", "mesg": "Please log in to continue"})
     with pytest.raises(apix.SessionError):

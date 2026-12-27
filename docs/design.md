@@ -206,7 +206,7 @@ Each safeguard is described once: here, or in the ADR that decided it, which thi
 - **Say why a record is locked.** Buxfer still gives a deleted transaction's record, locked like a piece of a split. So before refusing, the server asks for its edit form, which says that it was deleted (`writes.why_locked`).
 - **Say what is already gone.** A bulk delete that stops part-way lists what it deleted, and a split that can't be made again says the old one was removed and what its pieces were.
 - **Nothing private in the server's own log.** `httpx` logs request addresses, which can hold the API token or a description, so its logging is limited to warnings.
-- **With accounts limited, a statement file must be for one account** (`statements.py`). The file is checked before it's sent, and Buxfer is told the format it was checked as, never `auto`. An OFX file may hold one account's statement, no account of a transfer's other side, and not the id or name of another Buxfer account as its own. A QIF file may hold only a bank, cash or credit card list with the fields for date, amount, payee, memo, number, cleared and address. A CSV's `type` column is refused. So are IIF, whose rows name their accounts, and JSON, whose format isn't known, and text in UTF-16. The checks name the QIF fields and OFX account tags that may be there, so any other is refused.
+- **With accounts limited, a statement file must be for one account** (`statements.py`). The file is checked before it's sent, and Buxfer is told the format it was checked as, never `auto`. An OFX file may hold one account's statement, and no account of a transfer's other side. A QIF file may hold only a bank, cash or credit card list with the fields for date, amount, payee, memo, number, cleared, address and category, with no square brackets anywhere, and no category with another account's name. A CSV's columns can't hold an account. Refused are IIF, whose rows name their accounts, and JSON, whose format isn't known, and any text in UTF-16 or with unusual control characters. The checks name the QIF fields and OFX account tags that may be there, so any other is refused.
 - **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
 - **Every write is logged** (see Audit log).
 - **Refuse arguments a tool doesn't take.** The MCP SDK drops them without a word, so a mistyped filter would look as if it had been applied. Every tool names them and does nothing else; one that was removed says what to use instead (`app.py`).
@@ -332,7 +332,7 @@ All set `readOnlyHint`.
 
 - **`requirements.in`** holds what the server uses itself, with exact versions. `pyproject.toml` reads it. `mcp` comes without its `[cli]` extra (typer, rich and others), which only its developer commands use. The SDK itself needs starlette and uvicorn, even over stdio, so those stay.
 - **`requirements.txt`** is made from it: every package underneath too, each with its version and the hashes of its files. One file covers macOS, Windows and Linux, and Python 3.11 and later. As it has hashes, `pip install -r requirements.txt` refuses any file that doesn't match, without an extra option.
-- **`requirements-dev.in`** and **`requirements-dev.txt`** are the same for running the tests.
+- **`requirements-dev.in`** and **`requirements-dev.txt`** are the same for running the tests, and for building the package in CI.
 - **`cryptography` has two versions.** It has no ready-made build for Intel Macs from 49 on, so those get 48, and would otherwise need a compiler to install it. Version 48 has published holes, in checking certificate chains and in decrypting PKCS#7 messages. The server does neither, but Dependabot may warn about it. To drop Intel Macs, remove both `cryptography` lines from `requirements.in`, and `macos-15-intel` from the tests workflow.
 
 Never edit the `.txt` files by hand. After changing a `.in` file, make them again with [uv](https://docs.astral.sh/uv/), in this order:
@@ -344,7 +344,7 @@ uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-new
 
 That changes only what it must. Before a release, add `--upgrade` to bring everything underneath up to date as well: Dependabot's weekly PRs cover only the packages in the `.in` files, and its security PRs the rest. `--exclude-newer 7d` leaves out releases under a week old, as a hijacked one is often noticed within days.
 
-CI installs `requirements.txt` with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
+When these files change, on `main` and weekly, CI installs both with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
 
 ## Design review (21 Dec 2026)
 

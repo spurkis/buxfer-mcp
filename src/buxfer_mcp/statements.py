@@ -5,7 +5,7 @@ from .write_policy import HOW_TO, PolicyError
 
 ENDINGS = {".ofx": "ofx", ".qfx": "ofx", ".csv": "csv", ".qif": "qif", ".iif": "iif", ".json": "json"}
 QIF_TYPES = ("!type:bank", "!type:cash", "!type:ccard")
-QIF_FIELDS = "DTUPMNCA^"  # date, amount (twice), payee, memo, number, cleared, address, end of the row
+QIF_FIELDS = "DTUPMNCAL^"  # date, amount (twice), payee, memo, number, cleared, address, category, end of the row
 OFX_ACCOUNT_TAGS = {"BANKACCTFROM", "CCACCTFROM", "ACCTID", "ACCTTYPE", "ACCTKEY"}
 
 
@@ -15,16 +15,28 @@ def kind_of(name, kind):
 
 
 def check(kind, data, others):
-    """Raise PolicyError unless nothing in this file can name another account. others: the ids and names of the
-    accounts it isn't uploaded to."""
-    problem = "" if kind in CHECKS else f"{kind.upper()} files can name other accounts"
-    if not problem:
-        # Text in UTF-16 would pass the checks below unread. Any other encoding keeps the characters they look for
-        problem = ("it isn't plain text in UTF-8 or a similar encoding" if b"\0" in data
-                   else CHECKS[kind](data.decode("latin-1").removeprefix("\xef\xbb\xbf"), others))
+    """Raise PolicyError unless nothing in this file can name another account. others: the names of the accounts it
+    isn't uploaded to."""
+    problem = f"{kind.upper()} files can name other accounts"
+    if kind in CHECKS:
+        text = _text(data)
+        # NUL: text in UTF-16, which the checks would pass unread. The others may end a line for Buxfer, but not here
+        problem = ("it has characters that a plain text file doesn't have" if HIDDEN.search(text)
+                   else CHECKS[kind](text, others))
     if problem:
         raise PolicyError(f"With BUXFER_WRITE_ACCOUNTS set, this file can't be uploaded: {problem}. Nothing was uploaded. "
                           f"The person can upload it on Buxfer's website ({HOW_TO}).")
+
+
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x85\u2028\u2029]")
+
+
+def _text(data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1").replace("\xef\xbb\xbf", "\ufeff")
+    return text.lstrip("\ufeff \t\r\n").removesuffix("\x1a")  # old programs end a file with Ctrl-Z
 
 
 def _lines(text):
@@ -32,32 +44,36 @@ def _lines(text):
 
 
 def _csv(text, others):
-    if any(line.startswith("!") for line in _lines(text)) or text.lstrip()[:1] in ("<", "{", "["):
+    if (text[:1] in ("<", "{", "[") or re.search("ofxheader|<ofx", text, re.I)
+            or any(line.startswith("!") or line == "^" for line in _lines(text))):
         return "it doesn't look like a CSV"
     return ""
 
 
 def _qif(text, others):
     lines = _lines(text)
-    if not lines or lines[0].lower() not in QIF_TYPES:
+    headers = [line.replace(" ", "").lower() in QIF_TYPES for line in lines]
+    if not any(headers[:1]):
         return "a QIF file must start with !Type:Bank, !Type:Cash or !Type:CCard"
-    if any(line[0].upper() not in QIF_FIELDS for line in lines[1:]):
-        return ("a QIF file may only have the lines D, T, U, P, M, N, C, A and ^, as others can name another account. "
-                "Leaving out the category (L) and split (S, E, $) lines makes it fit")
+    rows = [line for line, header in zip(lines, headers) if not header]
+    if any(line[0].upper() not in QIF_FIELDS or "^" in line and line != "^" for line in rows):
+        return ("a QIF file may only have the lines D, T, U, P, M, N, C, A, L and ^, as others can name another account, "
+                "and ^ only on a line of its own. Leave out split lines (S, E, $)")
+    names = {str(o).strip().lower() for o in others}
+    if "[" in text or "]" in text or any(line[0].upper() == "L" and line[1:].strip().lower() in names for line in rows):
+        return ("a QIF file may not have a category (L line) with the name of an account, nor square brackets anywhere, as "
+                "both can make a row a transfer. Without them it's an ordinary expense or income")
     return ""
 
 
 def _ofx(text, others):
     tags = [t.upper() for t in re.findall(r"<\s*([^\s<>/]+)", text)]
-    if "OFX" not in tags or "!ENTITY" in tags:
+    if not re.match(r"ofxheader|<\?xml|<\?ofx|<ofx>", text, re.I) or "OFX" not in tags or "!ENTITY" in tags:
         return "it doesn't look like an OFX file"
     if tags.count("ACCTID") > 1:
         return "it holds more than one account's statement. Upload one file for each account"
     if any("ACCT" in t and t not in OFX_ACCOUNT_TAGS for t in tags):
         return "it names another account, such as the other side of a transfer"
-    number = re.search(r"<\s*ACCTID[^>]*>([^<\r\n]*)", text, re.I)  # Buxfer's own exports have its account id here
-    if number and number.group(1).strip().lower() in {str(o).strip().lower() for o in others}:
-        return "it's the statement of another Buxfer account"
     return ""
 
 
