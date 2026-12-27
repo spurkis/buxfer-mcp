@@ -62,9 +62,10 @@ async def sign_in(clear: inputs.about(bool, "true removes the saved session inst
         except apix.RefusedError:
             logger.warning("Buxfer refused the session check")
         except Exception as e:  # says nothing about the session, so don't ask for a new one
-            return failure(e, "❌ Couldn't check the Buxfer session:") + (
-                "\n\nThe saved session was kept. If this goes on, sign_in with clear=true removes it, and sign_in then "
-                "opens the sign-in window.")
+            return failure(e, "❌ Couldn't check the Buxfer session:") + "\n\nThe session was kept. If this goes on, " + (
+                f"the person can remove {credentials.SESSION_ENV} from the app's config and restart the app; sign_in then "
+                "opens the sign-in window." if credentials.session_source() == "config" else
+                "sign_in with clear=true removes it, and sign_in then opens the sign-in window.")
 
     if session_text is None:
         logger.info("Opening Buxfer sign-in window")

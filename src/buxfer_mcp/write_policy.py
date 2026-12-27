@@ -71,7 +71,7 @@ def settings_problem():
     problems += [f"{name} is empty: list what writes may change, use `all`, or remove the setting to allow everything"
                  for name in LIMITS if name in os.environ and not os.environ[name].replace(",", " ").strip()]
     problems += [f"{name} has `all` or `*` beside other entries: use `all` by itself for everything, or remove it to allow "
-                 "only the others" for name in LIMITS if ALL & (found := _lower(name)) and found - ALL]
+                 "only the others" for name in LIMITS if len({_is_all(e) for e in _lower(name)}) == 2]
     problems += [f"{name} must be `yes` or `no` (true, on, false and off work too), or be removed, which means yes"
                  for name in SWITCHES if name in os.environ and _switch(name) not in YES | NO]
     if not problems:
@@ -102,6 +102,11 @@ def _distance(a, b):
 def _lower(setting):
     """A list setting's entries, in lower case."""
     return {e.strip().lower() for e in os.environ.get(setting, "").split(",") if e.strip()}
+
+
+def _is_all(entry):
+    """Whether a limit's entry stands for everything: `all`, or nothing but `*`."""
+    return entry.lower() in ALL or not entry.strip("*")
 
 
 def _switch(name):
@@ -147,7 +152,7 @@ class PolicyError(Exception):
 def _entries(setting):
     """A limit's entries; None means everything."""
     entries = [e.strip() for e in os.environ.get(setting, "").split(",") if e.strip()]
-    if all(e.lower() in ALL for e in entries):  # beside other entries it's a mistake: see settings_problem
+    if all(map(_is_all, entries)):  # beside other entries it's a mistake: see settings_problem
         return None
     return entries
 
