@@ -102,6 +102,10 @@ def sets_transfer(options, field, value):
     label = next((l for v, l in field_choices(options, field) if v == value), "") or value
     return str(label).strip().lower() == "transfer"
 
+# The types whose transactions have one account each, so that an account filter says everything about where they are
+ONE_ACCOUNT = ("expense", "income", "refund")
+ONE_ACCOUNT_VALUES = {*ONE_ACCOUNT, *(str(apix.TYPE_CODES[t]) for t in ONE_ACCOUNT)}
+
 def transfer_account(accounts, value):
     """(id, name) of a transfer's account, given either. Buxfer's rule form takes only the name, so a name that
     two accounts share is refused, even when the id was given: Buxfer could pick the other one, which
@@ -131,7 +135,7 @@ async def rule_fields(filters, actions, options, accounts):
         raise Problem("A rule needs at least one filter and one action")
     if len(filters) > RULE_ROWS or len(actions) > RULE_ROWS:
         raise Problem(f"A rule has at most {RULE_ROWS} filters and {RULE_ROWS} actions")
-    out, account_filters, transfers, tag_names, types = {}, set(), set(), [], []
+    out, account_filters, one_account, transfers, tag_names, types = {}, set(), False, set(), [], []
     for n, f in enumerate(filters):
         kind = f.field.strip().lower()
         if kind not in RULE_FILTERS:
@@ -156,6 +160,11 @@ async def rule_fields(filters, actions, options, accounts):
         out[f"filter-{n}"] = kind
         out[f"matchType-{kind}-filter-{n}"] = match_choice(options, f"matchType-{kind}-filter-{n}", match)
         out[f"value-{kind}-filter-{n}"] = match_choice(options, f"value-{kind}-filter-{n}", value) if kind != "account" else value
+        if kind == "transaction_type" and match == "equal":
+            sent = out[f"value-{kind}-filter-{n}"]
+            label = next((l for v, l in field_choices(options, f"value-{kind}-filter-{n}") if v == sent), "") or sent
+            # a name that isn't from the menu was sent as it is, and Buxfer takes only the menu's number
+            one_account = one_account or (label != sent or str(sent).isdigit()) and str(label).strip().lower() in ONE_ACCOUNT_VALUES
     for n, a in enumerate(actions):
         kind = a.action.strip().lower()
         if kind not in RULE_ACTIONS:
@@ -180,7 +189,7 @@ async def rule_fields(filters, actions, options, accounts):
     if transfers and not (types and all(types)):
         raise Problem("Buxfer only sets a transfer's source or destination in a rule that also sets the type to transfer: "
                       "add the action type_edit with the value transfer, and no other type")
-    return out, account_filters, transfers, tag_names
+    return out, account_filters, one_account, transfers, tag_names
 
 def raw_ids(value):
     """The account ids in a rule's filter or action value, which may be an id, {id, name} or a list of either."""
@@ -188,11 +197,14 @@ def raw_ids(value):
     return {str(v.get("id") if isinstance(v, dict) else v) for v in items or [None]}
 
 def rule_scope(rule):
-    """(account filters as (id, match), transfer accounts it sets as (action, id), tag names it adds)
-    from /apix/rules data."""
+    """(account filters as (id, match), whether a type filter keeps it to ONE_ACCOUNT, transfer accounts it
+    sets as (action, id), tag names it adds) from /apix/rules data."""
     data = rule.get("data") or {}
     filters = {(i, f.get("matchType")) for f in data.get("filters") or [] if f.get("filter") == "account"
                for i in raw_ids(f.get("value"))}
+    one_account = any(f.get("filter") == "transaction_type" and f.get("matchType") == "equal"
+                      and {str(i).strip().lower() for i in raw_ids(f.get("value"))} <= ONE_ACCOUNT_VALUES
+                      for f in data.get("filters") or [])
     transfers, tags = set(), []
     for a in data.get("actions") or []:
         if a.get("action") in TRANSFER_ACTIONS:
@@ -201,12 +213,13 @@ def rule_scope(rule):
             raw = a.get("value")
             items = raw if isinstance(raw, list) else [raw]
             tags += [str(v.get("name") if isinstance(v, dict) else v) for v in items if v]
-    return filters, transfers, tags
+    return filters, one_account, transfers, tags
 
-async def check_rule_policy(account_filters, transfers, tag_names):
+async def check_rule_policy(account_filters, one_account, transfers, tag_names, rule_id=""):
     """A rule changes transactions in every account it reaches, so with a restricted
-    BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter.
-    The accounts it moves transfers from or to must be allowed as well, but don't limit what it reaches."""
+    BUXFER_WRITE_ACCOUNTS it must be limited to allowed accounts by an `account = <id>` filter,
+    and to types with one account, as a transfer's other side may be anywhere. The accounts it moves transfers from or
+    to must be allowed as well, but don't limit what it reaches. rule_id: for a rule as it is in Buxfer now."""
     write_policy.check_on("rules")
     if not write_policy.all_accounts_allowed() and not any(m == "equal" for _, m in account_filters):
         raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a rule must have an 'account = ...' filter "
@@ -217,6 +230,15 @@ async def check_rule_policy(account_filters, transfers, tag_names):
         raise write_policy.PolicyError("An account in this rule couldn't be read, so it can't be checked against "
                                        f"BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}). Nothing was changed.")
     await check_policy(ids, kind="rules")
+    if not write_policy.all_accounts_allowed() and not one_account:
+        raise write_policy.PolicyError(
+            (f"Rule {rule_id}, as it is now, may change transfers with accounts outside BUXFER_WRITE_ACCOUNTS, so this "
+             "server can't replace or delete it. The person can do that on Buxfer's Rules page"
+             if rule_id else
+             "With BUXFER_WRITE_ACCOUNTS set, a rule must also have a 'transaction_type = ...' filter for "
+             f"{', '.join(ONE_ACCOUNT[:-1])} or {ONE_ACCOUNT[-1]}, because a transfer's other account may not be allowed. "
+             "For more than one of these types, save a rule for each")
+            + f" ({write_policy.HOW_TO}). Nothing was changed.")
     if tag_names:
         write_policy.check_tags(tag_names, kind="rules")
 
@@ -228,7 +250,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
         old = next((r for r in before if str(r.get("id")) == str(rule_id)), None)
         if not old:
             raise Problem(f"No rule with id {rule_id} (see list_rules)")
-        await check_rule_policy(*rule_scope(old))
+        await check_rule_policy(*rule_scope(old), rule_id=rule_id)
         token, action, fields, html = await apix.get_form_page("/rule/edit", {"id": rule_id})
         if str(fields.get("id")) != str(rule_id):
             raise apix.BuxferError("Buxfer's edit form is for a different rule; nothing was changed")
@@ -262,9 +284,12 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
     data = got.get("data") or {}
     matches = (len(data.get("filters") or []), len(data.get("actions") or [])) == (len(filters), len(actions))
     # by id: the form took the names, so make sure Buxfer picked the accounts that were checked, each on its side
-    asked, saved = scope[1], rule_scope(got)[1]
+    saved_filters, saved_one_account, saved, _ = rule_scope(got)
+    asked = scope[2]
     right_accounts = asked == saved
-    audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches and right_accounts)
+    # with accounts limited, the filters that keep the rule inside the limit must be there as well
+    right_filters = write_policy.all_accounts_allowed() or (saved_filters == scope[0] and saved_one_account)
+    audit.done([got.get("id")], after={str(got.get("id")): data}, matches=matches and right_accounts and right_filters)
     past = " It was also applied to past transactions." if apply_to_past else ""
     if not right_accounts:
         def ids(transfers):
@@ -274,6 +299,10 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
                       "server refuses to, because the saved account is outside BUXFER_WRITE_ACCOUNTS, they can do it on "
                       "Buxfer's Rules page.",
                       [format_rule(got), f"  Account ids asked for: {ids(asked)}", f"  Account ids saved: {ids(saved)}"])
+    if not right_filters:
+        return answer("⚠️ Saved, but the rule's account and type filters don't read back as asked, so it may reach accounts "
+                      f"outside BUXFER_WRITE_ACCOUNTS. The rule is active now.{past} Tell the person: it has to be checked, "
+                      "and corrected or deleted, on Buxfer's Rules page.", [format_rule(got)])
     if not matches:
         return answer("⚠️ Saved, but the rule reads back differently:", [format_rule(got)])
     verb = "Replaced" if rule_id else "Created"
@@ -286,7 +315,7 @@ async def save_rule(
         rule_id: inputs.about(str, "The one to replace, from list_rules") = "",
         apply_to_past: inputs.about(bool, "true also runs it on existing transactions") = False,
 ) -> str:
-    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one. Use apply_to_past, which changes existing transactions, only when the person asked for that."""
+    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one and a 'transaction_type =' filter for expense, income or refund. Use apply_to_past, which changes existing transactions, only when the person asked for that."""
     logger.info("Saving a rule")
     if rule_id and not str(rule_id).strip().isdigit():  # a blank one too: it was meant to replace a rule
         return "❌ Error: rule_id is a number from list_rules"
@@ -301,7 +330,7 @@ async def check_deletable(ids):
     if missing:
         raise Problem(f"No rule with id {', '.join(missing)} (see list_rules); nothing was deleted")
     for i in ids:
-        await check_rule_policy(*rule_scope(rules[i]))
+        await check_rule_policy(*rule_scope(rules[i]), rule_id=i)
     return [rules[i] for i in ids]
 
 async def website_delete_rules(ids, ctx):

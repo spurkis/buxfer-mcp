@@ -2,7 +2,7 @@
 import os
 import re
 
-from .. import apix, audit, inputs, write_policy, writes
+from .. import apix, audit, inputs, statements, write_policy, writes
 from ..app import WRITE, logger, tool
 from ..formatting import Problem, answer, quote, word
 from ..inputs import joined
@@ -89,6 +89,11 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         raise write_policy.PolicyError("With BUXFER_WRITE_TAGS set, tags can't be imported from a file "
                                        f"({write_policy.HOW_TO}). Nothing was uploaded. Use ignore for that column.")
 
+    if not write_policy.all_accounts_allowed():
+        others = [a.get("name") for a in await apix.fetch_items("accounts") if str(a.get("id")) != str(account_id)]
+        kind = statements.kind_of(name, kind)
+        statements.check(kind, data, others)
+
     before = await apix.fetch_total({"accountId": account_id})
     # A file might carry a status, which the server doesn't look for, so count what came out of it
     reconciled = {"accountId": account_id, "status": "reconciled"}
@@ -104,7 +109,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
     if tags_limited:
         fields.pop("shouldImportTags", None)  # the file's tags can't be checked against the limit
-    if is_csv or tags_limited:  # tags_limited: a CSV under another name could use a saved map with a tags column
+    if is_csv or tags_limited or not write_policy.all_accounts_allowed():
+        # limits: a CSV under another name could use a saved map that no one here has seen
         # A saved map makes Buxfer skip the column map and can import nothing; always see it
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
@@ -173,13 +179,18 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     warning = (f"⚠️ The account has {more} more Reconciled transaction{'s' if more != 1 else ''} than before the upload, although "
                f"{write_policy.ALLOW_RECONCILE} is no. The file, or a rule in Buxfer, may have set that. Tell the person, "
                "so they can check." if more > 0 else "")
+    # Live 2026-12-27, twice: money out came in as money in, and the reply said nothing
+    type_note = ("⚠️ The file has the word 'transfer'. If that's a row's type, Buxfer may have saved the transfer in the wrong "
+                 "direction (money out as money in), and without its other account. Check those rows with list_transactions, "
+                 "and tell the person about any that are wrong."
+                 if "type" in columns and b"transfer" in data.replace(b"\0", b"").lower() else "")
     # fetch_total has no keywords, so Buxfer leaves future rows out of every count here
     future_note = ("ℹ️ The MCP server's own count" + (", and the check for new Reconciled ones," if watch else "") + " can't see transactions dated "
                    "after today. If the file has future dates, look for those rows with list_transactions and `keywords`.")
     # After an OFX upload mesg is empty, and the result is only in the reply's page content
     msg = str(body.get("mesg") or "").strip() or apix.status_message(body.get("html"))
     text = f"{'⚠️' if warning else '✅'} Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
-    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, type_note, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(

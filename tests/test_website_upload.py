@@ -259,3 +259,101 @@ def test_csv_without_a_date_format_stops_when_buxfer_has_none():
     site = Site(csv=True)
     out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date, memo, amount")
     assert "give date_format" in out and len(site.posts) == 1 and site.total == 5
+
+
+# === BUXFER_WRITE_ACCOUNTS and what a file names ===
+
+QIF = "!Type:Bank\nD12/20/2026\nT-3.00\nPSample\nMmemo\nN12\nCX\n^\n"
+BANK_OFX = ("OFXHEADER:100\n<OFX><BANKACCTFROM><BANKID>1<ACCTID>999<ACCTTYPE>CHECKING</BANKACCTFROM>"
+            "<STMTTRN><TRNTYPE>DEBIT<TRNAMT>-3.00<FITID>1<NAME>Sample</STMTTRN></OFX>")
+
+
+@pytest.mark.parametrize("name, text, kind", [
+    ("s.ofx", OFX, "ofx"), ("s.qfx", BANK_OFX, "ofx"), ("s.ofx", BANK_OFX.replace("999", "11"), "ofx"),
+    ("s.ofx", BANK_OFX.replace("<TRNTYPE>DEBIT", "<TRNTYPE>XFER"), "ofx"),
+    ("s.qif", QIF, "qif"), ("s.qif", QIF.replace("PSample", "PSample\nLHome:Repairs"), "qif"),
+    ("s.qif", QIF.replace("!Type:Bank", "!Type: Bank") + QIF + "\x1a", "qif"), ("s.ofx", "\ufeff\n<?xml version='1.0'?>" + BANK_OFX[14:], "ofx"),
+    ("s.QIF", "\ufeff" + QIF.replace("\n", "\r\n"), "qif"), ("s.csv", CSV, "csv")])
+def test_a_plain_file_is_uploaded_as_the_format_it_was_checked_as(monkeypatch, name, text, kind):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = Site()
+    out = site.call(account_id="11", content=text, file_name=name)
+    assert out.startswith("✅") and site.posts[0]["uploadType"] == kind
+    assert "shouldUsePreviousFieldMap" not in site.posts[0]
+
+
+@pytest.mark.parametrize("name, text, kwargs, why", [
+    ("s.qif", QIF.replace("PSample", "L[Other Account]"), {}, "square brackets"),
+    ("s.qif", QIF.replace("PSample", " l [Other Account]"), {}, "square brackets"),
+    ("s.qif", QIF.replace("PSample", "LHome/[Other Account]"), {}, "square brackets"),
+    ("s.qif", QIF.replace("PSample", "L other account "), {}, "square brackets"),
+    ("s.qif", QIF.replace("PSample", "S[Other Account]\n$-3.00"), {}, "may only have the lines"),
+    ("s.qif", QIF.replace("\nPSample", "\rL[Other Account]"), {}, "square brackets"),
+    ("s.qif", "!Account\nNOther Account\nTBank\n^\n" + QIF, {}, "must start with"),
+    ("s.qif", QIF + "!Account\nNOther Account\n^\n" + QIF, {}, "may only have the lines"),
+    ("s.qif", QIF.replace("Bank", "Invst"), {}, "must start with"),
+    ("s.qif", "", {}, "Give file_path"),
+    ("s.iif", "!TRNS\tACCNT\n", {}, "IIF files can name"),
+    ("s.json", "[]", {}, "JSON files can name"),
+    ("s.ofx", BANK_OFX, {"upload_type": "iif"}, "IIF files can name"),
+    ("s.csv", QIF, {}, "look like a CSV"),
+    ("s.csv", " " + OFX, {}, "look like a CSV"),
+    ("s.csv", QIF, {"upload_type": "ofx"}, "look like an OFX"),
+    ("s.ofx", BANK_OFX.replace("<NAME>", "<BANKACCTTO><ACCTID>5<ACCTTYPE>SAVINGS</BANKACCTTO><NAME>"), {}, "the other side of a transfer"),
+    ("s.ofx", BANK_OFX.replace("<NAME>", "< ccacctto ></ccacctto><NAME>"), {}, "names another account"),
+    ("s.ofx", BANK_OFX + BANK_OFX, {}, "more than one account"),
+    ("s.ofx", BANK_OFX + "<!ENTITY x 'y'>", {}, "look like an OFX"),
+    ("s.qif", QIF + "\0", {}, "plain text file"),
+    ("s.csv", CSV.replace("Sample", "Sam\u2028ple"), {}, "plain text file"),
+    ("s.ofx", BANK_OFX + "\x0b", {}, "plain text file"),
+    ("s.qif", QIF.replace("PSample", "PSample\x85LOther Account"), {}, "plain text file"),
+    ("s.qif", QIF.replace("PSample", "PSample\x0cLOther Account"), {}, "plain text file"),
+    ("s.qif", QIF.replace("PSample", "^LOther Account"), {}, "line of its own"),
+    ("s.qif", QIF.replace("PSample", "PSample^LOther Account"), {}, "line of its own"),
+    ("s.qif", QIF.replace("Mmemo", "Mmemo [Other Account]"), {}, "square brackets"),
+    ("s.csv", CSV + BANK_OFX, {}, "look like a CSV"),
+    ("s.csv", "\ufeff\ufeff" + QIF, {}, "look like a CSV"),
+    ("s.csv", QIF.split("\n", 1)[1], {}, "look like a CSV"),
+    ("s.ofx", QIF + "<OFX></OFX>", {}, "look like an OFX"),
+])
+def test_a_file_that_may_reach_another_account_is_refused_when_accounts_are_limited(monkeypatch, name, text, kwargs, why):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = Site()
+    out = site.call(account_id="11", content=text, file_name=name, **kwargs)
+    assert why in out and out.startswith(("🔒", "❌")) and site.uploads == [] and site.posts == []
+    if text:
+        assert out.startswith("🔒") and "Nothing was uploaded" in out
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+        site.call(account_id="11", content=text, file_name=name, **kwargs)
+        assert len(site.posts) == 1
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_a_category_is_compared_with_account_names_in_the_files_encoding(monkeypatch, tmp_path, encoding):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    f = tmp_path / "s.qif"
+    f.write_bytes(QIF.replace("PSample", "LÉpargne").encode(encoding))
+    site = Site()
+
+    async def fetch_items(path, params=None):
+        return [{"id": 11, "name": "Sample Account"}, {"id": 12, "name": "Épargne"}]
+    site.fetch_items = fetch_items
+    out = site.call(account_id="11", file_path=str(f))
+    assert out.startswith("🔒") and "square brackets" in out and site.uploads == []
+
+
+def test_a_type_column_can_be_imported_when_accounts_are_limited(monkeypatch):
+    """A row of type Transfer comes in without another account (live 2026-12-27)."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = Site(csv=True)
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", csv_columns="date,type,amount", date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and site.posts[1]["field-1"] == "8"
+
+
+@pytest.mark.parametrize("columns, row, warned", [
+    ("date,type,amount", "2026/12/18,Transfer,-5.00\n", True), ("date,type,amount", "2026/12/18,Expense,-5.00\n", False),
+    ("date,description,amount", "2026/12/18,Transfer,-5.00\n", False)])
+def test_transfers_in_a_type_column_get_a_warning(columns, row, warned):
+    """Buxfer saved a transfer out as one in, and said nothing (live 2026-12-27)."""
+    out = Site(csv=True).call(account_id="11", content=CSV + row, file_name="s.csv", csv_columns=columns, date_format="YYYY/MM/DD")
+    assert out.startswith("✅") and ("wrong direction" in out) == warned

@@ -48,8 +48,9 @@ async def check_deletable(ids):
         if t is None:
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
             continue
-        if t.get("isSplit") or t.get("canEdit") is False:
-            problems.append(f"{tid}: part of a split (remove it with unsplit_transaction first)")
+        locked = await writes.why_locked(t)
+        if locked:
+            problems.append(f"{tid}: {locked}")
         else:
             found.append(t)
     if problems:
@@ -87,13 +88,8 @@ async def website_delete_transactions(ids, ctx):
 
 async def check_deleted(tid):
     """Raise unless Buxfer says the transaction is deleted."""
-    try:
-        await apix.get_form("/transaction/edit", {"id": tid})
-    except apix.BuxferError as e:
-        if "deleted" in e.says.lower():
-            return
-        raise
-    raise apix.BuxferError("Buxfer still shows it after the delete")
+    if not await writes.is_deleted(tid):
+        raise apix.BuxferError("Buxfer still shows it after the delete")
 
 @tool(name="delete_transactions", title="Delete transactions", annotations=WRITE)
 async def delete_transactions(
@@ -114,15 +110,16 @@ BULK_FIELDS = ("description", "amount", "date", "memo", "url", "status", "tagsTo
                "bulkSelectedTids", "actionName", "hasProvidedEditInputs")
 
 async def check_writable(ids):
-    """Read every transaction first: (found, problems). Split transactions can't be bulk-edited or deleted."""
+    """Read every transaction first: (found, problems). Split and deleted transactions can't be bulk-edited or deleted."""
     found, problems = [], []
     for tid in ids:
         t = await read_transaction(tid, "Nothing was changed")
         if t is None:
             problems.append(f"{tid}: not found (or the top of a split)")
             continue
-        if t.get("isSplit") or t.get("canEdit") is False:
-            problems.append(f"{tid}: part of a split")
+        locked = await writes.why_locked(t)
+        if locked:
+            problems.append(f"{tid}: {locked}")
         else:
             found.append(t)
     return found, problems

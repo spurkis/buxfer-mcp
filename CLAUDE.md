@@ -33,6 +33,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 - Check the write limits first, with `write_policy.check` or `check_on`, or a check that calls one. `apix.py` refuses to send a POST when none passed in the same tool call; `_site_request(reads=True)` is only for a POST that changes nothing.
   - A tool that deletes also calls `write_policy.check_delete` first, and one that sets a status calls `check_reconcile`.
   - A write to transactions that exist calls `writes.check_transactions`, which refuses one whose accounts can't be read while accounts are limited.
+  - A rule goes through `check_rule_policy`, and a statement file through `statements.check`: with accounts limited, both refuse what can't be shown to stay in the allowed accounts.
   - A budget without an account is for all accounts: `check_account` in `tools/budgets.py` refuses it unless every account is allowed.
 - A bulk write asks through `writes.confirmed`, which lets go of the lock during the dialog and reads again if another save ran.
 - Call `audit.write(ids, fields, before=...)` just before sending, and `audit.done(...)` after reading back. Values go only in `before` and `after`, which are kept only with `BUXFER_AUDIT_LOG_VALUES=on`.
@@ -45,7 +46,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 - Start every failure with ❌ or 🔒, so that `@tool` marks it with `isError`.
 - Raise `Problem` (or `apix.BuxferError`), never a bare `ValueError`: our words as the text, Buxfer's message in `says=`, other Buxfer text, quoted, in `rows=`. Any other exception is treated as foreign: quoted in the answer, and logged with its type and place only.
 - Answer with `failure(e)`, and use `explain(e)` to build one error into another. After a write was sent, use `explain_sent(e)`, which drops "nothing was changed".
-- Say a record is "not found" only for `apix.RefusedError`. A `BusyError` isn't a `ValueError`: let it through.
+- Say a record is "not found" only for `apix.RefusedError`, and why one can't be changed with `writes.why_locked`. A `BusyError` isn't a `ValueError`: let it through.
 - A tool that saves a file answers with its path, never its contents.
 
 **Tools and arguments**
@@ -69,6 +70,7 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 | `website.py` | helpers for tools that use the website: `website_or_public` (the public API fallback), `signed_in` (runs a tool's work and turns errors into answers), name lookups |
 | `writes.py` | the lock, checks and confirmations that write tools share |
 | `write_policy.py` | the write limits, from the `BUXFER_WRITE…` and `BUXFER_ALLOW…` settings |
+| `statements.py` | with accounts limited, checks that nothing in a statement file can name another account |
 | `transfers.py` | looks for a likely copy of a transfer before `save_transaction` gives it another account |
 | `apix.py` | the website client. Every form, and every page read with `_site_request`, goes through `site_url`; the other requests use fixed paths or their own check. A new dialog's form address goes in `FORM_ACTIONS`, unless its caller checks it |
 | `public_api.py` | the public API client. The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way |

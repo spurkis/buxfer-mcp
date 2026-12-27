@@ -96,7 +96,7 @@ What these limits don't cover, so check it by hand:
 - **Reads.** The agent can list every real account and transaction, and what it lists ends up in the chat or the saved output.
 - **Other records in an allowed account.** `transactions` allows edits, bulk edits, splits, uploads and deletes of anything in that account, the test transactions kept as fixtures included.
 - **Tags added by Buxfer's own rules.** `BUXFER_WRITE_TAGS` limits the tags the server adds or removes. A rule already in Buxfer can still tag an imported or changed row.
-- **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account, and no transfer source or destination outside the limit.
+- **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account and a `transaction_type =` filter for a type with one account, and no transfer source or destination outside the limit.
 - **Account type.** The server compares names and ids. It doesn't check that an account's type is `TEST`.
 - **Scripts that use the saved session directly.** The limits are in the server's tools, so make test writes through those.
 
@@ -238,7 +238,7 @@ Agents vary, so one pass is a sanity check, not proof.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
 - Renaming a tag, or one above it, when it has a budget or is on a repeating transaction or on more than 500 transactions; moving a tag that has tags under it to another parent.
-- Whether a rule's `account =` filter also matches the other side of a transfer, and whether a QIF or IIF file that names another account adds anything there.
+- With accounts limited, what the server refuses without knowing whether it needs to: more than one statement in an OFX file or an account in `BANKACCTTO`, QIF splits and account headers, and IIF and JSON files. Also whether an OFX file's account number has any effect when it's the bank's number of a linked account: with a Buxfer id there, the rows went to the account the upload named.
 - Which kinds of transactions Buxfer returns without an account. While accounts are limited, the server refuses to change them.
 - A budget made before its account was archived, one whose account was deleted, moving one from an archived account to another, and one period of a budget on an archived account or for all accounts; changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.
 - `delete_tags`: what it does to rules, a tag that isn't under another one, a tag on more than 500 transactions, and a transfer to an account that Buxfer doesn't list. The limits on accounts and tags passed live.

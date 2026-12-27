@@ -310,8 +310,9 @@ async def website_set_transaction(a, not_duplicates=()):
         ttype = wanted.get("type") or before.get("transactionType")
         if ttype not in apix.TYPE_CODES:
             return answer("❌ Error: this server can't edit this type of transaction yet", [f"Type: {word(ttype)}"])
-        if before.get("isSplit") or before.get("canEdit") is False:
-            return "❌ Error: this transaction is split (or part of a split), which this server can't edit yet"
+        locked = await writes.why_locked(before)
+        if locked:
+            return f"❌ Error: transaction {ident(tid)} can't be edited: {locked}"
         if ttype == "transfer" and account_id:
             return ("❌ Error: account_id doesn't say which side of the transfer it is, so nothing was changed: use "
                     "from_account_id or to_account_id. The side you don't pass stays as it is")
