@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, credentials, write_policy, tools
+from buxfer_mcp import apix, credentials, write_policy, tools, forms
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 RF, RA = tools.rules.RuleFilter, tools.rules.RuleAction
@@ -258,7 +258,7 @@ def test_create_rule_maps_names_and_reads_back():
 
 def test_rule_menus_keep_to_their_own_choices():
     _, _, _, html = run(Site().get_form_page("/rule/add"))
-    assert apix.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")],
+    assert forms.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")],
                                              "value-type_edit-action-0": [("3", "Expense"), ("6", "Transfer")], "action-1": [("tag_add", "Add tags")],
                                              "value-transaction_type-filter-0": [("3", "Expense")]}
 

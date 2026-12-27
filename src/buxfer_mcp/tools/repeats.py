@@ -2,7 +2,7 @@
 import datetime
 import re
 
-from .. import apix, audit, inputs, listing, write_policy, writes
+from .. import apix, audit, forms, inputs, listing, pages, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, place, quote, word
 from ..inputs import joined, number_text
@@ -243,14 +243,14 @@ def new_dates(start_date, stop_date):
     return start.isoformat(), stop.isoformat()
 
 def check_options(html, chosen):
-    options = apix.parse_form_options(html)
+    options = forms.parse_form_options(html)
     for field, value in chosen.items():
         if options.get(field) and value not in [v for v, _ in options[field]]:
             raise apix.BuxferError(f"Buxfer's form no longer has our choice for {field}; nothing was changed")
 
 def fill_form(fields, html, wanted, accounts):
     """The add form's fields to post. BuxferError when the form isn't the one we know."""
-    boxes, _ = apix.parse_boxes(html)
+    boxes, _ = forms.parse_boxes(html)
     missing = [f for f in FORM_FIELDS if f not in fields] + [b for b in (AUTO_ADD, ALERT) if b not in boxes]
     if missing:
         raise apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
@@ -276,7 +276,7 @@ async def read_boxes(r):
         raise Problem("its next date couldn't be read.")
     _, _, fields, html = await apix.get_form_page(
         "/reminder/edit", {"id": r.get("id"), "eventDate": date.isoformat(), "editMode": MODES["this_and_future"]})
-    boxes, ticked = apix.parse_boxes(html)
+    boxes, ticked = forms.parse_boxes(html)
     if str(fields.get("reminderId")) != str(r.get("id")) or AUTO_ADD not in boxes or ALERT not in boxes:
         raise Problem("Buxfer's edit form for it wasn't as expected.")
     return {"auto_add": "yes" if AUTO_ADD in ticked else "no", "email_alert": "yes" if ALERT in ticked else "no"}
@@ -377,14 +377,14 @@ async def calendar_dates(repeat_id, following, last):
     from this one. Dates before the next one, which this month's page also shows, are left out."""
     found = {}
     for offset in range(max(0, months_to(following)), min(MONTHS_AHEAD, last) + 1):
-        found.update(await apix.fetch_repeat_dates(repeat_id, offset))
+        found.update(await pages.repeats.fetch_repeat_dates(repeat_id, offset))
     return {d: raw for d, raw in found.items() if d >= following}
 
 async def calendar_past(repeat_id, following, date):
     """As calendar_dates, up to the first month that shows a date after this one: (the dates, that month)."""
     found, offset = {}, max(0, months_to(following))
     while offset <= MONTHS_AHEAD:
-        found.update(await apix.fetch_repeat_dates(repeat_id, offset))
+        found.update(await pages.repeats.fetch_repeat_dates(repeat_id, offset))
         if any(d > date for d in found):
             break
         offset += 1
@@ -458,7 +458,7 @@ async def post_delete(r, date, raw, apply_to, look):
     # On a part's only date Buxfer gives no choice, just a hidden "event": that date is all there is to delete. The next
     # part may follow without a gap, when this date was changed by itself.
     # A form that has a choice, but not ours, has changed: "event" would then skip a single date
-    only_date = fields.get("editMode") == "event" and apix.is_fixed(html, "editMode")
+    only_date = fields.get("editMode") == "event" and forms.is_fixed(html, "editMode")
     mode = "event" if only_date else MODES[apply_to]
     if "editMode" not in fields or f'value="{mode}"' not in html:
         raise apix.BuxferError("Buxfer's delete form doesn't have the choice of dates we expect; nothing was changed")
@@ -478,7 +478,7 @@ async def read_left(repeat_id, date, following, last, apply_to):
     if first_left(now, left, date):
         return after, now, left
     for offset in range(max(0, months_to(following)), MONTHS_AHEAD + 1):
-        left |= {d for d in await apix.fetch_repeat_dates(repeat_id, offset) if d >= following}
+        left |= {d for d in await pages.repeats.fetch_repeat_dates(repeat_id, offset) if d >= following}
         if first_left(now, left, date):
             break
     return after, now, left
@@ -653,7 +653,7 @@ class Calendar:
 
     async def read(self, month):
         while self.month <= min(month, MONTHS_AHEAD):
-            self.dates |= {d for d in await apix.fetch_repeat_dates(self.id, self.month) if d >= self.following}
+            self.dates |= {d for d in await pages.repeats.fetch_repeat_dates(self.id, self.month) if d >= self.following}
             self.month += 1
 
     async def after(self, date):
@@ -669,7 +669,7 @@ class Form:
     def __init__(self, r, date, mode, page):
         self.date, self.mode = date, mode
         self.token, self.action, fields, html = page
-        boxes, self.ticked = apix.parse_boxes(html)
+        boxes, self.ticked = forms.parse_boxes(html)
         self.alone = fields.get("editMode") == "schedule_event" and fields.get("periodUnit") == "never"
         needed = [*OWN_FIELDS, "startDate", "stopDate", "amount", "periodUnit"]
         if mode == MODES["this_and_future"] and not self.alone:
@@ -1078,7 +1078,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
         if stop:
             for month in {months_to(stop), months_to(stop) + 1}:
                 if 0 <= month <= MONTHS_AHEAD:
-                    ends |= set(await apix.fetch_repeat_dates(repeat_id, month))
+                    ends |= set(await pages.repeats.fetch_repeat_dates(repeat_id, month))
         right = day_ in seen.dates and left == {d for d in kept if d < date} and not (stop and any(d > stop for d in ends))
     if not right:
         wrong.append("its dates in Buxfer's calendar aren't as expected")
@@ -1094,7 +1094,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
     # A part that this server didn't notice would still be as it was: look at a date far ahead
     end = sent[-1]
     if not one_date and not plan.rest and not end.fields["stopDate"]:
-        far = max(await apix.fetch_repeat_dates(repeat_id, MONTHS_AHEAD), default=None)
+        far = max(await pages.repeats.fetch_repeat_dates(repeat_id, MONTHS_AHEAD), default=None)
         if far and far > end.day and far not in plan.stuck:
             form = await read_form(old, far, apply_to)
             if not form.alone and differences(end.wanted, form.values()):

@@ -6,7 +6,7 @@ import unicodedata
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
-from .. import apix, audit, inputs, listing, write_policy, writes
+from .. import apix, audit, forms, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, failure, ident, quote, word
 from ..inputs import joined
@@ -234,7 +234,7 @@ async def website_save_rule(rule_id, filters, actions, apply_to_past):
             raise apix.BuxferError("Buxfer's edit form is for a different rule; nothing was changed")
     else:
         token, action, fields, html = await apix.get_form_page("/rule/add")
-    options = apix.parse_form_options(html)
+    options = forms.parse_form_options(html)
     new, *scope = await rule_fields(filters, actions, options, accounts)
     await check_rule_policy(*scope)
     # start from the form, without its filter and action rows

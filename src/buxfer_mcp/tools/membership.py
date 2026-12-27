@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from .. import apix, audit, credentials, files, inputs, listing, print_pdf
+from .. import apix, audit, credentials, files, inputs, listing, pages, print_pdf
 from ..app import READ_ONLY, SAVES_FILE, logger, tool
 from ..formatting import Problem, answer, bare, failure, fmt_amount, quote, word
 from ..safe_html import safe_page
@@ -61,7 +61,7 @@ async def list_membership_payments(start: inputs.Start = 1) -> str:
         return f"🔒 {apix.SIGN_IN_MESSAGE}"
     logger.info("Fetching membership")
     try:
-        fields, payments = await apix.fetch_membership()
+        fields, payments = await pages.membership.fetch_membership()
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
@@ -118,7 +118,7 @@ async def download_membership_invoice(
             raise Problem("invoice_id must be an invoice id from list_membership_payments")
         path = files.target(save_to, f"buxfer-invoice-{invoice_id}.pdf", ENDINGS)
         logger.info("Downloading a membership invoice")
-        html = safe_page(await apix.fetch_invoice(invoice_id), f"Buxfer invoice {invoice_id}")
+        html = safe_page(await pages.membership.fetch_invoice(invoice_id), f"Buxfer invoice {invoice_id}")
         data, note = html.encode("utf-8", "replace"), ""
         if path.lower().endswith(".pdf"):
             pdf = await to_pdf(html)

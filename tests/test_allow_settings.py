@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from buxfer_mcp import apix, tools, write_policy
+from buxfer_mcp import forms, tools, write_policy
 
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
@@ -164,7 +164,7 @@ def test_a_rules_status_is_read_from_the_menu(options):
 def test_a_rule_may_not_reconcile(setting, rule_id, status):
     site = rules.Site()
     args = ([RF(field="account", value="11")], [RA(action="tag_add", value="Sample"), RA(action="status_edit", value=status)])
-    with patch.object(apix, "parse_form_options", return_value={"value-status_edit-action-0": MENU}):
+    with patch.object(forms, "parse_form_options", return_value={"value-status_edit-action-0": MENU}):
         setting(RECONCILE, "no")
         assert refused(site.call(tools.rules.save_rule, *args, rule_id=rule_id), RECONCILE) and site.posts == []
         args[1][1].value = "Cleared"

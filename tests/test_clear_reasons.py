@@ -10,7 +10,7 @@ from mcp.shared.exceptions import MCPError
 
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
-from buxfer_mcp import apix, credentials, public_api, server, tools, website, write_policy
+from buxfer_mcp import apix, credentials, pages, public_api, server, tools, website, write_policy
 from buxfer_mcp.app import ARGUMENTS, READ_ONLY, tool
 from buxfer_mcp.formatting import Problem, place
 from test_session import FakeKeyring
@@ -92,7 +92,7 @@ def test_a_timeout_before_a_first_split_gives_the_timeout():
 
 
 @pytest.mark.parametrize("read", [
-    lambda: apix.fetch_total({}), lambda: apix.fetch_repeat_dates("7", 0)])
+    lambda: apix.fetch_total({}), lambda: pages.repeats.fetch_repeat_dates("7", 0)])
 def test_a_please_log_in_reply_is_an_expired_session(buxfer, read):
     buxfer(200, {"status": "ERROR", "mesg": "Please log in to continue"})
     with pytest.raises(apix.SessionError):
@@ -121,8 +121,8 @@ LOGIN_DOWN = {"status": "ERROR", "mesg": "login service down"}
 
 
 @pytest.mark.parametrize("read", [
-    lambda: apix.fetch_total({}), lambda: apix.get_form("/tag/add"), lambda: apix.fetch_repeat_dates("7", 0),
-    lambda: apix.fetch_budget_entries("3"), lambda: apix.fetch_sync_progress(), lambda: apix.fetch_membership()])
+    lambda: apix.fetch_total({}), lambda: apix.get_form("/tag/add"), lambda: pages.repeats.fetch_repeat_dates("7", 0),
+    lambda: pages.budgets.fetch_budget_entries("3"), lambda: pages.sync.fetch_sync_progress(), lambda: pages.membership.fetch_membership()])
 def test_a_server_problem_that_names_the_login_is_no_expired_session(buxfer, read):
     buxfer(500, LOGIN_DOWN)
     with pytest.raises(apix.BuxferError, match="HTTP 500") as e:
@@ -146,7 +146,7 @@ def test_a_form_by_post_recognises_an_expired_session(buxfer, write_checked):
 def test_an_invoice_during_a_server_problem_blames_neither_id_nor_session(buxfer):
     buxfer(502, "<html>Bad gateway</html>", "text/html")
     with pytest.raises(apix.BuxferError, match="server had a problem") as e:
-        run(apix.fetch_invoice("1"))
+        run(pages.membership.fetch_invoice("1"))
     assert "id may be wrong" not in str(e.value)
 
 

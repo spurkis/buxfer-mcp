@@ -2,7 +2,7 @@
 import os
 import re
 
-from .. import apix, audit, inputs, write_policy, writes
+from .. import apix, audit, forms, inputs, pages, write_policy, writes
 from ..app import WRITE, logger, tool
 from ..formatting import Problem, answer, quote, word
 from ..inputs import joined
@@ -54,7 +54,7 @@ def date_format_hint(html):
     if i < 0:
         return "• no date-format control found"
     snippet = re.sub(r"\s+", " ", html[max(0, i - 300): i + 900])
-    return f"• date-format control, raw: {quote(apix._redact(snippet, 1200))}"
+    return f"• date-format control, raw: {quote(pages.upload._redact(snippet, 1200))}"
 
 def quoted(texts):
     return ", ".join(map(quote, texts))
@@ -94,7 +94,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     reconciled = {"accountId": account_id, "status": "reconciled"}
     watch = not write_policy.reconcile_allowed()
     reconciled_before = await apix.fetch_total(reconciled) if watch else 0
-    upload_id = await apix.upload_file(name, data)
+    upload_id = await pages.upload.upload_file(name, data)
     token, action, fields = await apix.get_form("/upload", {"accountId": account_id})
     if action != "/w/upload" or "uploadId" in fields and fields["uploadId"]:
         raise apix.BuxferError("Buxfer's upload dialog wasn't as expected; nothing was imported")
@@ -115,10 +115,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         raise
     except apix.BuxferError as e:
         raise apix.BuxferError("the file was staged, but Buxfer refused the Upload dialog", e.rows) from None
-    map_action, mapping = apix.parse_form(body.get("html"))
+    map_action, mapping = forms.parse_form(body.get("html"))
     if is_csv and not any(k.startswith("field-") for k in mapping):
         # Buxfer didn't ask for a column map; say what it answered so the flow can be fixed
-        script = apix._redact(str(body.get("script") or ""))[:300]
+        script = pages.upload._redact(str(body.get("script") or ""))[:300]
         logger.info("CSV upload: no column map in Buxfer's reply")
         form_path = (map_action or "none").split("?")[0]  # the query holds an auth token: never show it
         reply = [f"Reply: form {quote(form_path)} with fields "
@@ -129,7 +129,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         csv_note, reply = "", []
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
-        formats = apix.parse_form_options(body.get("html")).get("dateFormat", [])
+        formats = forms.parse_form_options(body.get("html")).get("dateFormat", [])
         labels = {v: (l or v) for v, l in formats}
         if not columns:
             audit.nothing_written()
@@ -177,7 +177,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     future_note = ("ℹ️ The MCP server's own count" + (", and the check for new Reconciled ones," if watch else "") + " can't see transactions dated "
                    "after today. If the file has future dates, look for those rows with list_transactions and `keywords`.")
     # After an OFX upload mesg is empty, and the result is only in the reply's page content
-    msg = str(body.get("mesg") or "").strip() or apix.status_message(body.get("html"))
+    msg = str(body.get("mesg") or "").strip() or pages.upload.status_message(body.get("html"))
     text = f"{'⚠️' if warning else '✅'} Uploaded {quote(name)} to account {account_id} (website): {added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
     return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
 

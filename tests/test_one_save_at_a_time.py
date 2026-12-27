@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, app, audit, credentials, server, tools, write_policy, writes  # server registers the tools
+from buxfer_mcp import apix, app, audit, credentials, pages, server, tools, write_policy, writes  # server registers the tools
 from test_website_bulk_split import Site as Transactions, txn
 from test_website_tags_rules import RA, RF, Site as Rules
 
@@ -246,9 +246,9 @@ SENDS = {
     "form": lambda: apix.post_form("/w/transaction/add", "t", {}),
     "form, whole answer": lambda: apix.post_form_body("/w/upload", "t", {}),
     "bulk action": lambda: apix.post_for_form("/w/transaction/bulk/action", "t", {}),
-    "file": lambda: apix.upload_file("a.ofx", b"x"),
-    "sync": lambda: apix.start_sync("t"),
-    "sync, second step": lambda: apix.continue_sync("t"),
+    "file": lambda: pages.upload.upload_file("a.ofx", b"x"),
+    "sync": lambda: pages.sync.start_sync("t"),
+    "sync, second step": lambda: pages.sync.continue_sync("t"),
 }
 
 

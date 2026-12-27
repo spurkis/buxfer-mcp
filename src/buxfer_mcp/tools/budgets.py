@@ -1,7 +1,7 @@
 """Budgets: list_budgets, save_budget and delete_budget. See docs/ADR/0005-budgets.md."""
 import datetime
 
-from .. import apix, audit, inputs, pacing, public_api, write_policy, writes
+from .. import apix, audit, forms, inputs, pacing, pages, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, explain_sent, fmt_amount, ident, name_of, place, quote
 from ..inputs import number_text
@@ -39,7 +39,7 @@ SHOWN_MAX = 100  # entries in a list
 
 def is_current(entry):
     """Whether an entry has the current period or a later one."""
-    return not entry["last"] or not entry["unit"] or apix.period_at({**entry, "start": entry["last"]}, entry["last"])[1] > datetime.date.today()
+    return not entry["last"] or not entry["unit"] or pages.budgets.period_at({**entry, "start": entry["last"]}, entry["last"])[1] > datetime.date.today()
 
 def account_text(details):
     if details["account_id"] == NO_ACCOUNT:
@@ -60,14 +60,14 @@ def format_entry(entry, details=None):
 async def budget_of_tag(ref):
     by_name, tags = await tags_by_name()
     tag = find_tag(by_name, tags, ref)
-    entries = await apix.fetch_budget_entries(tag.get("id"))
+    entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
     if entries is None:
         return answer("ℹ️ Buxfer shows no budget for this tag.", [f"Tag: {name_of(tag)}"],
                       "Buxfer gives the same answer when something goes wrong on its side.")
     details, unread = {}, 0
     for entry in sorted(entries, key=lambda e: (not is_current(e), e["start"]))[:FORMS_MAX]:
         try:
-            details[entry["event_id"]] = await apix.fetch_budget_details(entry, tag.get("id"))
+            details[entry["event_id"]] = await pages.budgets.fetch_budget_details(entry, tag.get("id"))
         except (apix.SessionError, pacing.BusyError):
             raise
         except ValueError as e:
@@ -97,7 +97,7 @@ PERIODS = {"week": ("1", "week", 1), "two_weeks": ("fortnight", "week", 2), "mon
 MODES = {"one_period": "event", "this_and_future": "schedule_future", "whole_budget": "schedule_all"}
 LOOK = "Look with list_budgets and the tag first."
 OTHERS_NOTE = "⚠️ The budgets of other tags changed at the same time (in the data above). Tell the person."
-NO_ACCOUNT = apix.NO_ACCOUNT  # a budget for all accounts
+NO_ACCOUNT = pages.budgets.NO_ACCOUNT  # a budget for all accounts
 
 def check_account(account_id, name, hint=""):
     """Check an entry's account against the limits. None needs every account allowed."""
@@ -152,7 +152,7 @@ def find_period(entries, date):
     if not entry["unit"]:
         raise Problem("How often this budget repeats can't be told, so its periods can't either. The person can change it "
                       "in Buxfer. Nothing was changed", [format_entry(entry)])
-    first, following = apix.period_at(entry, date)
+    first, following = pages.budgets.period_at(entry, date)
     if entry["last"] and first > entry["last"]:
         raise Problem(f"The budget has no period on {date}. Nothing was changed", map(format_entry, entries))
     if following <= datetime.date.today():
@@ -174,7 +174,7 @@ class Unread(Problem):
 async def reread(tag, date):
     """The entry with this period, read again: a write can change the others' ids."""
     try:
-        entries = await apix.fetch_budget_entries(tag.get("id"))
+        entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
         return next(e for e in reversed(entries or ()) if e["start"] <= date and (e["last"] is None or date <= e["last"]))
     except Exception as e:
         text, rows = explain_sent(e) if not isinstance(e, StopIteration) else ("the next entry is no longer in Buxfer's list.", [])
@@ -236,8 +236,8 @@ def new_account(account_id, account_name, accounts):
 async def free_form(tag, listed, choices):
     """The form for a new budget, once three signs say that the tag has none. Buxfer replaces a tag's budget without a
     word, and only the second and third notice one that has ended or hasn't started. rows: what was found."""
-    entries = await apix.fetch_budget_entries(tag.get("id"))
-    form = await apix.fetch_budget_form(choices)
+    entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
+    form = await pages.budgets.fetch_budget_form(choices)
     if entries is None and form and not listed:
         return form
     if entries:
@@ -262,7 +262,7 @@ async def website_create_budget(a):
     write_policy.check_tags([tag.get("name")], kind="budgets")
     account_id, account = new_account(a["account_id"], a["account_name"], await apix.fetch_items("accounts"))
     check_account(account_id, account, "Give account_id or account_name for a budget with one of those. ")
-    first = await apix.fetch_budget_start()
+    first = await pages.budgets.fetch_budget_start()
     if start and start < first:
         raise Problem(f"start_date can't be before {first}, the first of this month")
     start = start or first
@@ -277,7 +277,7 @@ async def website_create_budget(a):
             or fmt_amount(fields.get("budgetedAmount")) != fmt_amount(amount)
             or "isRolledOver" not in fields or "accountId" not in fields):
         raise apix.BuxferError("Buxfer's form for a new budget isn't as expected; nothing was changed")
-    offered = apix.parse_choices(html).get("accountId", ())
+    offered = forms.parse_choices(html).get("accountId", ())
     if account_id == NO_ACCOUNT:  # a blank means none only while the form starts blank and has no choice for it
         if fields["accountId"].strip() or any(on or value in ("", NO_ACCOUNT) for value, _, on in offered):
             raise apix.BuxferError("Buxfer's form for a new budget has something else for no account than expected; nothing was "
@@ -287,7 +287,7 @@ async def website_create_budget(a):
     fields.update(startDate=start.isoformat(), isRolledOver="on" if a["rollover"] else "off")
     fields["accountId"] = "" if account_id == NO_ACCOUNT else account_id  # this form has no choice for none, unlike the edit form
     audit.write([tag.get("id")], [k for k, v in a.items() if v not in ("", None)], action="create")
-    await send(action, apix.BUDGET_SAVE, token, fields)
+    await send(action, pages.budgets.BUDGET_SAVE, token, fields)
     wanted = {"amount": float(amount), "start_date": start, "rollover": bool(a["rollover"]), "budget_type": a["budget_type"],
               "account_id": account_id, "period": (unit, size), "ends": a["period"] == "once"}
     try:
@@ -296,12 +296,12 @@ async def website_create_budget(a):
         return writes.unchecked(e, LOOK, [f"Tag: {name_of(tag)}"])
 
 async def read_created(tag, tags, wanted, before):
-    entries = await apix.fetch_budget_entries(tag.get("id"))
+    entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
     if not entries or len(entries) != 1:
         raise Problem(f"the tag's budget should have one entry, and Buxfer shows {len(entries or ())}.",
                       map(format_entry, entries or ()))
     entry, = entries
-    details = await apix.fetch_budget_details(entry, tag.get("id"))
+    details = await pages.budgets.fetch_budget_details(entry, tag.get("id"))
     others = others_changed(before, (await budgeted(tag, tags))[1])
     got = {"amount": entry["amount"], "start_date": entry["start"], "rollover": entry["rollover"],
            "budget_type": details["type"], "account_id": details["account_id"],
@@ -327,7 +327,7 @@ def change_date(entries):
             if e is entries[-1] or entries[entries.index(e) + 1]["start"] > today:
                 return e["start"]  # find_period says what's wrong with it
             continue
-        first, _ = apix.period_at(e, today)
+        first, _ = pages.budgets.period_at(e, today)
         if e["last"] is None or first <= e["last"]:
             return first
     raise Problem("This budget has ended, so there's no period to change. To start again, delete all of it with "
@@ -344,7 +344,7 @@ def form_date(text, *known):
 async def edit_form(tag, entry, date, apply_to, details, wanted):
     """Buxfer's edit form for a period, checked and with the changes made: (token, action, fields)."""
     mode = MODES[apply_to]
-    token, action, fields, html, got = await apix.fetch_budget_edit(entry, tag.get("id"), date, mode)
+    token, action, fields, html, got = await pages.budgets.fetch_budget_edit(entry, tag.get("id"), date, mode)
     # On an entry's last period "event" does the same as "schedule_future"
     if fields.get("editMode") != mode and not (fields.get("editMode") == "event" and date == entry["last"]):
         raise apix.BuxferError("Buxfer's edit form isn't for the periods asked for; nothing was changed")
@@ -354,7 +354,7 @@ async def edit_form(tag, entry, date, apply_to, details, wanted):
     if not needed <= set(fields) or (got["type"], got["account_id"]) != (details["type"], details["account_id"]):
         raise apix.BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
     move = wanted["account_id"] not in ("", got["account_id"])  # a form without an account has no choice for none
-    if move and wanted["account_id"] not in [v for v, *_ in apix.parse_choices(html).get("accountId", ())]:
+    if move and wanted["account_id"] not in [v for v, *_ in forms.parse_choices(html).get("accountId", ())]:
         raise apix.BuxferError("Buxfer's edit form for a budget doesn't offer this account; nothing was changed")
     # Never another start, such as the entry's own: saving that might change earlier periods too
     fields["startDate"] = form_date(fields["startDate"], date).isoformat()
@@ -386,7 +386,7 @@ def runs(entries, base):
                "values": (round(e["amount"], 2), e["rollover"])}
         before = out[-1] if out else None
         if (before and before["last"] and all(before[k] == run[k] for k in ("unit", "size", "values"))
-                and apix.add_periods({**before, "start": before["last"]}, 1) == run["start"]):
+                and pages.budgets.add_periods({**before, "start": before["last"]}, 1) == run["start"]):
             before["last"] = run["last"]
         else:
             out.append(run)
@@ -402,7 +402,7 @@ async def website_change_budget(a):
     by_name, tags = await tags_by_name()
     tag = find_tag(by_name, tags, a["tag"])
     write_policy.check_tags([tag.get("name")], kind="budgets")
-    entries = await apix.fetch_budget_entries(tag.get("id"))
+    entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
     if entries is None:
         raise Problem("Buxfer shows no budget for this tag, so there's none to change. To create one, leave out apply_to. "
                       "Nothing was changed", [f"Tag: {name_of(tag)}"])
@@ -417,7 +417,7 @@ async def website_change_budget(a):
     touched = [entry] if a["apply_to"] == "one_period" else [e for e in entries if e["start"] >= entry["start"]]
     details = {}
     for e in touched:
-        got = details[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
+        got = details[e["start"]] = await pages.budgets.fetch_budget_details(e, tag.get("id"))
         check_account(got["account_id"], names.get(got["account_id"]))
 
     was = {e["start"]: format_entry(e, details[e["start"]]) for e in touched}
@@ -441,7 +441,7 @@ async def website_change_budget(a):
         audit.write([tag.get("id")], [k for k in ("amount", "rollover", "account_id") if wanted[k] not in (None, "")],
                     before={f"{tag.get('id')} {step['start']}": snapshot(step, details[step["start"]])}, action="change",
                     apply_to=a["apply_to"])
-        await send(action, apix.BUDGET_SAVE, token, fields)
+        await send(action, pages.budgets.BUDGET_SAVE, token, fields)
 
     def stopped(e, n):
         lines = [was[step["start"]] for step in steps]
@@ -464,7 +464,7 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
         expected.append(changed({**entry, "start": date, "last": date}, wanted))
     else:
         expected += [changed({**e, "start": max(e["start"], date)}, wanted) for e in entries if e["start"] >= entry["start"]]
-    got = await apix.fetch_budget_entries(tag.get("id"))
+    got = await pages.budgets.fetch_budget_entries(tag.get("id"))
     if not got:
         raise Problem("Buxfer shows no budget for this tag any more.")
     # Every entry with a period that was to change, also when Buxfer joined it to the one before
@@ -474,7 +474,7 @@ async def read_changed(tag, tags, entries, entry, date, apply_to, wanted, detail
     wrong = ["periods, amounts or rollover"] if runs(got, entry) != runs(expected, entry) else []
     now, shown = [], {}
     for e in written:
-        d = shown[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
+        d = shown[e["start"]] = await pages.budgets.fetch_budget_details(e, tag.get("id"))
         now.append(format_entry(e, d))
         source = details[max(s for s in details if s <= max(e["start"], date))]  # the entry it was before
         if d["account_id"] != (wanted["account_id"] or source["account_id"]):
@@ -543,11 +543,11 @@ def expected_after(entries, entry, date, apply_to):
     if apply_to == "whole_budget":
         return []
     n = 0
-    while apix.add_periods(entry, n) < date:
+    while pages.budgets.add_periods(entry, n) < date:
         n += 1
-    left = [e for e in entries if e["start"] < entry["start"]] + (cut(entry, entry["start"], apix.add_periods(entry, n - 1)) if n else [])
+    left = [e for e in entries if e["start"] < entry["start"]] + (cut(entry, entry["start"], pages.budgets.add_periods(entry, n - 1)) if n else [])
     if apply_to == "one_period":
-        left += cut(entry, apix.add_periods(entry, n + 1), entry["last"]) + [e for e in entries if e["start"] > entry["start"]]
+        left += cut(entry, pages.budgets.add_periods(entry, n + 1), entry["last"]) + [e for e in entries if e["start"] > entry["start"]]
     return left
 
 def run_of(entry):
@@ -582,7 +582,7 @@ async def website_delete_budget(ref, apply_to, date):
     by_name, tags = await tags_by_name()
     tag = find_tag(by_name, tags, ref)
     write_policy.check_tags([tag.get("name")], kind="budgets")
-    entries = await apix.fetch_budget_entries(tag.get("id"))
+    entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
     if entries is None:
         raise Problem("Buxfer shows no budget for this tag; nothing was changed", [f"Tag: {name_of(tag)}"])
     if apply_to == "whole_budget":  # on an entry of a single period Buxfer may offer to delete only that
@@ -597,7 +597,7 @@ async def website_delete_budget(ref, apply_to, date):
     names = {str(x.get("id")): x.get("name") for x in await apix.fetch_items("accounts")} if write_policy.needs_names() else {}
     details = {}
     for e in touched:
-        got = details[e["start"]] = await apix.fetch_budget_details(e, tag.get("id"))
+        got = details[e["start"]] = await pages.budgets.fetch_budget_details(e, tag.get("id"))
         check_account(got["account_id"], names.get(got["account_id"]))
     _, before = await budgeted(tag, tags)
 
@@ -625,11 +625,11 @@ async def website_delete_budget(ref, apply_to, date):
 
 async def read_deleted(tag, tags, entries, entry, date, apply_to, was, before):
     expected = expected_after(entries, entry, date, apply_to)
-    left = await apix.fetch_budget_entries(tag.get("id"))
+    left = await pages.budgets.fetch_budget_entries(tag.get("id"))
     listed, after = await budgeted(tag, tags)
     if not expected and left is None:
         # The error for "no budget" proves little, so the wizard must agree
-        if listed or not await apix.offers_new_budget(tag.get("name")):
+        if listed or not await pages.budgets.offers_new_budget(tag.get("name")):
             raise Problem("Buxfer's pages don't agree on whether the budget is gone.")
     left = left or []
     others = others_changed(before, after)

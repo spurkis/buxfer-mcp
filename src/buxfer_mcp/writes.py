@@ -8,7 +8,7 @@ import os
 from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import BaseModel, Field
 
-from . import apix, audit, write_policy
+from . import apix, audit, pages, write_policy
 from .app import logger
 from .formatting import Problem, answer, explain_sent, ident, quote, quote_memo, word
 from .website import signed_in
@@ -137,13 +137,13 @@ async def check_tag_budgets(tags, why=DELETES_BUDGET):
     names = {str(a.get("id")): a.get("name") for a in await apix.fetch_items("accounts")} if write_policy.needs_names() else {}
     for tag in tags:
         row = [f"Tag: {quote(tag.get('name'))}"]
-        entries = await apix.fetch_budget_entries(tag.get("id"))
+        entries = await pages.budgets.fetch_budget_entries(tag.get("id"))
         if entries is None:  # a general error, so two more signs must agree that there's no budget
-            if str(tag.get("id")) in listed or not await apix.offers_new_budget(tag.get("name")):
+            if str(tag.get("id")) in listed or not await pages.budgets.offers_new_budget(tag.get("name")):
                 raise Problem(f"{why}, and Buxfer's pages don't agree on whether this tag has one.", row)
             continue
         for entry in entries:
-            account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
+            account = (await pages.budgets.fetch_budget_details(entry, tag.get("id")))["account_id"]
             if account == "0":
                 raise write_policy.PolicyError(
                     f"{why}. This tag's budget names no account, so it's for all accounts, "

@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, credentials, tools
+from buxfer_mcp import apix, credentials, pages, tools
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -64,7 +64,7 @@ class Site:
         ps = [patch.object(credentials, "get_session", return_value="s=1"),
               patch.object(apix, "fetch_total", self.fetch_total),
               patch.object(apix, "fetch_items", self.fetch_items),
-              patch.object(apix, "upload_file", self.upload_file),
+              patch.object(pages.upload, "upload_file", self.upload_file),
               patch.object(apix, "get_form", self.get_form),
               patch.object(apix, "post_form_body", self.post_form_body)]
         for p in ps:
@@ -224,26 +224,26 @@ def test_dialog_for_another_account_stops():
 
 
 def test_upload_id_parsing():
-    assert apix.UPLOAD_ID_RE.search("<script>parent.FileUploader.finishUpload('ui-upload', 'abc123');</script>")
-    assert "<token>" in apix._redact("x v2:48247e9efabcdef0123456789 y")
+    assert pages.upload.UPLOAD_ID_RE.search("<script>parent.FileUploader.finishUpload('ui-upload', 'abc123');</script>")
+    assert "<token>" in pages.upload._redact("x v2:48247e9efabcdef0123456789 y")
 
 
 def test_upload_options_object_parsing():
     reply = ('<script>parent.FileUploader.finishUpload({"idPrefix":"ui-upload","inputName":"uploadId",'
              '"uploadId":"f-42","fileName":"s.ofx"});</script>')
-    m = apix.UPLOAD_ID_RE.search(reply)
-    options = {k: q or b for k, q, b in apix.UPLOAD_OPTION_RE.findall(m.group(1))}
+    m = pages.upload.UPLOAD_ID_RE.search(reply)
+    options = {k: q or b for k, q, b in pages.upload.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "f-42" and options["fileName"] == "s.ofx"
     # Buxfer's real reply (2026-12): the id is a bare number
     real = ('window.top.FileUploader.finishUpload({"uploadId":1161856,"idPrefix":"ui-upload","inputName":"uploadId",'
             '"shouldAutoSubmit":false,"allowMultiple":false});')
-    m = apix.UPLOAD_ID_RE.search(real)
-    options = {k: q or b for k, q, b in apix.UPLOAD_OPTION_RE.findall(m.group(1))}
+    m = pages.upload.UPLOAD_ID_RE.search(real)
+    options = {k: q or b for k, q, b in pages.upload.UPLOAD_OPTION_RE.findall(m.group(1))}
     assert options["uploadId"] == "1161856" and options["shouldAutoSubmit"] == "false"
 
 
 def test_redact_url_encoded_token():
-    assert "fcda" not in apix._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")
+    assert "fcda" not in pages.upload._redact("/account?__authToken=v2%3Afcda568a183e76b0e8788068f147b476&x=1")
 
 
 def test_csv_suggestion_lists_date_formats_and_refuses_an_unknown_one():
