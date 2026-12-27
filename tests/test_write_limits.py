@@ -5,9 +5,9 @@ import pytest
 
 from buxfer_mcp import apix, server, tools, write_policy, writes
 
+from support import call as call_server, fake_ctx
 import test_website_bulk_split as bulk
 import test_website_upload as upload
-from test_hardening import call as call_server
 from test_website_writes import FakeSite, call as save, web_txn
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -100,7 +100,7 @@ def test_a_tag_that_does_not_exist_is_refused_even_if_allowed(tag_limit):
     ({"tags_to_add": "Other"}, 'Would add: "Other"'), ({"tags_to_remove": "Other"}, 'Would remove: "Other"')])
 def test_bulk_edit_refuses_outside_tags_before_asking(tag_limit, ids, kwargs, row):
     site = bulk.Site([bulk.txn(7), bulk.txn(8)])
-    ctx, asked = bulk.fake_ctx()
+    ctx, asked = fake_ctx()
     out = site.call(tools.bulk.edit_transactions, ids, ctx=ctx, **kwargs)
     assert refused(out, row) and site.posts == [] and asked == []
 
@@ -108,7 +108,7 @@ def test_bulk_edit_refuses_outside_tags_before_asking(tag_limit, ids, kwargs, ro
 @pytest.mark.parametrize("ids", ["7", "7,8"])
 def test_bulk_edit_leaves_outside_tags_alone(tag_limit, ids):
     site = bulk.Site([bulk.txn(7), bulk.txn(8)])
-    out = site.call(tools.bulk.edit_transactions, ids, tags_to_add="Sample", memo="m", ctx=bulk.fake_ctx()[0])
+    out = site.call(tools.bulk.edit_transactions, ids, tags_to_add="Sample", memo="m", ctx=fake_ctx()[0])
     assert out.startswith("✅") and site.txns["7"]["tagNames"] == ["Other", "Sample"]
 
 
@@ -216,8 +216,8 @@ def test_upload_without_a_limit_imports_tags():
 # === a transaction's own accounts: BUXFER_WRITE_ACCOUNTS ===
 
 NONE = {"id": 0, "name": "None"}
-TOOLS = {"delete": lambda site, ids: site.call(tools.bulk.delete_transactions, ids, ctx=bulk.fake_ctx()[0]),
-         "edit": lambda site, ids: site.call(tools.bulk.edit_transactions, ids, memo="m", ctx=bulk.fake_ctx()[0])}
+TOOLS = {"delete": lambda site, ids: site.call(tools.bulk.delete_transactions, ids, ctx=fake_ctx()[0]),
+         "edit": lambda site, ids: site.call(tools.bulk.edit_transactions, ids, memo="m", ctx=fake_ctx()[0])}
 
 
 @pytest.fixture
@@ -304,6 +304,24 @@ def test_create_by_account_name_follows_the_limit(account_limit):
         out = save(site, description="New", amount="4", account_name=name, date="2026-12-19")
         assert (site.posted is not None) is sent and out.startswith("✅" if sent else "🔒"), out
         assert not sent or site.posted["accountId"] == "11"
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"account_id": "11"}, {"transaction_type": "income", "account_id": "11"},
+    {"transaction_type": "transfer", "from_account_id": "11"}, {"transaction_type": "transfer", "to_account_id": "11"},
+    {"transaction_type": "transfer", "from_account_id": "11", "to_account_id": "12"},
+    {"transaction_type": "transfer", "from_account_id": "12", "to_account_id": "11"},
+    {"transaction_type": "transfer", "account_id": "11", "to_account_id": "12"}, {"transaction_type": "transfer", "account_id": "12", "to_account_id": "11"}])
+def test_create_checks_every_account_it_names(monkeypatch, kwargs):
+    given = {v for k, v in kwargs.items() if k != "transaction_type"}
+    for limit in ("12", "11,12"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        site = FakeSite(None, web_txn())
+        out = save(site, description="New", amount="4", date="2026-12-19", **kwargs)
+        if limit == "12":
+            assert out.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in out and "account 11 " in out and site.posted is None
+        else:
+            assert {site.posted[k] for k in ("accountId", "fromAccountId", "toAccountId")} - {""} == given
 
 
 # === settings with a mistake ===

@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, inputs, server, tools
+from buxfer_mcp import apix, inputs, server, tools
 
-from test_hardening import call
+from support import call, signed_in, txn
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
-from test_website_deletes import Site, txn
+from test_website_deletes import Site
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -96,7 +96,7 @@ def test_old_forms_reach_the_tool_as_before():
         seen.update(a)
         return "✅"
 
-    with patch.object(credentials, "get_session", return_value="s"), \
+    with signed_in(), \
          patch.object(tools.transactions, "website_set_transaction", record):
         call("save_transaction", {"amount": "1,234.50", "status": " Cleared ", "transaction_type": "",
                                   "tags": "a, b"})

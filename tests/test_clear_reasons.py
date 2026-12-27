@@ -1,5 +1,4 @@
 """Failures say what really went wrong, and the log says where without repeating anyone's text."""
-import asyncio
 import json
 import logging
 from unittest.mock import AsyncMock, patch
@@ -8,13 +7,14 @@ import httpx
 import pytest
 from mcp.shared.exceptions import MCPError
 
-import test_website_bulk_split as bulk
-import test_website_deletes as deletes
 from buxfer_mcp import apix, credentials, pages, public_api, server, tools, website, write_policy
 from buxfer_mcp.app import ARGUMENTS, READ_ONLY, tool
 from buxfer_mcp.formatting import Problem, place
+
+from support import answering, call as call_server, run, signed_in
+import test_website_bulk_split as bulk
+import test_website_deletes as deletes
 from test_session import FakeKeyring
-from test_write_limits import call_server
 
 PRIVATE = "Private words from a payer"
 TIMEOUT = Problem("HTTP error (ReadTimeout) calling Buxfer /apix/transaction")
@@ -23,19 +23,14 @@ TIMEOUT = Problem("HTTP error (ReadTimeout) calling Buxfer /apix/transaction")
 ENTRY = ("buxfer-mcp", "web-session")
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 @pytest.fixture
 def buxfer(monkeypatch):
     """Answers every request with one response, through the real client."""
     def answer(status, body, content_type="application/json"):
         text = body if isinstance(body, str) else json.dumps(body)
-        transport = httpx.MockTransport(lambda r: httpx.Response(status, text=text, headers={"content-type": content_type}))
-        real = httpx.AsyncClient
-        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(**{"transport": transport, **kw}))
+        transport = answering(lambda r: httpx.Response(status, text=text, headers={"content-type": content_type}))
         monkeypatch.setattr(credentials, "get_session", lambda: "s=1")
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport.new)
     return answer
 
 
@@ -109,7 +104,7 @@ def test_count_asks_to_sign_in(buxfer):
     (apix.SessionError("x"), True), (apix.RefusedError("x"), True), (TIMEOUT, False), (KeyError(PRIVATE), False)])
 def test_sign_in_opens_the_window_only_when_the_session_was_refused(error, opens):
     login = AsyncMock(return_value=(True, "Signed in"))
-    with patch.object(credentials, "get_session", return_value="s=1"), \
+    with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(side_effect=error)), \
          patch.object(tools.sign_in, "run_login_script", login), \
          patch.object(tools.sign_in, "token_status", AsyncMock(return_value="")):
@@ -208,7 +203,7 @@ def raise_foreign(*a, **k):
     ("fetch_items", "save_tag", {"name": "Sample"})])
 def test_unexpected_errors_are_logged_by_place_not_text(allow_writes, caplog, target, name, args):
     caplog.set_level(logging.DEBUG)
-    with patch.object(credentials, "get_session", return_value="s=1"), patch.object(apix, target, raise_foreign):
+    with signed_in(), patch.object(apix, target, raise_foreign):
         text, is_error = call_server(name, args)
     assert is_error and PRIVATE in text  # the person sees it, quoted
     assert PRIVATE not in caplog.text and "Unexpected ValueError at tools/" in caplog.text
@@ -216,7 +211,7 @@ def test_unexpected_errors_are_logged_by_place_not_text(allow_writes, caplog, ta
 
 def test_an_error_after_the_read_is_answered_and_logged_the_same_way(caplog):
     """The SDK would log its text with a traceback."""
-    with patch.object(credentials, "get_session", return_value="s=1"), \
+    with signed_in(), \
          patch.object(apix, "fetch_rules", AsyncMock(return_value=[])), \
          patch.object(tools.rules.listing, "whole", raise_foreign):
         text, is_error = call_server("list_rules", {})

@@ -11,11 +11,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import credentials, exports, files, pacing, pages
-from buxfer_mcp.formatting import Problem
-from buxfer_mcp.tools import download
+from buxfer_mcp import exports, files, pacing, pages
 
-from test_hardening import call, log  # noqa: F401 (log is a fixture)
+from support import answering, call, signed_in
 from test_marking import HOSTILE, check_marked
 
 HEAD = "ID,Date,Description,Currency,Amount,Type,Tags,Account,Status,Memo,IOU\n"
@@ -74,13 +72,10 @@ class Buxfer:
         return httpx.Response(200, json={"status": "OK", "html": f"1 - 1 of {self.total}"})
 
     def patches(self):
-        async def send(_transport, request):
+        def handle(request):
             self.sent.append(request)
-            r = self.answer(request)
-            r.request = request
-            return r
-        return [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                patch.object(credentials, "get_session", return_value="s=planted-cookie")]
+            return self.answer(request)
+        return [answering(handle), signed_in("s=planted-cookie")]
 
     def download(self, **args):
         return call("download_transactions", {**({} if "month" in args else JAN), **args}, self.patches())

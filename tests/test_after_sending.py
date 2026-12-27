@@ -10,10 +10,10 @@ import pytest
 
 from buxfer_mcp import apix, audit, credentials, tools
 
-from test_hardening import ahead, call, log  # noqa: F401 (log is a fixture)
+from support import ahead, answering, call, signed_in, txn
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
 from test_website_tags_rules import RA, RF, Site as TagSite
-from test_website_deletes import Site as DeleteSite, txn
+from test_website_deletes import Site as DeleteSite
 from test_website_upload import CSV, OFX, Site as UploadSite
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -35,7 +35,7 @@ class Buxfer:
             return httpx.Response(302, headers={"location": "/login"})
         return httpx.Response(502, text="<html>Bad gateway</html>")
 
-    async def handle(self, _transport, request):
+    async def handle(self, request):
         path, query = request.url.path, dict(request.url.params)
         self.requests.append((request.method, path, query))
         if path.startswith("/api/"):
@@ -61,16 +61,8 @@ class Buxfer:
 
     def call(self, name, args, days=0, session="s=1"):
         self.days = days
-        handle = self.handle
-
-        async def send(transport, request):
-            r = await handle(transport, request)
-            r.request = request
-            return r
-        return call(name, args,
-                    [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                     patch.object(credentials, "get_session", return_value=session),
-                     patch.object(credentials, "get_token", return_value="made-up-token")])
+        return call(name, args, [answering(self.handle), signed_in(session),
+                                 patch.object(credentials, "get_token", return_value="made-up-token")])
 
 
 def test_the_fake_buxfer_saves():
@@ -109,7 +101,7 @@ def test_without_a_session_nothing_is_sent(log):
 def test_a_session_that_expired_before_the_save_sends_nothing(log):
     site = Buxfer(None, "signed out")
 
-    async def handle(transport, request):
+    def handle(request):
         site.requests.append((request.method, request.url.path, {}))
         return site.fail(request)
     site.handle = handle

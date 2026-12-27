@@ -1,21 +1,14 @@
 """Tests for the keyring credentials, the website-API client and the tools that use them."""
-import asyncio
 import json
 import os
-import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
-
 from buxfer_mcp import apix, credentials, public_api, tools
 
-
-def run(coro):
-    return asyncio.run(coro)
+from support import run, signed_in
 
 
 class FakeKeyring:
@@ -94,7 +87,7 @@ def _resp(status, body, content_type="application/json; charset=utf-8"):
 
 
 def test_apix_without_session_raises_session_error():
-    with patch.object(credentials, "get_session", return_value=""):
+    with signed_in(""):
         with pytest.raises(apix.SessionError):
             run(apix.apix_get("rules"))
 
@@ -106,7 +99,7 @@ def test_apix_without_session_raises_session_error():
     _resp(400, {"error": {"type": "client", "message": "Access denied"}}),
 ])
 def test_apix_expired_session(response):
-    with patch.object(credentials, "get_session", return_value="sid=secret-cookie"), \
+    with signed_in("sid=secret-cookie"), \
          patch("httpx.AsyncClient", return_value=_client_returning(response)):
         with pytest.raises(apix.SessionError) as ei:
             run(apix.apix_get("rules"))
@@ -115,7 +108,7 @@ def test_apix_expired_session(response):
 
 def test_apix_other_error_is_not_a_session_error():
     response = _resp(200, {"error": {"message": "Sorry, an error was encountered.", "name": "SystemError"}})
-    with patch.object(credentials, "get_session", return_value="sid=x"), \
+    with signed_in(), \
          patch("httpx.AsyncClient", return_value=_client_returning(response)):
         with pytest.raises(ValueError):
             run(apix.apix_get("transaction", {"id": 1}))
@@ -125,7 +118,7 @@ def test_apix_network_error_hides_cookie():
     client = AsyncMock()
     client.__aenter__.return_value = client
     client.get.side_effect = httpx.ConnectError("boom sid=secret-cookie")
-    with patch.object(credentials, "get_session", return_value="sid=secret-cookie"), \
+    with signed_in("sid=secret-cookie"), \
          patch("httpx.AsyncClient", return_value=client):
         with pytest.raises(ValueError) as ei:
             run(apix.apix_get("rules"))
@@ -173,7 +166,7 @@ def test_tx_rules_action_without_display_value():
 
 
 def test_tx_rules_without_session_says_how_to_sign_in():
-    with patch.object(credentials, "get_session", return_value=""):
+    with signed_in(""):
         out = run(tools.rules.list_rules())
     assert "sign_in" in out
 
@@ -185,8 +178,8 @@ LISTING = {"response": {"numTransactions": 1, "transactions": [
      "amount": 113, "accountName": "Everyday Chequing", "tags": "Home / Utilities / Electricity"}]}}
 
 
-def test_transactions_work_without_session():
-    with patch.object(credentials, "get_session", return_value=""), \
+def test_transactions_work_without_session(api_token):
+    with signed_in(""), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
         out = run(tools.transactions.list_transactions())
     assert "Acme Power Co" in out
@@ -205,7 +198,7 @@ def test_set_session_clear():
 
 def test_set_session_already_signed_in_skips_window():
     login = AsyncMock()
-    with patch.object(credentials, "get_session", return_value="a=1"), \
+    with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(return_value=123)), \
          patch.object(tools.sign_in, "run_login_script", login), \
          patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
@@ -215,7 +208,7 @@ def test_set_session_already_signed_in_skips_window():
 
 
 def test_set_session_expired_opens_window():
-    with patch.object(credentials, "get_session", return_value="a=1"), \
+    with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(side_effect=apix.SessionError("x"))), \
          patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in"))), \
          patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
@@ -245,7 +238,7 @@ def _signed_in():
 
 
 def test_set_session_reports_missing_token():
-    with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
+    with signed_in(""), _signed_in(), \
          patch.object(credentials, "token_source", return_value=""), \
          patch.object(credentials, "get_token", return_value=""):
         out = run(tools.sign_in.sign_in())
@@ -253,7 +246,7 @@ def test_set_session_reports_missing_token():
 
 
 def test_set_session_reports_keyring_token_ok():
-    with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
+    with signed_in(""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"tags": []}})):
         out = run(tools.sign_in.sign_in())
@@ -261,7 +254,7 @@ def test_set_session_reports_keyring_token_ok():
 
 
 def test_set_session_reports_plain_text_token():
-    with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
+    with signed_in(""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="config"), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={})):
         out = run(tools.sign_in.sign_in())
@@ -269,7 +262,7 @@ def test_set_session_reports_plain_text_token():
 
 
 def test_set_session_reports_refused_token():
-    with patch.object(credentials, "get_session", return_value=""), _signed_in(), \
+    with signed_in(""), _signed_in(), \
          patch.object(credentials, "token_source", return_value="keyring"), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(side_effect=ValueError("ERROR: bad token"))):
         out = run(tools.sign_in.sign_in())

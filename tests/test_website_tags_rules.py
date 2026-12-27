@@ -1,23 +1,14 @@
 """save_tag, delete_tags, save_rule, delete_rules: checks, write policy and read-back."""
-import asyncio
-import os
-import sys
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
+from buxfer_mcp import apix, write_policy, tools, forms
 
-from buxfer_mcp import apix, credentials, write_policy, tools, forms
+from support import fake_ctx, patched, run, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 RF, RA = tools.rules.RuleFilter, tools.rules.RuleAction
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": 3}  # a filter, as Buxfer keeps it
@@ -111,30 +102,19 @@ class Site:
         return dict(found[-1])
 
     def call(self, coro_fn, *args, **kwargs):
-        ps = [patch.object(credentials, "get_session", return_value="s=1"),
-              patch.object(apix, "fetch_items", self.fetch_items),
-              patch.object(apix, "fetch_rules", self.fetch_rules),
-              patch.object(apix, "get_form", self.get_form),
-              patch.object(apix, "get_form_page", self.get_form_page),
-              patch.object(apix, "post_form", self.post_form)]
-        for p in ps:
-            p.start()
-        try:
+        with patched(signed_in(),
+                     patch.object(apix, "fetch_items", self.fetch_items),
+                     patch.object(apix, "fetch_rules", self.fetch_rules),
+                     patch.object(apix, "get_form", self.get_form),
+                     patch.object(apix, "get_form_page", self.get_form_page),
+                     patch.object(apix, "post_form", self.post_form)):
             return run(coro_fn(*args, **kwargs))
-        finally:
-            for p in reversed(ps):
-                p.stop()
 
 
-def fake_ctx(confirm=True):
-    asked = []
-
-    async def elicit(message, schema):
-        asked.append(message)
-        return SimpleNamespace(action="accept", data=schema(confirm=confirm))
-
-    session = SimpleNamespace(check_client_capability=lambda caps: True)
-    return SimpleNamespace(request_context=SimpleNamespace(session=session), elicit=elicit), asked
+def test_a_tag_is_not_renamed_to_one_that_exists():
+    site = Site()
+    out = site.call(tools.tags.save_tag, tag_id="3", new_name="sample")
+    assert out.startswith("❌") and "already a tag with that name" in out and site.posts == []
 
 
 # --- policy ---

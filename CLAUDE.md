@@ -103,9 +103,9 @@ Dependencies go in `requirements.in`. Never edit `requirements.txt` by hand: it'
        return await signed_in(website, "listing things")
    ```
 
-2. Add a scenario to `tests/test_marking.py`, so hostile text is tried in it, and the tool's name to `tests/test_server.py`.
+2. Add a scenario to `tests/test_marking.py`, so hostile text is tried in it, and a call of the tool to `CALLS` in `tests/support.py`, which runs it through the tests that every tool must pass.
 3. Add it to the scope table in `docs/design.md` and to the README. A change to a tool's name, description, arguments or answers also needs the [end-to-end cases](docs/testing.md#end-to-end-tests).
 
 ## Tests
 
-Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `pages.budgets.fetch_budget_entries`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names.
+Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. Shared helpers are in `tests/support.py`; use them rather than copy one. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `pages.budgets.fetch_budget_entries`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names.

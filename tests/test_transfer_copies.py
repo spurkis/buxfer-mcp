@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, tools, transfers, writes
+from buxfer_mcp import apix, tools, transfers, writes
+
+from support import signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -85,7 +87,7 @@ class Site:
         return out
 
     def save(self, tool=None, **kwargs):
-        with patch.object(credentials, "get_session", return_value="s=1"), \
+        with signed_in(), \
              patch.multiple(apix, fetch_transaction=self.fetch_transaction, fetch_transactions=self.fetch_transactions,
                             get_form=self.get_form, post_form=self.post_form), \
              patch.object(writes, "read_url", AsyncMock(return_value="")):

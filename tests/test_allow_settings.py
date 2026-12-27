@@ -5,11 +5,11 @@ import pytest
 
 from buxfer_mcp import forms, tools, write_policy
 
+from support import call as call_server, fake_ctx, txn
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
 import test_website_tags_rules as rules
 import test_website_upload as upload
-from test_hardening import call as call_server
 from test_website_writes import FakeSite, call as save, web_txn
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -38,7 +38,7 @@ def test_an_unclear_value_stops_every_tool(setting, name, value):
     setting(name, value)
     text, is_error = call_server("list_accounts", {})
     assert is_error and f"{name} must be `yes` or `no`" in text and (not value.strip() or f"`{value}`" not in text)
-    site = deletes.Site([deletes.txn(7)])  # and a write that isn't called through the server
+    site = deletes.Site([txn(7)])  # and a write that isn't called through the server
     assert deletes.call(site, "7").startswith("🔒") and site.deleted == []
 
 
@@ -58,7 +58,7 @@ def test_the_switches_alone_turn_nothing_on(setting, monkeypatch, value):
 @pytest.mark.parametrize("value", YES)
 def test_deletes_work_when_allowed(setting, value):
     setting(DELETE, value)
-    site = deletes.Site([deletes.txn(7)])
+    site = deletes.Site([txn(7)])
     assert deletes.call(site, "7").startswith("🗑️") and site.deleted == ["7"]
     site = rules.Site()
     assert site.call(tools.tags.delete_tags, "Other").startswith("🗑️")
@@ -68,12 +68,12 @@ def test_deletes_work_when_allowed(setting, value):
 @pytest.mark.parametrize("value", NO)
 def test_deletes_are_refused_before_asking(setting, value):
     setting(DELETE, value)
-    site = deletes.Site([deletes.txn(7), deletes.txn(8)])
+    site = deletes.Site([txn(7), txn(8)])
     for ids in ("7", "7,8"):
-        ctx, asked = deletes.fake_ctx()
+        ctx, asked = fake_ctx()
         assert refused(deletes.call(site, ids, ctx), DELETE) and site.deleted == [] and asked == []
     site = rules.Site()
-    ctx, asked = rules.fake_ctx()
+    ctx, asked = fake_ctx()
     assert refused(site.call(tools.tags.delete_tags, "Sample / Sub, Other", ctx), DELETE)
     assert refused(site.call(tools.rules.delete_rules, "500, 501", ctx), DELETE)
     assert site.posts == [] and asked == []
@@ -140,7 +140,7 @@ def test_other_edits_are_allowed_without_reconciling(setting, before, args):
 def test_bulk_edit_may_not_reconcile(setting, ids):
     setting(RECONCILE, "no")
     site = bulk.Site([bulk.txn(7), bulk.txn(8, status="reconciled")])
-    ctx, asked = bulk.fake_ctx()
+    ctx, asked = fake_ctx()
     assert refused(site.call(tools.bulk.edit_transactions, ids, status="reconciled", ctx=ctx), RECONCILE)
     assert site.posts == [] and asked == []
     assert site.call(tools.bulk.edit_transactions, "8", status="reconciled", memo="m").startswith("✅")

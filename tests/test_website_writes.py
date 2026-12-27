@@ -1,20 +1,11 @@
 """Transaction writes on the website, and the write policy."""
-import asyncio
-import json
-import os
-import sys
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
+from buxfer_mcp import apix, write_policy, writes, tools, forms
 
-from buxfer_mcp import apix, server, credentials, write_policy, writes, tools, forms
-
-
-def run(coro):
-    return asyncio.run(coro)
+from support import patched, run, signed_in
 
 
 @pytest.fixture
@@ -151,7 +142,7 @@ class FakeSite:
             return ""
 
         fetch_tx = AsyncMock(side_effect=[self.before, self.after] if self.before else [self.after])
-        return [patch.object(credentials, "get_session", return_value="s=1"),
+        return [signed_in(),
                 patch.object(apix, "get_form", get_form),
                 patch.object(apix, "post_form", post_form),
                 patch.object(apix, "fetch_transaction", fetch_tx),
@@ -161,14 +152,8 @@ class FakeSite:
 
 
 def call(site, **kwargs):
-    ps = site.patches()
-    for p in ps:
-        p.start()
-    try:
+    with patched(*site.patches()):
         return run(tools.transactions.save_transaction(**kwargs))
-    finally:
-        for p in reversed(ps):
-            p.stop()
 
 
 def test_edit_changes_only_given_fields_and_reads_back(policy):
@@ -307,14 +292,6 @@ def test_edit_requires_a_field_and_an_account_id(policy):
     assert site.posted is None
 
 
-# === hints ===
-
-def test_write_tool_is_marked_destructive():
-    tools = {t.name: t for t in run(server.mcp.list_tools())}
-    hints = tools["save_transaction"].annotations
-    assert hints.destructive_hint and not hints.read_only_hint
-
-
 def test_policy_by_account_name_pattern(policy):
     """A name pattern is checked against the account names the website lists."""
     items = {"accounts": [{"id": 11, "name": "Loan Cabin"}, {"id": 12, "name": "Everyday"}],
@@ -325,13 +302,8 @@ def test_policy_by_account_name_pattern(policy):
         site = FakeSite(web_txn(), web_txn(memo="m"))
         ps = site.patches()[:-1] + [patch.object(
             apix, "fetch_items", AsyncMock(side_effect=lambda path, *a, **k: items[path]))]
-        for p in ps:
-            p.start()
-        try:
+        with patched(*ps):
             return site, run(tools.transactions.save_transaction(transaction_id="7", memo="m"))
-        finally:
-            for p in reversed(ps):
-                p.stop()
 
     site, out = run_with("loan *")
     assert out.startswith("✅") and site.posted["memo"] == "m"

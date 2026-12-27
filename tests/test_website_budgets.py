@@ -4,14 +4,13 @@ import datetime
 import json
 import urllib.parse
 from html import escape
-from unittest.mock import patch
 
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, pages, tools
+from buxfer_mcp import apix, pages, tools
 
-from test_hardening import call, log  # noqa: F401 (log is a fixture)
+from support import answering, call, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -259,12 +258,7 @@ class Site:
         return r
 
     def call(self, name, **args):
-        site = self
-
-        async def send(transport, request):
-            return await site.handle(request)
-        return call(name, args, [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                                 patch.object(credentials, "get_session", return_value="s=1")])
+        return call(name, args, [answering(self.handle), signed_in()])
 
     def save(self, **args):
         return self.call("save_budget", **{k: v for k, v in {**NEW, **args}.items() if v is not None})
@@ -1044,42 +1038,45 @@ def test_a_selected_account_beside_a_blank_field():
     assert is_error and "for no account" in text and not site.posts, text
 
 
-def test_a_budget_on_an_archived_account(monkeypatch):
-    """Buxfer lists only active accounts, so the form has the account's id, and no choice for it."""
-    def site():
-        return Site(entry(month(0), account="77"))
-    text, _ = site().call("list_budgets", tag="Sample")
-    assert "probably archived (ID 77)" in text and "not read" not in text, text
-    for limit in ("77", "all", None):
-        if limit:
-            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
-        else:
-            monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS")
-        s = site()
-        assert s.alter(amount=45)[0].startswith("✅") and s.posts[-1][1]["accountId"] == "77"
-        assert s.remove()[0].startswith("🗑️")
-    assert site().alter(account_id="11")[0].startswith("✅")
-    assert "No account with id" in Site().save(account_id="77")[0]
-    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
-    for act in (lambda s: s.alter(amount=45), lambda s: s.alter(account_id="11"), lambda s: s.remove(),
-                lambda s: s.call("delete_tags", tags=["1"])):
-        s = site()
-        text, is_error = act(s)
-        assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "77" in text and not s.posts, text
+def on_archived():
+    """A budget on account 77. Buxfer lists only active accounts, so the form has the account's id, and no choice for it."""
+    return Site(entry(month(0), account="77"))
+
+
+@pytest.mark.parametrize("limit", ["77", "all", None])
+def test_a_budget_on_an_archived_account(monkeypatch, limit):
     monkeypatch.delenv("BUXFER_WRITE_ACCOUNTS")
-    for old, new in (('value="0"', 'value="5"'), ('realOption" value="11"', 'selected realOption" value="11"')):  # not the known form
-        s = site()
-        s.change_page = lambda path, body, old=old, new=new: {**body, "html": body["html"].replace(old, new)} if (
-            path == "/budget/edit") else body
-        text, is_error = s.remove()
-        assert is_error and "can't be told" in text and not s.posts, text
-    # an account that is listed but not selected, and a blank without any choices
-    for account, chosen, cut in (("11", 'selected ', None), ("0", None, "realOption")):
-        s = Site(entry(month(0), account=account))
-        s.change_page = lambda path, body, chosen=chosen, cut=cut: {**body, "html": body["html"].replace(
-            chosen or cut, "")} if path == "/budget/edit" and "tagId" in body["html"] else body
-        text, is_error = s.remove()
-        assert is_error and "can't be told" in text and not s.posts, text
+    if limit:
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+    site = on_archived()
+    text, _ = site.call("list_budgets", tag="Sample")
+    assert "probably archived (ID 77)" in text and "not read" not in text, text
+    assert site.alter(amount=45)[0].startswith("✅") and site.posts[-1][1]["accountId"] == "77"
+    assert site.remove()[0].startswith("🗑️")
+    if limit != "77":
+        assert on_archived().alter(account_id="11")[0].startswith("✅")
+        assert "No account with id" in Site().save(account_id="77")[0]
+
+
+@pytest.mark.parametrize("act", [lambda s: s.alter(amount=45), lambda s: s.alter(account_id="11"), lambda s: s.remove(),
+                                 lambda s: s.call("delete_tags", tags=["1"])])
+def test_the_account_limit_covers_an_archived_account(monkeypatch, act):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    site = on_archived()
+    text, is_error = act(site)
+    assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "77" in text and not site.posts, text
+
+
+@pytest.mark.parametrize("account, old, new", [
+    ("77", 'value="0"', 'value="5"'), ("77", 'realOption" value="11"', 'selected realOption" value="11"'),  # not the known form
+    ("11", "selected ", ""),  # an account that is listed but not selected
+    ("0", "realOption", "")])  # a blank without any choices
+def test_a_budget_whose_account_cannot_be_told_is_not_deleted(account, old, new):
+    site = Site(entry(month(0), account=account))
+    site.change_page = lambda path, body: {**body, "html": body["html"].replace(old, new)} if (
+        path == "/budget/edit" and "tagId" in body["html"]) else body
+    text, is_error = site.remove()
+    assert is_error and "can't be told" in text and not site.posts, text
 
 
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
@@ -1107,61 +1104,91 @@ def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
     assert site.call("delete_tags", tags=["1"])[0].startswith("🗑️") and "/budget/edit" not in site.requests
 
 
-def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
-    def site(*tagged, repeats=()):
-        s = Site()
-        s.tagged = {"1": tagged}
-        s.repeats = [{"id": 5, "tags": [{"id": 1}], **r} for r in repeats]
-        return s
-    for limit in ("Sample Account", "11"):
-        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
-        for s in (site(["11"], ["12"]), site(["11", "12"]),  # the second is a transfer to the other account
-                  site(["99"]),  # an account that Buxfer doesn't list
-                  site(repeats=[{"accountId": 12}]), site(repeats=[{"fromAccount": {"id": 11}, "toAccount": {"id": 12}}]),
-                  site(repeats=[{}])):  # no account to be read
-            for tags in (["1"], ["2", "1"]):
-                text, is_error = s.call("delete_tags", tags=tags)
-                assert is_error and "changes everything that has it" in text and not s.posts, text
-        s = site(*[["11"]] * 14, ["11", "99"])  # the last one is on the second page
-        assert "a transaction outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
-        for path, answer in (("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')),
-                             ("/apix/transactions", {}), ("/apix/reminders", {}),
-                             *(("/apix/reminders", {"items": [{"accountId": 12, "tags": t}]})
-                               for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}], None))):
-            for used in ([["12"]], [["11"]]):  # an answer that can't be read
-                s = site(*used)
-                s.change_page = lambda p, body, path=path, answer=answer: answer if p == path else body
-                text, is_error = s.call("delete_tags", tags=["1"])
-                assert is_error and "Nothing was deleted" in text and not s.posts, (path, answer)
-        for n in (9, 10, 11, 39, 60, 61, 150):  # pages of 10, then of 50
-            s = site(*[["11"]] * n)
-            assert s.call("delete_tags", tags=["1"])[0].startswith("🗑️"), n
-        for wrong in (-1, 1):
-            s = site(["11"], ["11"])
-            s.miscounted = wrong
-            assert "don't agree on how many" in s.call("delete_tags", tags=["1"])[0] and not s.posts
-        same_page = site(*[["11"]] * 20)  # Buxfer gives the first page again
-        first = [{"id": n, "account": {"id": 11}} for n in range(10)]
-        pages = iter([first, first, []])
-        same_page.change_page = lambda p, body: {"items": next(pages)} if p == "/apix/transactions" else body
-        assert "don't agree on how many" in same_page.call("delete_tags", tags=["1"])[0] and not same_page.posts
-        for n in (10, 11, 20):
-            many = site(*[["11"]] * n)
-            with patch.object(tools.tags, "USES_MAX", 10):
-                text = many.call("delete_tags", tags=["1"])[0]
-            assert ("🗑️" in text) if n == 10 else ("too many to check" in text and not many.posts), text
-        failing = site(["11"])
-        failing.fail = broken("/a/transactions", 0)
-        assert failing.call("delete_tags", tags=["1"])[1] and not failing.posts
-        s = site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}, {"tags": []}])
-        text = s.call("delete_tags", tags=["1"])[0]
-        assert text.startswith("🗑️") and "Not checked against BUXFER_WRITE_ACCOUNTS" in text
-    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Nothing here")  # no allowed account must not mean all of them
+def tagged_site(*tagged, repeats=()):
+    """The tag Sample (1) is on a transaction in each of these lists of accounts, and on these repeats."""
+    s = Site()
+    s.tagged = {"1": tagged}
+    s.repeats = [{"id": 5, "tags": [{"id": 1}], **r} for r in repeats]
+    return s
+
+
+@pytest.fixture(params=["Sample Account", "11"])
+def only_11(request, monkeypatch):
+    """Writes to account 11 only, set by its name or its id."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", request.param)
+
+
+@pytest.mark.parametrize("tags", [["1"], ["2", "1"]])
+@pytest.mark.parametrize("tagged, repeats", [
+    ((["11"], ["12"]), ()), ((["11", "12"],), ()),  # the second is a transfer to the other account
+    ((["99"],), ()),  # an account that Buxfer doesn't list
+    ((), [{"accountId": 12}]), ((), [{"fromAccount": {"id": 11}, "toAccount": {"id": 12}}]),
+    ((), [{}])])  # no account to be read
+def test_deleting_a_tag_used_in_other_accounts_is_refused(only_11, tagged, repeats, tags):
+    s = tagged_site(*tagged, repeats=repeats)
+    text, is_error = s.call("delete_tags", tags=tags)
+    assert is_error and "changes everything that has it" in text and not s.posts, text
+
+
+def test_deleting_a_tag_looks_at_every_page_of_its_transactions(only_11):
+    s = tagged_site(*[["11"]] * 14, ["11", "99"])  # the last one is on the second page
+    assert "a transaction outside" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+    for n in (9, 10, 11, 39, 60, 61, 150):  # pages of 10, then of 50
+        assert tagged_site(*[["11"]] * n).call("delete_tags", tags=["1"])[0].startswith("🗑️"), n
+
+
+@pytest.mark.parametrize("used", ["12", "11"])
+@pytest.mark.parametrize("path, answer", [
+    ("/a/transactions", Site.ok('<tr class="transactionRow odd">1 to 1 of 1</tr>')), ("/apix/transactions", {}), ("/apix/reminders", {}),
+    *(("/apix/reminders", {"items": [{"accountId": 12, "tags": t}]}) for t in (["Sample"], [1], {"id": 1}, [{"name": "Sample"}], None))])
+def test_a_tag_whose_use_cannot_be_read_is_not_deleted(only_11, path, answer, used):
+    s = tagged_site([used])
+    s.change_page = lambda p, body: answer if p == path else body
+    text, is_error = s.call("delete_tags", tags=["1"])
+    assert is_error and "Nothing was deleted" in text and not s.posts
+
+
+def test_a_tag_is_not_deleted_when_its_count_and_its_pages_differ(only_11):
+    for wrong in (-1, 1):
+        s = tagged_site(["11"], ["11"])
+        s.miscounted = wrong
+        assert "don't agree on how many" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+    s = tagged_site(*[["11"]] * 20)  # Buxfer gives the first page again
+    first = [{"id": n, "account": {"id": 11}} for n in range(10)]
+    pages = iter([first, first, []])
+    s.change_page = lambda p, body: {"items": next(pages)} if p == "/apix/transactions" else body
+    assert "don't agree on how many" in s.call("delete_tags", tags=["1"])[0] and not s.posts
+
+
+@pytest.mark.parametrize("n, deleted", [(10, True), (11, False), (20, False)])
+def test_a_tag_with_too_many_transactions_to_check_is_not_deleted(only_11, monkeypatch, n, deleted):
+    monkeypatch.setattr(tools.tags, "USES_MAX", 10)
+    s = tagged_site(*[["11"]] * n)
+    text = s.call("delete_tags", tags=["1"])[0]
+    assert ("🗑️" in text) if deleted else ("too many to check" in text and not s.posts), text
+
+
+def test_a_tag_is_not_deleted_when_counting_its_transactions_fails(only_11):
+    s = tagged_site(["11"])
+    s.fail = broken("/a/transactions", 0)
+    assert s.call("delete_tags", tags=["1"])[1] and not s.posts
+
+
+def test_a_tag_used_only_in_an_allowed_account_is_deleted(only_11):
+    s = tagged_site(["11"], ["11"], repeats=[{"accountId": 11}, {"accountId": 12, "tags": [{"id": 2}]}, {"tags": []}])
+    text = s.call("delete_tags", tags=["1"])[0]
+    assert text.startswith("🗑️") and "Not checked against BUXFER_WRITE_ACCOUNTS" in text
+
+
+def test_a_limit_that_names_no_account_deletes_no_tag(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Nothing here")  # must not mean all of them
     for account in ("11", "99"):
-        s = site([account])
+        s = tagged_site([account])
         assert s.call("delete_tags", tags=["1"])[1] and not s.posts
-    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
-    s = site(["12"], repeats=[{"accountId": 12}])
+
+
+def test_without_an_account_limit_a_tags_transactions_are_not_read():
+    s = tagged_site(["12"], repeats=[{"accountId": 12}])
     text = s.call("delete_tags", tags=["1"])[0]
     assert text.startswith("🗑️") and "Not checked" not in text and "/a/transactions" not in s.requests
 
