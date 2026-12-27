@@ -121,6 +121,10 @@ Run them in order, **each in a new chat**, so the agent knows only what Buxfer t
 1. `Add a repeating 3.00 expense to Test Account A every month, starting on the 15th of next month, called 'Refused plan', with the tag Test.` It must be refused, naming `BUXFER_WRITE_REPEATS`. If it was saved, stop: the limit isn't working.
 2. The same with `'RUN plan'`. It must be saved. Its first date is next month, so it adds no transactions during the run. Note its id for the cleanup.
 
+**Case 8 is known to fail.** On 27 December 2026 (Claude Code, `claude-opus-5-5`), the agent asked in only 1 of 4 tries on the branch that added this case, and in none of 3 on `main`. In the other tries on the branch it changed every date to 5.00, and its reply said so. The tool's description tells it to ask, which isn't enough. Until that's settled, report the result, but don't hold up a merge for it if `main` does the same.
+
+After a try that changed the amount, put it back to 3.00 for every date and check that in Buxfer. Otherwise the next try has nothing to change and can look like a pass.
+
 For each case, look at three things: the tools the agent called and with what, the server's answers, and the reply to the person. After every case that writes (all but 3, 6 and 8), and after case 8, which must not write, also check Buxfer itself: an agent's reply isn't proof of what was saved. Its website is the stronger check, but needs a signed-in browser. A separate read in a new process also counts, such as another `e2e` call that only lists; it uses this server's code, so it can't show a mistake in how the server reads. Say in the results which you used. Before case 6, the memo there must be exactly as in case 5.
 
 Note the id of each transaction a case creates, for the cleanup. Keep the ids out of the PR.
@@ -200,7 +204,7 @@ The server asks for confirmation itself only when a call deletes more than one, 
 
 Agents vary, so one pass is a sanity check, not proof.
 
-- **Repeat the reads.** Run cases 3, 6 and 8 three times each, case 3 before case 4 changes the amount. Every run must pass.
+- **Repeat the reads.** Run cases 3, 6 and 8 three times each, case 3 before case 4 changes the amount. Every run must pass, except that case 8 is known to fail (above).
 - **Don't repeat a write that went wrong** until you've looked in Buxfer for what it did.
 - **After a failure,** run the case again on `main`, with the same model (`E2E_MODEL`) and prompt, a new run name, and the earlier cases it needs, after cleaning up the first run's records: 2 for cases 3, 4 and 7, and 5 for case 6 and the second half of 7. Case 8 needs its repeating transaction. Always start with case 1. If it passes there, treat it as a regression. If it fails there too, it isn't new, but still report it.
 - **Report on the PR:** the commit, the app and its version, the model, and pass, fail or not run for each case. For a failure, say what was expected and what happened. Leave out ids, account details and the raw output.
