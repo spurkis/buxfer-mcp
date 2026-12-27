@@ -1,6 +1,6 @@
 # 0004: Tools that change repeating transactions
 
-Status: Accepted, 2026-12-25. Amended the same day, after live probes: see [What the probes changed](#what-the-probes-changed).
+Status: Accepted, 2026-12-25. Amended the same day, after live probes: see [What the probes changed](#what-the-probes-changed). Amended 2026-12-27: a change no longer needs a question first, see [Which dates, when the person didn't say](#which-dates-when-the-person-didnt-say).
 
 ## Context
 
@@ -62,7 +62,7 @@ The calendar is a web page, `/reminders`, one month at a time, whose entries lin
 
 ### Transactions already added
 
-Once Buxfer has added a transaction, it is an ordinary one: correct it with `save_transaction`, under the `transactions` limits. `save_repeat` changes only dates to come, such as a new estimate from the next date on. The tool descriptions say so. That correcting one leaves the repeat alone, and that changing or deleting the repeat leaves the ones already added alone, is to confirm.
+Once Buxfer has added a transaction, it is an ordinary one: correct it with `save_transaction`, under the `transactions` limits. `save_repeat` changes only dates to come, such as a new estimate from the next date on. The tool descriptions say so. That correcting one leaves the repeat alone, and that changing or deleting the repeat leaves the ones already added alone, passed live on 2026-12-26 (check 15).
 
 ### Limits
 
@@ -94,7 +94,7 @@ Every check passes before the form is posted, and for a change both the repeat a
 5. **Never send twice.** After Buxfer accepts, every failure is a ⚠️ that says to look with `list_repeats` first.
 6. **No past dates.** With `auto_add`, Buxfer might add the past transactions at once. Record those with `save_transaction`.
 7. **Say when there's a twin.** If a repeat with the same name, amount, account and schedule was there already, the answer to a create says so.
-8. **Tell the agent to ask.** The tool descriptions say that when the person didn't say which dates they mean, ask.
+8. **Tell the agent to ask.** The tool descriptions say that when the person didn't say which dates they mean, ask. Since 2026-12-27 only `delete_repeat` says so: see [below](#which-dates-when-the-person-didnt-say).
 
 ### What is read back
 
@@ -125,6 +125,15 @@ Live probes on test repeats, 2026-12-25, answered most of what was to confirm. T
 - **A move stays between the neighbouring dates,** at both ends for one date, and after the date before it for a date and all later ones.
 - **The calendar must be readable for every change,** the next date's too: it shows the parts.
 
+### Which dates, when the person didn't say
+
+Decided by the maintainer, 2026-12-27, after agents told to ask mostly didn't ([issue 71](https://github.com/spurkis/buxfer-mcp/issues/71)).
+
+- **A change to a repeat goes from the next date on,** without a question: that's what people mean by it. The agent sends `this_and_future` without `date`, and its reply says from which date on it changed. `apply_to` stays required, so the call and the app's approval show which dates it's for.
+- **Transactions already added are never changed by it.** The server sends only dates from the next one on, and refuses earlier ones. Changing past transactions takes the person's own request, with `save_transaction`.
+- **A change to an added transaction is for that one only.** It never reaches the repeat.
+- **A delete still asks,** as it can't be undone.
+
 ## Rejected
 
 - **A default for `apply_to`.** Either one is silently wrong half the time. A refusal costs one more call.
@@ -146,7 +155,7 @@ Live probes on test repeats, 2026-12-25, answered most of what was to confirm. T
 - An agent can keep a set of repeats up to date, inside limits it can't change.
 - Correcting the same date twice, or changing one of its dates and then the date between two such ones, has to be done in Buxfer until its `schedule_event` form has been tried.
 - Changing the whole repeat and changing one date can't be confused by leaving something out.
-- An agent that has to ask "which dates?" is slower by one question.
+- An agent that has to ask "which dates?" before a delete is slower by one question.
 - `auto_add` lets one approved call write to the books for years. The app's approval, the answer and the repeat, account and tag limits are what guard it.
 - `list_repeats` can't say which repeats add transactions by themselves, as that takes one form per repeat.
 - With deletes off, a stop date can still end a repeat. The repeat's record stays, and overwriting isn't deleting, as with rules.
