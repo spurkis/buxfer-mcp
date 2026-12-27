@@ -295,15 +295,45 @@ def _site_headers(cookie):
             "accept": "application/json, text/javascript, */*"}
 
 
+# Where each dialog's form posts, for those whose caller doesn't check it
+FORM_ACTIONS = {
+    "/transaction/add": "/w/transaction/add", "/transaction/edit": "/w/transaction/add",
+    "/transaction/delete": "/w/transaction/delete",
+    "/tag/add": "/w/tag/add", "/tag/edit": "/w/tag/edit", "/tag/delete": "/w/tag/delete",
+    "/rule/add": "/w/rule/add", "/rule/edit": "/w/rule/add", "/rule/delete": "/w/rule/delete",
+}
+
+
+def site_url(path):
+    """The full address of a path on Buxfer's website. The session goes with every request, so anything else is
+    refused, a form's own action included."""
+    try:
+        url = httpx.URL(f"{SITE}{path}") if re.match(r"/(?![/\\])", str(path)) else None
+    except httpx.InvalidURL:
+        url = None
+    if not url or (url.scheme, url.host, url.port, url.userinfo) != ("https", "www.buxfer.com", None, b""):
+        raise BuxferError("Buxfer's page has an address that isn't as expected, so nothing was sent to it; the website "
+                          "may have changed")
+    return url
+
+
+def check_action(action, expected):
+    """Raise unless a form posts where it should. A query is fine: Buxfer's own pages may add one."""
+    if site_url(action).path != expected:
+        raise BuxferError("Buxfer's form doesn't post where it should, so it wasn't sent; the website may have changed. "
+                          "Nothing was changed")
+
+
 async def _site_request(method, path, params=None, data=None, only_200=False, timeout=30.0):
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
+    url = str(site_url(path))
     send = pacing.read if method == "GET" else pacing.write
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
             r = await send(lambda: client.request(
-                method, f"{SITE}{path}", params={**(params or {}), "__mode": "async"},
+                method, url, params={**(params or {}), "__mode": "async"},
                 data=data, headers=_site_headers(cookie)))
     except httpx.HTTPError as e:
         error = Problem(f"HTTP error ({type(e).__name__}) calling Buxfer {path}")
@@ -341,10 +371,13 @@ async def get_form_page(path, params=None):
     action, fields = parse_form(body.get("html"))
     if not action or not body.get("authToken"):
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    if path in FORM_ACTIONS:
+        check_action(action, FORM_ACTIONS[path])
     return body["authToken"], action, fields, body.get("html") or ""
 
 
 async def _post_write(action, token, fields, **options):
+    site_url(action)  # before the try: when it's refused, nothing was sent
     try:
         body = await _site_request("POST", action, data={**fields, "__authToken": token}, **options)
     except pacing.BusyError as e:
@@ -389,6 +422,7 @@ async def post_for_form(path, token, data):
     action, fields = parse_form(body.get("html"))
     if not action:
         raise BuxferError(f"Buxfer {path} didn't return the expected form; nothing was changed")
+    check_action(action, path)  # Buxfer's bulk dialog posts to the address it came from
     return body.get("authToken") or token, action, fields
 
 

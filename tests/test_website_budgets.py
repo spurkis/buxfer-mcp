@@ -139,6 +139,8 @@ class Site:
             return self.details_list(query["tagId"])
         if path == "/tag/delete":
             return self.ok(f'<form action="/w/tag/delete">{hidden({"id": query["id"]})}</form>')
+        if path == "/tag/edit":
+            return self.ok(f'<form action="/w/tag/edit">{hidden({"id": query["id"], "newName": "", "parentTagName": ""})}</form>')
         if path in ("/budget/edit", "/budget/delete"):
             tag_id, e = next(((t, e) for t, es in self.budgets.items() for e in es if e["id"] == query["eventId"]))
             single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
@@ -172,6 +174,11 @@ class Site:
                 rollover=form["isRolledOver"] == "on", account=form["accountId"] or "0", type=form["inputType"], every=CODES[unit][0])])
         elif path == "/w/budget/delete":
             self.delete(form)
+        elif path == "/w/tag/edit":
+            old = next(t["name"] for t in self.tags if str(t["id"]) == form["id"])
+            new = " / ".join(x for x in (form.get("parentTagName"), form["newName"]) if x)
+            self.tags = [{**t, "name": new + t["name"][len(old):]} if f"{t['name']} / ".startswith(f"{old} / ") else t
+                         for t in self.tags]
         elif path == "/w/tag/delete":
             self.tags = [t for t in self.tags if str(t["id"]) != form["id"]]
             self.budgets.pop(form["id"], None)
@@ -1156,6 +1163,40 @@ def test_deleting_a_tag_used_in_other_accounts_is_refused(monkeypatch):
     s = site(["12"], repeats=[{"accountId": 12}])
     text = s.call("delete_tags", tags=["1"])[0]
     assert text.startswith("🗑️") and "Not checked" not in text and "/a/transactions" not in s.requests
+
+
+def test_a_rename_needs_every_account_that_has_the_tag(monkeypatch):
+    """The same limit as for a delete, for the tag and the tags under it."""
+    tags = [{"id": 1, "name": "Sample", "parentId": -1}, {"id": 2, "name": "Sample / Sub", "parentId": 1},
+            {"id": 3, "name": "Other", "parentId": -1}]
+
+    def rename(s, name="New"):
+        return s.call("save_tag", tag_id="1", new_name=name)
+
+    def site(*entries, tagged=None, repeats=()):
+        s = Site(*entries, tags=tags)
+        s.tagged, s.repeats = tagged or {}, list(repeats)
+        return s
+    for limit in ("Sample Account", "11"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for s in (site(tagged={"1": [["11"], ["12"]]}), site(tagged={"2": [["12"]]}), site(tagged={"2": [["11", "12"]]}),
+                  site(repeats=[{"accountId": 12, "tags": [{"id": 2}]}]),
+                  site(entry(month(0), account="12")), site(entry(month(0), account="0"))):
+            text, is_error = rename(s)
+            assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "Nothing was changed" in text.replace("nothing", "Nothing"), text
+            assert "enaming a tag" in text and not s.posts, text
+        s = site(tagged={"1": [["11"]]})
+        s.miscounted = 1
+        text, is_error = rename(s)
+        assert is_error and "Nothing was changed: the check of where the tag is used failed" in text and not s.posts, text
+        s = site(entry(month(0)), tagged={"1": [["11"]], "2": [["11"]], "3": [["12"]]}, repeats=[{"accountId": 12, "tags": [{"id": 3}]}])
+        text, _ = rename(s)
+        assert text.startswith("✅ Renamed") and "Not checked against BUXFER_WRITE_ACCOUNTS" in text, text
+        assert [t["name"] for t in s.tags] == ["New", "New / Sub", "Other"]
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    s = site(tagged={"1": [["12"]]})
+    text, _ = rename(s)
+    assert text.startswith("✅") and "Not checked" not in text and "/a/transactions" not in s.requests
 
 
 def test_deletes_off_and_budgets_off(monkeypatch):

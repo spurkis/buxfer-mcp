@@ -229,6 +229,95 @@ def test_upload_without_a_limit_imports_tags():
     assert site.posts[0]["shouldImportTags"] == "on" and "BUXFER_WRITE_TAGS" not in out
 
 
+# === a transaction's own accounts: BUXFER_WRITE_ACCOUNTS ===
+
+NONE = {"id": 0, "name": "None"}
+TOOLS = {"delete": lambda site, ids: site.call(tools.bulk.delete_transactions, ids, ctx=bulk.fake_ctx()[0]),
+         "edit": lambda site, ids: site.call(tools.bulk.edit_transactions, ids, memo="m", ctx=bulk.fake_ctx()[0])}
+
+
+@pytest.fixture
+def account_limit(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account")
+
+
+def record_of(i, **fields):
+    """A transaction with these fields just as given: bulk.txn builds its account from an id."""
+    return {**bulk.txn(i), **fields}
+
+
+def account_refused(out):
+    return out.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in out and "Nothing was changed" in out
+
+
+UNREAD = [{"account": None}, {"account": {}}, {"account": NONE}, {"account": {"name": "Sample Account"}}, {"account": "Sample Account"},
+          {"fromAccount": {"name": "Other Account"}}, {"account": None, "fromAccount": NONE, "toAccount": NONE}]
+
+
+@pytest.mark.parametrize("record", UNREAD)
+@pytest.mark.parametrize("ids", ["7", "8,7"])  # 8's account is fine, but doesn't speak for 7
+@pytest.mark.parametrize("name", TOOLS)
+def test_a_transaction_without_a_readable_account_is_refused(account_limit, record, ids, name):
+    site = bulk.Site([record_of(7, transactionType="loan", **record), bulk.txn(8)])
+    out = TOOLS[name](site, ids)
+    assert account_refused(out) and "Transaction 7:" in out and "Transaction 8:" not in out and site.posts == [], out
+
+
+@pytest.mark.parametrize("args", [{"memo": "new"}, {"account_id": "11"}])
+def test_save_needs_a_readable_account_too(monkeypatch, args):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = FakeSite(web_txn(account=None), web_txn())
+    out = save(site, transaction_id="7", **args)
+    assert account_refused(out) and site.posted is None, out
+
+
+def test_a_split_needs_a_readable_account_on_every_piece(account_limit):
+    pieces = [P(amount="5"), P(amount="5")]
+    site = bulk.Site([record_of(7, account=None)])
+    assert account_refused(site.call(tools.splits.split_transaction, "7", pieces)) and site.posts == []
+    for tool, args in ((tools.splits.split_transaction, (pieces,)), (tools.splits.unsplit_transaction, ())):
+        site = bulk.Site([bulk.txn(7)], splits={"7": [("3:-", "5", "A", ""), ("3:-", "5", "B", "")]})
+        site.txns[site.splits["7"][1][4]]["account"] = None
+        assert account_refused(site.call(tool, "7", *args)) and site.posts == []
+
+
+@pytest.mark.parametrize("record, allowed", [
+    ({"transactionType": "transfer", "account": None, "toAccount": {"id": 11}}, True),  # one-sided: no key for the other
+    ({"transactionType": "transfer", "account": None, "toAccount": {"id": 11}, "fromAccount": NONE, "fromAccountId": None}, True),
+    ({"transactionType": "transfer", "account": None, "toAccount": {"id": 11}, "fromAccountId": 12}, False),
+    ({"transactionType": "transfer", "account": None, "toAccount": {"id": 11}, "fromAccount": {"id": 12}}, False),
+])
+def test_every_side_a_transfer_has_is_checked(account_limit, record, allowed):
+    assert writes.accounts_known(record_of(7, **record))
+    site = bulk.Site([record_of(7, **record)])
+    out = TOOLS["edit"](site, "7")
+    assert bool(site.posts) is allowed and ("BUXFER_WRITE_ACCOUNTS" in out) is not allowed, out
+
+
+def test_without_an_account_limit_no_account_is_needed():
+    site = bulk.Site([record_of(7, account=None)])
+    TOOLS["edit"](site, "7")
+    assert site.posts
+
+
+@pytest.mark.parametrize("blank", ["", None, 0, "0"])
+def test_a_blank_account_id_is_not_allowed_while_limited(monkeypatch, blank):
+    write_policy.check({blank})
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    for ids in ({blank}, {"11", blank}):
+        with pytest.raises(write_policy.PolicyError, match="names no account"):
+            write_policy.check(ids)
+
+
+def test_public_api_create_by_name_still_works_with_limits(account_limit):
+    for name, sent in (("Sample Account", True), ("Other Account", False)):
+        with patch.object(credentials, "get_session", return_value=""), \
+             patch.object(credentials, "get_token", return_value="t"), \
+             patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")) as post:
+            out = run(tools.transactions.save_transaction(description="d", amount="1", account_name=name))
+        assert post.called is sent and out.startswith("✅" if sent else "🔒"), out
+
+
 # === settings with a mistake ===
 
 @pytest.mark.parametrize("name", ["BUXFER_WRITE", "BUXFER_WRITE_TAG", "BUXFER_WRITES_ACCOUNTS", "buxfer_write_tags",

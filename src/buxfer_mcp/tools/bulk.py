@@ -9,7 +9,7 @@ from ..app import WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import web_txn, with_note, with_source
-from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
+from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_tags, check_transactions, compare, date_note, parse_ids, readback, snapshot, web_date
 from .transactions import FORM_FIELDS, account_diffs, kept_accounts
 
 # === DELETE: transactions on the website ===
@@ -47,10 +47,7 @@ async def website_delete_transactions(ids, ctx):
     if problems:
         return "❌ Nothing was deleted:\n" + "\n".join(f"• {p}" for p in problems)
 
-    accounts = set()
-    for t in found:
-        accounts |= txn_accounts(t)
-    await check_policy(accounts)
+    await check_transactions(found)
 
     lines = [delete_line(t) for t in found]
     note = ""
@@ -215,10 +212,7 @@ async def website_bulk_edit(ids, a, ctx):
     found, problems = await check_writable(ids)
     if problems:
         return "❌ Nothing was changed:\n" + "\n".join(f"• {p}: this server can't bulk-edit it" for p in problems)
-    accounts = set()
-    for t in found:
-        accounts |= txn_accounts(t)
-    await check_policy(accounts)
+    await check_transactions(found)
     write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
     if wanted.get("status") == "reconciled":
         write_policy.check_reconcile([t.get("status") for t in found])

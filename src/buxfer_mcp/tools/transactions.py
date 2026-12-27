@@ -9,7 +9,7 @@ from ..formatting import Problem, answer, explain, failure, filters_line, ident,
 from ..inputs import joined, number_text
 from ..public_api import format_transaction
 from ..website import AMOUNT_MATCHES, FALLBACK_NOTE, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_note, with_source
-from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, diffs_note, parse_ids, readback, snapshot, txn_accounts, web_date
+from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, check_transactions, compare, date_note, diffs_note, parse_ids, readback, snapshot, web_date
 
 # --- transactions ---
 
@@ -284,7 +284,7 @@ async def website_set_transaction(a, not_duplicates=()):
             return ("❌ Error: account_id doesn't say which side of the transfer it is, so nothing was changed: use "
                     "from_account_id or to_account_id. The side you don't pass stays as it is")
         new_accounts = {x for x in (account_id, a["from_account_id"], a["to_account_id"]) if x}
-        await check_policy(txn_accounts(before) | new_accounts)
+        await check_transactions([before], new_accounts)
         if wanted.get("status") == "reconciled":
             write_policy.check_reconcile([before.get("status")])
         if not wanted and not new_accounts:
@@ -498,7 +498,9 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
         accounts = {x for x in (account_id, from_account_id, to_account_id) if x}
         if transaction_id:
             accounts |= {"unknown"}  # the public API can't say which account it's in
-        await check_policy(accounts, public=True)
+        if accounts:
+            await check_policy(accounts, public=True)
+        write_policy.check_on("transactions")  # with only account_name there's no id to check, just the name
         if account_name and not write_policy.is_allowed("", account_name):
             raise write_policy.PolicyError(
                 f"Writes to account {quote(account_name)} aren't allowed: not in BUXFER_WRITE_ACCOUNTS ({write_policy.HOW_TO}).")
