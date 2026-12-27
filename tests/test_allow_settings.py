@@ -210,7 +210,7 @@ TRANSFERS = ["transfer_set_source", "transfer_set_destination"]
 
 
 def rule(action, value, account="11", match="equal"):
-    return {"id": 502, "data": {"filters": [{"filter": "account", "matchType": match, "value": account}],
+    return {"id": 502, "data": {"filters": [{"filter": "account", "matchType": match, "value": account}, dict(rules.EXPENSE)],
                                 "actions": [{"action": action, "value": value}]}}
 
 
@@ -222,10 +222,10 @@ def test_a_transfer_account_is_not_an_account_filter(monkeypatch, action):
     for filters in ([RF(field="description", value="x")], [RF(field="account", match="!=", value="11")]):
         out = site.call(tools.rules.save_rule, filters, to_allowed)
         assert out.startswith("🔒") and "account = ..." in out
-    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")],
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), rules.IS_EXPENSE],
                     [rules.TRANSFER, RA(action=action, value="Live Account")])
     assert out.startswith("🔒") and "account 12" in out and site.posts == []
-    assert site.call(tools.rules.save_rule, [RF(field="account", value="11")], to_allowed).startswith("✅")
+    assert site.call(tools.rules.save_rule, [RF(field="account", value="11"), rules.IS_EXPENSE], to_allowed).startswith("✅")
 
 
 @pytest.mark.parametrize("action", TRANSFERS)
@@ -235,7 +235,7 @@ def test_a_transfer_account_is_not_an_account_filter(monkeypatch, action):
     (None, False), ("", False), ([], False), ({"name": "x"}, False), (0, False)])  # unreadable: refused
 def test_an_old_rules_transfer_accounts_are_checked(monkeypatch, action, value, allowed):
     for call in (lambda s: s.call(tools.rules.delete_rules, "502"),
-                 lambda s: s.call(tools.rules.save_rule, [RF(field="account", value="11")],
+                 lambda s: s.call(tools.rules.save_rule, [RF(field="account", value="11"), rules.IS_EXPENSE],
                                   [RA(action="tag_add", value="Sample")], rule_id="502")):
         monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
         site = rules.Site()
