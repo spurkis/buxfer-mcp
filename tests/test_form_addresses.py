@@ -39,6 +39,15 @@ def test_a_form_is_only_sent_to_buxfer(action, post):
     assert "example.com" not in str(error)
 
 
+def test_an_error_names_the_path_without_its_query():
+    for reply in ("not data", ["not data"]):
+        error, _ = run(apix.post_form("/w/tag/add?__authToken=made-up-value", "tok", {}), reply=reply)
+        assert "/w/tag/add" in str(error) and "made-up-value" not in str(error) + str(error.rows)
+    with patch.object(apix.pacing, "write", side_effect=httpx.ConnectError("x")):
+        error, _ = run(apix.post_form("/w/tag/add?__authToken=made-up-value", "tok", {}))
+    assert "/w/tag/add" in str(error) and "made-up-value" not in str(error)
+
+
 def test_a_page_is_only_asked_from_buxfer():
     for path in NOT_BUXFER:
         error, sent = run(apix._site_request("GET", path))

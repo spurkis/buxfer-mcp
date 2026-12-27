@@ -251,7 +251,7 @@ def account_refused(out):
 
 
 UNREAD = [{"account": None}, {"account": {}}, {"account": NONE}, {"account": {"name": "Sample Account"}}, {"account": "Sample Account"},
-          {"fromAccount": {"name": "Other Account"}}, {"account": None, "fromAccount": NONE, "toAccount": NONE}]
+          {"fromAccount": {"name": "Other Account"}}, {"fromAccount": {"id": 0, "name": "Other Account"}}, {"account": None, "fromAccount": NONE, "toAccount": NONE}]
 
 
 @pytest.mark.parametrize("record", UNREAD)
