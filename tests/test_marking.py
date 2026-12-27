@@ -14,7 +14,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import apix, credentials, formatting, public_api, server, tools, writes
+from buxfer_mcp import apix, credentials, formatting, public_api, server, tools, write_policy, writes
 from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
 from test_hardening import call
@@ -447,6 +447,7 @@ def upload_not_confirmed(x):
 
     async def go():
         try:
+            write_policy.check_on()
             await apix.upload_file("s.ofx", b"x")
         except apix.BuxferError as e:
             return formatting.failure(e)

@@ -1,12 +1,12 @@
 """Tags: list_tags, save_tag and delete_tags."""
 from mcp.server.mcpserver import Context
 
-from .. import apix, audit, credentials, inputs, listing, public_api, write_policy, writes
+from .. import apix, audit, inputs, listing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, failure, ident, name_of, quote
+from ..formatting import Problem, answer, ident, name_of, quote
 from ..inputs import joined
-from ..website import website_or_public, with_note, with_source
-from ..writes import DELETE_MAX, SIDES, confirm_items, side_ids, split_refs
+from ..website import website_or_public, with_note
+from ..writes import DELETE_MAX, SIDES, side_ids, split_refs
 
 def format_tag(tag):
     text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
@@ -158,19 +158,9 @@ async def website_save_tag(name, tag_id, new_name):
 async def save_tag(name: str = "", tag_id: str = "", new_name: str = "") -> str:
     """Create a Buxfer tag, or rename or move one. To create: name is the full new name, e.g. 'Home / Garden' (the parent must exist). To rename or move: give the tag (tag_id, or its full name as name) and new_name, its full new name; its transactions, rules and budgets keep it, and the tags under it move with it. A comma, a double quote or an empty part is refused, and ' / ' always means nesting. Only works when the server's config allows writes to the tag (BUXFER_WRITE_TAGS) and, for a rename, to the tags under it and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
     logger.info("Saving a tag")
-    try:
-        if not (name or tag_id):
-            return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_save_tag(name, tag_id, new_name), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error saving a tag: {e}")
-        return failure(e)
+    if not (name or tag_id):
+        return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
+    return await writes.save(lambda: website_save_tag(name, tag_id, new_name), "saving a tag")
 
 USES_MAX = 500  # a tag's transactions are read 10 to 50 at a time
 
@@ -261,7 +251,8 @@ def uses_refused(what, tag):
         f"Deleting or renaming a tag changes everything that has it. This one is on {what} outside the accounts that "
         f"BUXFER_WRITE_ACCOUNTS allows ({write_policy.HOW_TO}). Nothing was changed.", [tag_line(tag)])
 
-async def website_delete_tags(refs, ctx):
+async def check_deletable(refs):
+    """The tags with these ids or names, read and checked."""
     write_policy.check_delete("tags")
     by_name, tags = await tags_by_name()
     found = [find_tag(by_name, tags, r) for r in refs]
@@ -276,12 +267,17 @@ async def website_delete_tags(refs, ctx):
         await check_tag_uses(found)
     except Problem as e:
         raise apix.BuxferError(f"Nothing was deleted: the check of where the tags are used failed. {e}", rows=e.rows) from None
+    return found
+
+def delete_question(tags):
+    return f"Delete these {len(tags)} Buxfer tags? {what_happens(tags)}, and their budgets are deleted. {not_checked()}".rstrip()
+
+async def website_delete_tags(refs, ctx):
+    found, note, stop = await writes.confirmed(ctx, lambda: check_deletable(refs), tag_line, delete_question, "deleted")
+    if stop:
+        return stop
     lines = [tag_line(t) for t in found]
-    note = ""
-    if len(found) > 1:
-        go, note = await confirm_items(ctx, f"Delete these {len(found)} Buxfer tags? {what_happens(found)}, and their budgets are deleted. {not_checked()}".rstrip(), lines)
-        if not go:
-            return "🛑 Not confirmed, so nothing was deleted."
+    ids = {str(t.get("id")) for t in found}
     # children before parents
     found.sort(key=lambda t: -str(t.get("name", "")).count(" / "))
     deleted = []
@@ -312,19 +308,9 @@ async def website_delete_tags(refs, ctx):
 async def delete_tags(tags: inputs.Names, ctx: Context = None) -> str:
     """Delete Buxfer tags, by id or full name (a list of up to 50). Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead, which BUXFER_WRITE_TAGS must allow too. A tag with tags under it is refused unless they're deleted in the same call. Deleting more than one asks the person to confirm in the app's own dialog; where the app has none, one call takes at most 5 (the server's config can change that). Only works when the server's config allows writes to the tags (BUXFER_WRITE_TAGS) and to the accounts of their budgets, transactions and repeating transactions (future-dated ones, and split ones tagged before the split, can't be checked); needs the Buxfer website session (sign_in)."""
     logger.info("Deleting tags")
-    try:
-        refs = split_refs(joined(tags))
-        if not refs:
-            return "❌ Error: Give at least one tag"
-        if len(refs) > DELETE_MAX:
-            return f"❌ Error: At most {DELETE_MAX} tags per call"
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        return with_source(await website_delete_tags(refs, ctx), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error deleting tags: {e}")
-        return failure(e)
+    refs = split_refs(joined(tags))
+    if not refs:
+        return "❌ Error: Give at least one tag"
+    if len(refs) > DELETE_MAX:
+        return f"❌ Error: At most {DELETE_MAX} tags per call"
+    return await writes.save(lambda: website_delete_tags(refs, ctx), "deleting tags")

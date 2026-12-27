@@ -1,11 +1,11 @@
 """Budgets: list_budgets, save_budget and delete_budget. See docs/ADR/0005-budgets.md."""
 import datetime
 
-from .. import apix, audit, credentials, inputs, pacing, public_api, write_policy, writes
+from .. import apix, audit, inputs, pacing, public_api, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, explain_sent, failure, fmt_amount, ident, name_of, quote
+from ..formatting import Problem, answer, explain_sent, fmt_amount, ident, name_of, quote
 from ..inputs import number_text
-from ..website import find_by_name, website_or_public, with_source
+from ..website import find_by_name, website_or_public
 from ..writes import check_amount, web_date
 from .tags import find_tag, tags_by_name
 
@@ -87,22 +87,7 @@ async def list_budgets(tag: str = "") -> str:
     logger.info("Fetching budgets list")
     if not tag.strip():
         return await website_or_public(web_budgets, public_api.public_tx_budgets)
-    return await writing(lambda: budget_of_tag(tag), "reading a budget")
-
-async def writing(work, doing="writing a budget"):
-    """Run a write, one save at a time (or a read that needs the website), and turn what goes wrong into an answer."""
-    try:
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        async with writes.SAVING:
-            return with_source(await work(), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error {doing}: {type(e).__name__}")
-        return failure(e)
+    return await writes.save(lambda: budget_of_tag(tag), "reading a budget")  # not while it's being changed
 
 # === WRITES (website only) ===
 
@@ -537,7 +522,7 @@ async def save_budget(tag: str, apply_to: inputs.ApplyToBudgetChange = "", date:
             raise Problem(f"{' and '.join(missing)} required to create a budget. To change one, give apply_to")
         return await website_create_budget({**a, "rollover": bool(rollover), "period": period,
                                             "budget_type": budget_type or "expense", "start_date": start_date})
-    return await writing(work)
+    return await writes.save(work, "writing a budget")
 
 # --- delete ---
 
@@ -665,4 +650,4 @@ async def delete_budget(tag: str, apply_to: inputs.ApplyToBudget, date: str = ""
             raise Problem(f"date is required with apply_to={apply_to}: the first day of the period (see list_budgets with the tag)")
         web_date(date)
         return await website_delete_budget(tag, apply_to, apix.parse_day(date))
-    return await writing(work)
+    return await writes.save(work, "deleting a budget")

@@ -3,7 +3,7 @@ import asyncio
 import calendar
 import datetime
 
-from .. import apix, audit, credentials, inputs, listing, public_api, transfers, write_policy, writes
+from .. import apix, audit, inputs, listing, public_api, transfers, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, explain, failure, filters_line, ident, quote, word
 from ..inputs import joined, number_text
@@ -475,17 +475,6 @@ async def save_transaction(transaction_id: str = "", description: str = "", amou
     a = dict(transaction_id=transaction_id, description=description, amount=amount, account_id=account_id,
              account_name=account_name, date=date, tags=tags, transaction_type=transaction_type,
              status=status, memo=memo, url=url, from_account_id=from_account_id, to_account_id=to_account_id)
-    try:
-        if not credentials.get_session():
-            return f"🔒 Nothing was saved. {apix.SIGN_IN_MESSAGE}"
-        async with writes.SAVING:
-            return with_source(await website_set_transaction(a, parse_ids(joined(not_duplicates))), "website")
-    except apix.SessionError as e:  # never once it was sent: that is an UnsureError or a warning
-        return f"🔒 Nothing was saved. {e}"
-    except write_policy.PolicyError as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error setting transaction: {e}")
-        return failure(e)
+    # Once it was sent, an expired session is an UnsureError or a warning, so "nothing was saved" is true
+    return await writes.save(lambda: website_set_transaction(a, parse_ids(joined(not_duplicates))), "saving a transaction",
+                             nothing="Nothing was saved.")
