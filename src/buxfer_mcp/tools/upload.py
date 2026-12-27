@@ -90,13 +90,9 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
                                        f"({write_policy.HOW_TO}). Nothing was uploaded. Use ignore for that column.")
 
     if not write_policy.all_accounts_allowed():
-        if "type" in columns:
-            raise write_policy.PolicyError("With BUXFER_WRITE_ACCOUNTS set, a CSV's type column can't be imported, as the "
-                                           f"server can't check what it does ({write_policy.HOW_TO}). Nothing was uploaded. Use ignore for that "
-                                           "column, and debit and credit or a signed amount for the direction.")
-        others = [a for a in await apix.fetch_items("accounts") if str(a.get("id")) != str(account_id)]
+        others = [a.get("name") for a in await apix.fetch_items("accounts") if str(a.get("id")) != str(account_id)]
         kind = statements.kind_of(name, kind)
-        statements.check(kind, data, [a.get(k) for a in others for k in ("id", "name")])
+        statements.check(kind, data, others)
 
     before = await apix.fetch_total({"accountId": account_id})
     # A file might carry a status, which the server doesn't look for, so count what came out of it
@@ -113,7 +109,8 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     fields.pop("shouldCreateReminder", None)  # never make repeating transactions from a statement
     if tags_limited:
         fields.pop("shouldImportTags", None)  # the file's tags can't be checked against the limit
-    if is_csv or tags_limited:  # tags_limited: a CSV under another name could use a saved map with a tags column
+    if is_csv or tags_limited or not write_policy.all_accounts_allowed():
+        # limits: a CSV under another name could use a saved map with a tags or type column
         # A saved map makes Buxfer skip the column map and can import nothing; always see it
         fields.pop("shouldUsePreviousFieldMap", None)
     fields.update({"accountId": str(account_id), "uploadType": kind, "uploadId": upload_id})
@@ -144,8 +141,6 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             audit.nothing_written()
             chosen = labels.get(mapping.get("dateFormat")) or ("" if labels else mapping.get("dateFormat"))
             suggested = [f"• {line}" for line in csv_map_lines(mapping)]
-            type_note = ("" if write_policy.all_accounts_allowed() else
-                         " Use ignore for a type column: BUXFER_WRITE_ACCOUNTS is set, so it can't be imported.")
             suggested.append(f"• date format: {quote(chosen) if chosen else '(not set)'}"
                              + (f" (choices: {quoted(labels.values())})" if labels else ""))
             if not labels:
@@ -153,7 +148,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             as_csv = "" if is_csv else "upload_type csv (Buxfer reads this file as a CSV), "
             return answer("ℹ️ Nothing was imported yet: Buxfer needs to know what each CSV column holds. It suggests:",
                           suggested, f"Call again with {as_csv}csv_columns (a list in column order, e.g. ['date', 'description', 'amount', 'ignore']) "
-                          f"and date_format (one of the choices) if it's wrong.{type_note}")
+                          "and date_format (one of the choices) if it's wrong.")
         n_cols = len([k for k in mapping if k.startswith("field-")])
         if len(columns) != n_cols:
             raise Problem(f"csv_columns names {len(columns)} columns, but the file has {n_cols}; nothing was imported")
