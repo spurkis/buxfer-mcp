@@ -92,7 +92,7 @@ async def check_tag_budgets(tags):
             account = (await apix.fetch_budget_details(entry, tag.get("id")))["account_id"]
             if account == "0":
                 raise write_policy.PolicyError(
-                    "Deleting a tag deletes its budget too. This tag's budget names no account, so it's for all accounts, "
+                    "Deleting a tag deletes its budget too. This tag's budget names no account, so it counts as one for all accounts, "
                     f"and BUXFER_WRITE_ACCOUNTS allows only some ({write_policy.HOW_TO}). Nothing was changed.", row)
             try:
                 write_policy.check({account: names.get(account)}, "tags")
