@@ -43,7 +43,9 @@ def is_current(entry):
 
 def account_text(details):
     if details["account_id"] == NO_ACCOUNT:
-        return "no account shown, so all accounts, or one that was closed"
+        return "no account named, so all accounts"
+    if not details["account"]:
+        return f"an account that Buxfer no longer lists, probably archived (ID {ident(details['account_id'])})"
     return f"account {quote(details['account'])} (ID {ident(details['account_id'])})"
 
 def format_entry(entry, details=None):
@@ -110,14 +112,14 @@ PERIODS = {"week": ("1", "week", 1), "two_weeks": ("fortnight", "week", 2), "mon
 MODES = {"one_period": "event", "this_and_future": "schedule_future", "whole_budget": "schedule_all"}
 LOOK = "Look with list_budgets and the tag first."
 OTHERS_NOTE = "⚠️ The budgets of other tags changed at the same time (in the data above). Tell the person."
-NO_ACCOUNT = apix.NO_ACCOUNT  # a budget for all accounts, or one whose account was closed: Buxfer shows no difference
+NO_ACCOUNT = apix.NO_ACCOUNT  # a budget for all accounts
 
 def check_account(account_id, name, hint=""):
     """Check an entry's account against the limits. None needs every account allowed: write_policy.check skips it."""
     if account_id in ("", NO_ACCOUNT):
         if not write_policy.all_accounts_allowed():
             raise write_policy.PolicyError(
-                "A budget that names no account counts as one for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some "
+                "A budget that names no account is for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some "
                 f"({write_policy.HOW_TO}). {hint}Nothing was changed.")
         return
     write_policy.check({account_id: name}, "budgets")

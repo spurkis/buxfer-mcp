@@ -198,7 +198,8 @@ Seen live on test tags, 2026-12-25.
 - Delete: `GET /budget/delete?budgetId=&eventId=&eventDate=&editMode=` (confirm), then `POST /w/budget/delete?__mode=async` with `id`, `editMode` and `eventDate`. It can't be undone. Deleting a tag also deletes its budget.
   - `event` removes one period. `schedule_future` removes a period and the later ones **within its entry only**; later entries stay. `schedule_all` removes everything, but the form's address needs `eventId` and `eventDate`: Buxfer's own Delete All link has neither and gave an error. For a once-only budget the form has two hidden `editMode` fields, `schedule_all` and then `event`, and posting `event` deletes the budget.
 - **A budget for all accounts** is one saved with a blank account in the wizard, or with "No account" (`accountId=0`) in the edit form. Either way its edit form (`event` and `schedule_future`) then has a blank `accountId`, nothing selected and no "No account" choice. That choice is there only while the budget names an account, and never comes back as selected. Posting the blank as it came keeps it.
-- **To confirm:** how a budget shows whose account was closed (it might look the same), and whether a budget for all accounts counts spending in every account.
+- **A budget on an archived account** has that account's id in `accountId` and its name as the dropdown's title, but nothing is selected and the account isn't among the choices; "No account" is offered. `/apix/accounts` and the forms list only active accounts. The wizard's form still accepts an archived account's id. Seen with a budget made after the account was archived.
+- **To confirm:** how a budget shows whose account was deleted, or archived after the budget was made, and whether a budget for all accounts counts spending in every account.
 
 ## Sync (website)
 
