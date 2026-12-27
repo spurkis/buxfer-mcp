@@ -2,3 +2,5 @@
 -c requirements.txt
 pytest
 hypothesis
+# To build the package in CI, which would otherwise download the newest one without checking it
+setuptools
