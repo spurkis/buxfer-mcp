@@ -1,28 +1,13 @@
 """delete_transactions: checks before deleting, confirmation for bulk, and read-back."""
-import asyncio
-import os
-import sys
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
+from buxfer_mcp import apix, tools
 
-from buxfer_mcp import apix, credentials, tools
+from support import fake_ctx, patched, run, signed_in, txn
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
-
-
-def run(coro):
-    return asyncio.run(coro)
-
-
-def txn(i, account=11, **extra):
-    return {"id": i, "description": f"Txn {i}", "date": "2026-12-19", "transactionType": "expense",
-            "status": "cleared", "totalAmount": 4, "amount": -4, "tagNames": [],
-            "account": {"id": account, "name": "Sample Account"}, "isSplit": False, "canEdit": True, **extra}
 
 
 class Site:
@@ -51,34 +36,15 @@ class Site:
         return ""
 
     def patches(self):
-        return [patch.object(credentials, "get_session", return_value="s=1"),
+        return [signed_in(),
                 patch.object(apix, "fetch_transaction", self.fetch_transaction),
                 patch.object(apix, "get_form", self.get_form),
                 patch.object(apix, "post_form", self.post_form)]
 
 
 def call(site, ids, ctx=None):
-    ps = site.patches()
-    for p in ps:
-        p.start()
-    try:
+    with patched(*site.patches()):
         return run(tools.bulk.delete_transactions(ids, ctx))
-    finally:
-        for p in reversed(ps):
-            p.stop()
-
-
-def fake_ctx(supports=True, accept=True, confirm=True):
-    asked = []
-
-    async def elicit(message, schema):
-        asked.append(message)
-        if not accept:
-            return SimpleNamespace(action="decline", data=None)
-        return SimpleNamespace(action="accept", data=schema(confirm=confirm))
-
-    session = SimpleNamespace(check_client_capability=lambda caps: supports)
-    return SimpleNamespace(request_context=SimpleNamespace(session=session), elicit=elicit), asked
 
 
 def test_single_delete_checks_and_reads_back():
@@ -155,5 +121,5 @@ def test_bad_ids(ids, msg):
 
 
 def test_needs_the_website():
-    with patch.object(credentials, "get_session", return_value=None):
+    with signed_in(""):
         assert run(tools.bulk.delete_transactions("7")).startswith("🔒")

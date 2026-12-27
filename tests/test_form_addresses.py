@@ -7,7 +7,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials
+from buxfer_mcp import apix
+
+from support import answering, signed_in
 
 pytestmark = pytest.mark.usefixtures("write_checked")
 
@@ -20,12 +22,11 @@ def run(coro, action="", reply=None):
     """The outcome of coro, or its error, and the requests sent. action: what every form in Buxfer's answers has."""
     sent = []
 
-    async def send(transport, request):
+    def handle(request):
         sent.append((request.method, str(request.url.copy_with(query=None))))
         html = f'<form action="{action}"><input name="id" value="1"></form>'
-        return httpx.Response(200, json=reply or {"status": "OK", "authToken": "tok", "html": html}, request=request)
-    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
-         patch.object(credentials, "get_session", return_value="made-up=1"):
+        return httpx.Response(200, json=reply or {"status": "OK", "authToken": "tok", "html": html})
+    with answering(handle), signed_in():
         try:
             return asyncio.run(coro), sent
         except apix.BuxferError as e:

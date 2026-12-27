@@ -2,11 +2,9 @@
 
 Each scenario runs one tool with a given text wherever Buxfer has free text. It runs twice, with plain and with
 hostile text, and the two answers must have the same lines."""
-import asyncio
 import html
 import json
 import re
-import tempfile
 import urllib.parse
 from unittest.mock import AsyncMock, patch
 
@@ -17,10 +15,10 @@ from mcp.client import Client
 from buxfer_mcp import apix, credentials, formatting, pages, public_api, server, tools, write_policy, writes
 from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
-from test_hardening import call
-from test_website_bulk_split import Site as SplitSite, fake_ctx, txn as split_txn
+from support import CALLS, answering, call, fake_ctx, patched, run, signed_in, txn
+from test_website_bulk_split import Site as SplitSite, txn as split_txn
 from test_website_budgets import THREE, Site as BudgetSite, entry as budget_entry, month, refuse
-from test_website_deletes import Site as DeleteSite, txn
+from test_website_deletes import Site as DeleteSite
 from test_website_tags_rules import RA, RF, Site as TagSite
 from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
 from test_sync import Site as SyncSite, account as sync_account
@@ -35,18 +33,9 @@ BLOCK = re.compile(r'<buxfer-data id="([0-9a-f]+)"> (.*)\n([\s\S]*)\n</buxfer-da
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 def with_patches(patches, fn):
-    for p in patches:
-        p.start()
-    try:
+    with patched(*patches):
         return run(fn())
-    finally:
-        for p in reversed(patches):
-            p.stop()
 
 
 def check_marked(text):
@@ -69,16 +58,11 @@ def test_answers_are_text_only():
             listed = (await client.list_tools()).tools
             assert all(t.output_schema is None for t in listed)
             for t in listed:
-                args = {"sign_in": {"clear": True}, "split_transaction": {"transaction_id": "7", "pieces": []},
-                        "unsplit_transaction": {"transaction_id": "7"}, "delete_tags": {"tags": "x"},
-                        "save_rule": {"filters": [], "actions": []}, "delete_rules": {"rule_ids": "1"},
-                        "download_membership_invoice": {"invoice_id": ""}}.get(
-                            t.name, {"transaction_ids": "7"} if t.name.endswith("_transactions") and t.name not in ("list_transactions", "count_transactions", "download_transactions") else {})
-                r = await client.call_tool(t.name, args)
+                r = await client.call_tool(t.name, {"clear": True} if t.name == "sign_in" else CALLS[t.name])
                 assert r.structured_content is None and len(r.content) == 1, t.name
     public = {"response": {"accounts": [{"id": 1, "name": "A"}], "tags": [{"id": 1, "name": "A"}],
                            "budgets": [{"id": 1, "name": "A"}], "transactions": [{"id": 1, "description": "A"}]}}
-    with patch.object(credentials, "get_session", return_value=""), patch.object(credentials, "get_token", return_value="t"), \
+    with signed_in(""), patch.object(credentials, "get_token", return_value="t"), \
          patch.object(credentials, "clear_session"), \
          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
         run(go())
@@ -142,7 +126,7 @@ def web_item(x, **extra):
 def read(path_items, fn, **kwargs):
     async def fetch_items(path, params=None):
         return path_items[path]
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_items", fetch_items)], lambda: fn(**kwargs))
 
 
@@ -163,7 +147,7 @@ def repeats(x):
 
 def budgets(x):
     budget = {"id": x, "displayName": x, "amounts": {"budgeted": x, "activity": {"amount": x}}, "isOverlimit": True}
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_budgets", AsyncMock(return_value=([budget], [])))],
                         tools.budgets.list_budgets)
 
@@ -183,20 +167,20 @@ def rules(x):
 def transactions(x, **kwargs):
     items = [web_item(x), web_item(x, transactionType=x, fromAccount={"name": x}, toAccount={"name": x}, date=x,
                                    totalAmount=x)]
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_page", AsyncMock(return_value=(1, items, None)))],
                         lambda: tools.transactions.list_transactions(**kwargs))
 
 
 def summary(x):
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_total", AsyncMock(return_value=3)),
                          patch.object(apix, "fetch_items", AsyncMock(return_value=[{"id": 11, "name": x}]))],
                         lambda: tools.transactions.count_transactions(by_account=True))
 
 
 def public(fn, response, **kwargs):
-    return with_patches([patch.object(credentials, "get_session", return_value=""),
+    return with_patches([signed_in(""),
                          patch.object(credentials, "get_token", return_value="t"),
                          patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": response}))],
                         lambda: fn(**kwargs))
@@ -227,7 +211,7 @@ def public_transactions(x, **kwargs):
 def edit(x):
     """The saved transaction reads back with other text in every field."""
     form = {**{f: "" for f in tools.transactions.FORM_FIELDS}, "parentTid": "7", "url": x}
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_transaction", AsyncMock(side_effect=[txn(7, status=x), web_item(x)])),
                          patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", form))),
                          patch.object(apix, "post_form", AsyncMock(return_value=""))],
@@ -243,7 +227,7 @@ def likely_copy(x):
     del copy["account"]
     form = {**{f: "" for f in tools.transactions.FORM_FIELDS}, "parentTid": "7", "fromAccountId": "11",
             "description": x + " ref12345"}
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(apix, "fetch_transaction", AsyncMock(return_value=this)),
                          patch.object(apix, "fetch_transactions", AsyncMock(return_value=([copy], False))),
                          patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", form)))],
@@ -441,9 +425,9 @@ def csv_raw_date_format(x):
 
 
 def upload_not_confirmed(x):
-    async def send(transport, request):
+    def handle(request):
         page = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>' if request.method == "GET" else x
-        return httpx.Response(200, text=page, request=request)
+        return httpx.Response(200, text=page)
 
     async def go():
         try:
@@ -451,8 +435,7 @@ def upload_not_confirmed(x):
             await pages.upload.upload_file("s.ofx", b"x")
         except apix.BuxferError as e:
             return formatting.failure(e)
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
-                         patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send)], go)
+    return with_patches([signed_in(), answering(handle)], go)
 
 
 def refused_tag(x):
@@ -463,7 +446,7 @@ def refused_tag(x):
 def refused_transaction_tag(x):
     """The transaction has a tag outside the limit, and the edit would drop it."""
     with patch.dict("os.environ", BUXFER_WRITE_TAGS="Sample"):
-        return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+        return with_patches([signed_in(),
                              patch.object(apix, "fetch_items", AsyncMock(return_value=[{"id": 1, "name": "Sample"}])),
                              patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", {"parentTid": "7"}))),
                              patch.object(apix, "fetch_transaction", AsyncMock(return_value=txn(7, tagNames=[x])))],
@@ -667,7 +650,7 @@ def sync_not_continued(x):
 def membership(x):
     fields = {"plan": x, "renews on": x, "payment method": x}
     payment = {**{c: x for c in pages.membership.PAYMENT_COLUMNS}, "invoice": x}
-    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+    return with_patches([signed_in(),
                          patch.object(pages.membership, "fetch_membership", AsyncMock(return_value=(fields, [payment])))],
                         tools.membership.list_membership_payments)
 
@@ -754,40 +737,24 @@ def test_a_missing_account_is_not_quoted_as_a_name():
 
 # --- Buxfer's own messages ---
 
-CALLS = {
-    "list_accounts": {}, "list_transactions": {}, "count_transactions": {}, "list_budgets": {}, "list_tags": {}, "list_rules": {}, "list_repeats": {},
-    "sync_accounts": {}, "check_sync": {},
-    "list_membership_payments": {}, "download_membership_invoice": {"invoice_id": "7", "save_to": tempfile.gettempdir()},
-    "download_transactions": {"month": "2025-01", "save_to": tempfile.gettempdir()},
-    "save_transaction": {"transaction_id": "7", "description": "New"}, "save_tag": {"name": "New"},
-    "delete_tags": {"tags": "1"}, "save_rule": {"filters": [{"field": "account", "value": "11"}],
-                                                "actions": [{"action": "tag_add", "value": "Sample"}]},
-    "delete_rules": {"rule_ids": "1"}, "split_transaction": {"transaction_id": "7", "pieces": [{"amount": "6"}, {"amount": "4"}]},
-    "unsplit_transaction": {"transaction_id": "7"},
-    "upload_statement": {"account_id": "11", "content": "x", "file_name": "s.ofx"},
-    "save_repeat": NEW, "delete_repeat": {"repeat_id": "5", "apply_to": "this_and_future"},
-    "save_budget": {"tag": "1", "amount": 30, "period": "month", "account_id": "11"},
-    "delete_budget": {"tag": "1", "apply_to": "whole_budget"}}
-
-
-@pytest.mark.parametrize("name", CALLS)
+@pytest.mark.parametrize("name", sorted(CALLS.keys() - {"sign_in"}))  # which would open its window
 def test_a_message_from_buxfer_is_marked(name):
     """Checks 3 and 9."""
-    async def send(transport, request):
+    def handle(request):
+        if name in ("delete_transactions", "edit_transactions") and request.url.path == "/apix/transaction":
+            return httpx.Response(200, json=txn(7))  # when it's refused they only say, in our words, that it's not found
         body = ({"error": {"message": HOSTILE}} if request.url.path.startswith("/apix/") else
                 {"status": "ERROR", "mesg": HOSTILE})
-        return httpx.Response(200, json=body, request=request)
-    text, is_error = call(name, CALLS[name], [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                                              patch.object(credentials, "get_session", return_value="s=1")])
+        return httpx.Response(200, json=body)
+    text, is_error = call(name, CALLS[name], [answering(handle), signed_in()])
     assert is_error and text.startswith("❌")
     check_marked(text)
 
 
 def test_a_message_from_the_public_api_is_marked():
-    async def send(transport, request):
-        return httpx.Response(200, json={"response": {"status": "ERROR: " + HOSTILE}}, request=request)
-    text, is_error = call("list_tags", {}, [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                                            patch.object(credentials, "get_token", return_value="t")])
+    def handle(request):
+        return httpx.Response(200, json={"response": {"status": "ERROR: " + HOSTILE}})
+    text, is_error = call("list_tags", {}, [answering(handle), patch.object(credentials, "get_token", return_value="t")])
     assert is_error and text.startswith("❌")
     check_marked(text)
 

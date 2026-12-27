@@ -1,30 +1,20 @@
 """edit_transactions (bulk edit), split_transaction and unsplit_transaction on the website."""
-import asyncio
-import os
-import sys
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
+from buxfer_mcp import apix, tools
 
-from buxfer_mcp import apix, credentials, tools
+import support
+from support import fake_ctx, patched, run, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
 TAGS = [{"id": 1, "name": "Sample"}, {"id": 2, "name": "Sample / Child"}, {"id": 3, "name": "Other"}]
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 def txn(i, account=11, **extra):
-    return {"id": i, "description": f"Txn {i}", "date": "2026-12-19", "transactionType": "expense",
-            "status": "cleared", "totalAmount": 10, "amount": -10, "tagNames": ["Other"], "memo": "",
-            "account": {"id": account, "name": "Sample Account"}, "isSplit": False, "canEdit": True, **extra}
+    return support.txn(i, account, **{"totalAmount": 10, "amount": -10, "tagNames": ["Other"], "memo": "", **extra})
 
 
 def split_form(tid, rows=(), top_type="3:-", amount="10"):
@@ -123,7 +113,7 @@ class Site:
         return ""
 
     def patches(self):
-        return [patch.object(credentials, "get_session", return_value="s=1"),
+        return [signed_in(),
                 patch.object(apix, "fetch_transaction", self.fetch_transaction),
                 patch.object(apix, "fetch_items", self.fetch_items),
                 patch.object(apix, "get_form", self.get_form),
@@ -131,25 +121,8 @@ class Site:
                 patch.object(apix, "post_form", self.post_form)]
 
     def call(self, fn, *args, **kwargs):
-        ps = self.patches()
-        for p in ps:
-            p.start()
-        try:
+        with patched(*self.patches()):
             return run(fn(*args, **kwargs))
-        finally:
-            for p in reversed(ps):
-                p.stop()
-
-
-def fake_ctx(supports=True, confirm=True):
-    asked = []
-
-    async def elicit(message, schema):
-        asked.append(message)
-        return SimpleNamespace(action="accept", data=schema(confirm=confirm))
-
-    session = SimpleNamespace(check_client_capability=lambda caps: supports)
-    return SimpleNamespace(request_context=SimpleNamespace(session=session), elicit=elicit), asked
 
 
 # === edit_transactions ===
@@ -367,6 +340,6 @@ def test_split_with_unreadable_pieces_is_refused():
 # === list_transactions: one account per list ===
 
 def test_list_refuses_several_accounts():
-    with patch.object(credentials, "get_session", return_value="s=1"):
+    with signed_in():
         out = run(tools.transactions.list_transactions(account_id="1,2"))
     assert "one account when listing" in out

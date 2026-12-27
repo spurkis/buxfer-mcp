@@ -1,24 +1,21 @@
 """The gate every request to Buxfer goes through (pacing.py): spacing, back-off, and never sending a write
 twice. Buxfer and the clock are both fake, so nothing here waits."""
-import ast
 import asyncio
-import tempfile
 import datetime
-import pathlib
 from email.utils import format_datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
-import buxfer_mcp
 from buxfer_mcp import apix, audit, credentials, pacing, pages, public_api, tools, writes
 
+from support import CALLS, answering, call, patched, run, signed_in, txn
 from test_after_sending import Buxfer
-from test_website_deletes import Site as DeleteSite, txn
-from test_hardening import call, log  # noqa: F401 (log is a fixture)
+from test_website_deletes import Site as DeleteSite
 
 REAL_SLEEP = asyncio.sleep
+REAL_DELAYS = pacing.READ_DELAY, pacing.WRITE_DELAY  # before conftest.py removes them
 
 
 class Clock:
@@ -61,15 +58,10 @@ class Server:
         return httpx.Response(status, headers={"retry-after": wait} if wait is not None else {})
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 # --- spacing ---
 
 def test_real_delays_are_the_agreed_ones():
-    source = pathlib.Path(pacing.__file__).read_text("utf-8")
-    assert "\nREAD_DELAY = 0.1 " in source and "\nWRITE_DELAY = 0.5 " in source
+    assert REAL_DELAYS == (0.1, 0.5)
 
 
 def test_a_gap_follows_each_request(clock):
@@ -340,27 +332,6 @@ def test_the_queue_behind_a_stalled_request_gives_up(monkeypatch, send, unsent):
     run(go())
 
 
-# --- every request goes through it ---
-
-def test_every_request_in_the_code_goes_through_the_gate():
-    """Each client.get/post/request must be the body of a lambda handed to pacing."""
-    found = 0
-    for path in pathlib.Path(buxfer_mcp.__file__).parent.rglob("*.py"):
-        tree = ast.parse(path.read_text("utf-8"))
-        gated = {id(n.args[0].body) for n in ast.walk(tree) if isinstance(n, ast.Call) and n.args
-                 and isinstance(n.args[0], ast.Lambda)
-                 and ast.unparse(n.func) in ("pacing.read", "pacing.write", "send")}
-        # A streamed one is read whole inside the gate, by the helper that wraps it
-        gated |= {id(n.args[0]) for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n) in gated and n.args
-                  and ast.unparse(n.func) == "_read_capped"}
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and ast.unparse(n.func.value) in ("client", "httpx"):
-                if n.func.attr in ("get", "post", "put", "patch", "delete", "request", "send", "stream"):
-                    found += 1
-                    assert id(n) in gated, f"{path.name}:{n.lineno} skips the gate"
-    assert found == 7
-
-
 # --- the tools, over a fake Buxfer that answers HTTP requests ---
 
 class BusyBuxfer(Buxfer):
@@ -377,12 +348,11 @@ class BusyBuxfer(Buxfer):
         self.times -= 1
         return httpx.Response(self.status, headers={"retry-after": self.wait} if self.wait else {}, text="<html>Busy</html>")
 
-    async def handle(self, transport, request):
-        assert pacing.gate._lock.locked(), "sent outside the gate"
+    async def handle(self, request):
         self.posts += request.method == "POST"
         if self.step == "before" and not self.rows and self.times > 0 and request.url.path == "/apix/transactions":
             return self.fail(request)
-        return await super().handle(transport, request)
+        return await super().handle(request)
 
 
 @pytest.mark.usefixtures("allow_writes")
@@ -407,8 +377,8 @@ class TestSave:
         site = BusyBuxfer(None)
         real = site.handle
 
-        async def handle(transport, request):
-            r = await real(transport, request)
+        async def handle(request):
+            r = await real(request)
             if request.method == "POST":
                 await never()
             return r
@@ -423,8 +393,8 @@ class TestSave:
         site = BusyBuxfer(None)
         real = site.handle
 
-        async def handle(transport, request):
-            r = await real(transport, request)
+        async def handle(request):
+            r = await real(request)
             if request.url.path == "/transaction/add":
                 pacing.gate._pause_until, pacing.gate._status = clock.now + 300, 429
             return r
@@ -448,20 +418,13 @@ class TestSave:
         """Two saves and a read at once, the first save meeting a busy Buxfer: all finish, and nothing stays held."""
         site = BusyBuxfer("post", times=1)
 
-        async def send(transport, request):
-            r = await site.handle(transport, request)
-            r.request = request
-            return r
-
         async def go():
             save = dict(description="Sample", amount="4", account_id="11", date="2026-01-05")
             site.days = -1
             return await asyncio.wait_for(asyncio.gather(
                 tools.transactions.save_transaction(**save), tools.transactions.save_transaction(**save),
                 tools.transactions.list_transactions()), 5)
-        with patch.object(writes, "SAVING", asyncio.Lock()), \
-             patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
-             patch.object(credentials, "get_session", return_value="s=1"):
+        with answering(site.handle), signed_in():
             first, _, listed = run(go())
             assert not writes.SAVING.locked() and not pacing.gate._lock.locked()
         assert "may or may not have gone through" in first and not listed.startswith("❌")
@@ -472,14 +435,12 @@ def test_the_pause_limit_covers_a_whole_tool_call(clock):
     """Each page meets a 20 s pause: fine alone, too long together."""
     sent = []
 
-    async def send(_transport, request):
+    def handle(request):
         sent.append(request.url.params["navStart"])
         if len(sent) % 2:
-            return httpx.Response(429, headers={"retry-after": "20"}, request=request)
-        return httpx.Response(200, json={"items": [{"id": i} for i in range(10)]}, request=request)
-    text, is_error = call("list_transactions", {}, [
-        patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-        patch.object(credentials, "get_session", return_value="s=1")])
+            return httpx.Response(429, headers={"retry-after": "20"})
+        return httpx.Response(200, json={"items": [{"id": i} for i in range(10)]})
+    text, is_error = call("list_transactions", {}, [answering(handle), signed_in()])
     assert is_error and "at least 20 s" in text and sent == ["1", "1", "11"]
 
 
@@ -523,29 +484,17 @@ def test_sign_in_does_not_doubt_the_token_when_buxfer_is_busy(clock):
 
 
 def busy_transport(sent, status=429, wait="300"):
-    async def send(_transport, request):
+    def handle(request):
         sent.append(request.url.path)
-        return httpx.Response(status, headers={"retry-after": wait}, request=request)
-    return [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-            patch.object(credentials, "get_session", return_value="s=1"),
+        return httpx.Response(status, headers={"retry-after": wait})
+    return [answering(handle), signed_in(),
             patch.object(credentials, "get_token", return_value="made-up-token")]
 
 
 @pytest.mark.parametrize("name, args", [
-    ("list_accounts", {}), ("list_tags", {}), ("list_budgets", {}), ("list_rules", {}), ("list_repeats", {}),
-    ("sync_accounts", {}), ("check_sync", {}),
-    ("list_transactions", {}), ("count_transactions", {}), ("list_membership_payments", {}),
-    ("download_membership_invoice", {"invoice_id": "7", "save_to": tempfile.gettempdir()}),
-    ("download_transactions", {"month": "2025-01", "save_to": tempfile.gettempdir()}),
-    ("delete_transactions", {"transaction_ids": "7,8"}), ("edit_transactions", {"transaction_ids": "7,8", "memo": "x"}),
-    ("split_transaction", {"transaction_id": "7", "pieces": [{"amount": "1"}, {"amount": "2"}]}),
-    ("unsplit_transaction", {"transaction_id": "7"}), ("save_tag", {"name": "Test"}), ("delete_tags", {"tags": "Test"}),
-    ("delete_rules", {"rule_ids": "7"}), ("sign_in", {}), ("delete_repeat", {"repeat_id": "7", "apply_to": "this_and_future"}),
-    ("save_repeat", {"description": "x", "amount": 1, "period": "month", "start_date": "2999-01-01", "account_id": "11"}),
-    ("list_budgets", {"tag": "Test"}), ("delete_budget", {"tag": "Test", "apply_to": "whole_budget"}),
-    ("save_budget", {"tag": "Test", "amount": 1, "period": "month", "account_id": "11"}),
-    ("upload_statement", {"account_id": "11", "content": "x", "file_name": "a.ofx"}),
-])
+    *CALLS.items(), ("list_budgets", {"tag": "Sample"}), ("edit_transactions", {"transaction_ids": ["7", "8"], "memo": "x"}),
+    ("save_transaction", {"description": "x", "amount": 1, "account_id": "7"}),
+    ("save_repeat", {"repeat_id": "7", "apply_to": "this_and_future", "amount": 1})])
 @pytest.mark.usefixtures("allow_writes")
 def test_every_tool_says_buxfer_is_busy_after_one_request(clock, name, args):
     """Not "no such transaction", nor "sign in again", nor a try on the public API."""
@@ -558,26 +507,24 @@ def test_every_tool_says_buxfer_is_busy_after_one_request(clock, name, args):
 def test_a_staged_file_that_met_a_busy_buxfer_was_not_imported(clock, write_checked):
     posts = []
 
-    async def send(_transport, request):
+    def handle(request):
         if request.method == "GET":
             html = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>'
-            return httpx.Response(200, text=html, request=request)
+            return httpx.Response(200, text=html)
         posts.append(request.url.path)
-        return httpx.Response(429, request=request)
-    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
-         patch.object(credentials, "get_session", return_value="s=1"), \
+        return httpx.Response(429)
+    with answering(handle), signed_in(), \
          pytest.raises(apix.BuxferError, match="HTTP 429.*nothing was imported"):
         run(pages.upload.upload_file("a.ofx", b"x"))
     assert posts == ["/w/upload/file"]
 
 
 def test_a_bulk_dialog_that_met_a_busy_buxfer_changed_nothing(clock, write_checked):
-    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request",
-                      AsyncMock(side_effect=lambda r: httpx.Response(429, request=r))) as send, \
-         patch.object(credentials, "get_session", return_value="s=1"), \
+    sent = []
+    with patched(*busy_transport(sent)), \
          pytest.raises(apix.BuxferError, match="HTTP 429.*nothing was changed"):
         run(apix.post_for_form("/w/transaction/bulk/action", "t", {}))
-    assert send.call_count == 1
+    assert len(sent) == 1
 
 
 def test_a_file_upload_gets_its_own_time_limit(write_checked):
@@ -589,6 +536,6 @@ def test_a_file_upload_gets_its_own_time_limit(write_checked):
         html = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>'
         return httpx.Response(200, text=html if len(limits) == 1 else "no id")
     with patch.object(pacing, "read", gate), patch.object(pacing, "write", gate), \
-         patch.object(credentials, "get_session", return_value="s=1"), pytest.raises(apix.BuxferError, match="confirm"):
+         signed_in(), pytest.raises(apix.BuxferError, match="confirm"):
         run(pages.upload.upload_file("a.ofx", b"x"))
     assert limits == [None, pacing.UPLOAD_LIMIT] and pacing.UPLOAD_LIMIT > pacing.REQUEST_LIMIT

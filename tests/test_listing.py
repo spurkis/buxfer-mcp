@@ -12,7 +12,8 @@ import pytest
 
 from buxfer_mcp import app, apix, credentials, formatting, listing, server, writes
 
-from test_hardening import ahead, call, create, far_site
+from support import ahead, answering, call, create, far_site, signed_in
+
 
 MEMO = "Long memo, with a \"quote\" and a line\nbreak. " * 20
 
@@ -56,11 +57,10 @@ class Site:
             body = {"response": {"status": "OK", "tags": self.others}}
         else:
             body = {"items": self.others, "numTotalItems": len(self.others)}
-        return httpx.Response(200, json=body, request=request)
+        return httpx.Response(200, json=body)
 
     def call(self, tool, **args):
-        return call(tool, args, [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", self.handle),
-                                 patch.object(credentials, "get_session", return_value=self.session),
+        return call(tool, args, [answering(self.handle), signed_in(self.session),
                                  patch.object(credentials, "get_token", return_value=self.token)])
 
     def follow(self, tool, **args):

@@ -10,8 +10,10 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import audit, credentials, pacing, server, writes
+from buxfer_mcp import audit, credentials, pacing, server
 from buxfer_mcp.tools import sync
+
+from support import answering, signed_in
 
 START, CONTINUE = "/w/sync/all/start", "/w/sync/all/continue"
 
@@ -79,16 +81,10 @@ class Site:
 
     def calls(self, *names):
         """Call these tools at the same moment, as an app does: [(text, is_error)]."""
-        site = self
-
-        async def send(transport, request):
-            return await site.handle(request)
-
         async def go():
             async with Client(server.mcp) as client:
                 return await asyncio.gather(*(client.call_tool(n, {}) for n in names))
-        with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
-             patch.object(credentials, "get_session", return_value="s=1"):
+        with answering(self.handle), signed_in():
             return [(r.content[0].text, bool(r.is_error)) for r in asyncio.run(go())]
 
     def sync(self):
@@ -101,12 +97,6 @@ class Site:
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITES", "sync")
-
-
-@pytest.fixture
-def log(monkeypatch, tmp_path):
-    monkeypatch.setenv("BUXFER_AUDIT_LOG", str(tmp_path / "log"))
-    return lambda: [json.loads(line) for f in (tmp_path / "log").glob("*") for line in f.read_text("utf-8").splitlines()]
 
 
 @pytest.fixture
@@ -208,7 +198,6 @@ def test_one_is_running_already(on, log):
 
 
 def test_two_calls_at_the_same_moment_start_one(on, monkeypatch):
-    monkeypatch.setattr(writes, "SAVING", asyncio.Lock())  # it binds to this test's event loop
     site = Site()
     site.delay = 0.01  # so that the calls can overlap
     answers = [t for t, _ in site.calls("sync_accounts", "sync_accounts")]
@@ -273,12 +262,13 @@ def test_a_refused_start_is_an_error_and_blocks_nothing(on, log):
     assert site.sync()[0].startswith("✅")
 
 
-def held_back(path, monkeypatch):
-    """The gate gives up on this POST before it leaves."""
-    real = pacing.write
+def held_back(nth, monkeypatch):
+    """The gate gives up on this POST before it leaves. nth: 1 for the start, 2 for the second step."""
+    real, posts = pacing.write, []
 
     async def write(request, limit=None):
-        if request.__closure__ and any(c.cell_contents.endswith(path) for c in request.__closure__ if isinstance(c.cell_contents, str)):
+        posts.append(request)
+        if len(posts) == nth:
             audit.held_back()
             raise pacing.BusyError(429, 60, sent=False, write=True)
         return await real(request, limit)
@@ -288,7 +278,7 @@ def held_back(path, monkeypatch):
 def test_a_start_that_never_left_is_an_error(on, monkeypatch, log):
     site = Site()
     with monkeypatch.context() as m:
-        held_back(START, m)
+        held_back(1, m)
         text, is_error = site.sync()
     assert is_error and "wasn't sent" in text and not site.posts and log()[0]["result"] == "not sent"
     assert site.sync()[0].startswith("✅")
@@ -303,7 +293,7 @@ def test_an_accepted_start_without_a_clear_continue_is_a_warning(on, monkeypatch
     if not shows:
         site.replies[START] = {"status": "OK"}
     if reply == "held back":
-        held_back(CONTINUE, monkeypatch)
+        held_back(2, monkeypatch)
     else:
         site.replies[CONTINUE] = reply
     text, is_error = site.sync()
@@ -453,10 +443,7 @@ def test_a_cancelled_call_still_blocks_the_next_start(on):
     site.replies[START] = asyncio.CancelledError()
 
     async def go():
-        async def send(transport, request):
-            return await site.handle(request)
-        with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
-             patch.object(credentials, "get_session", return_value="s=1"), pytest.raises(asyncio.CancelledError):
+        with answering(site.handle), signed_in(), pytest.raises(asyncio.CancelledError):
             await sync.sync_accounts()
     asyncio.run(go())
     site.replies.clear()
@@ -538,7 +525,7 @@ def test_both_need_the_website(on):
         async def go():
             async with Client(server.mcp) as client:
                 return (await client.call_tool(name, {})).content[0].text
-        with patch.object(credentials, "get_session", return_value=""), patch.object(credentials, "get_token", return_value="t"):
+        with signed_in(""), patch.object(credentials, "get_token", return_value="t"):
             assert asyncio.run(go()).startswith("🔒")
         site.replies["/apix/accounts"] = site.replies["/sync/all/progress"] = lambda: httpx.Response(302)
         text, is_error = site.calls(name)[0]

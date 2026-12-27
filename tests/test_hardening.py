@@ -8,42 +8,16 @@ import stat
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from mcp.client import Client
 
-from buxfer_mcp import apix, audit, credentials, public_api, server, tools, website, writes
+from buxfer_mcp import apix, audit, credentials, public_api, tools, website, writes
 
-from test_website_deletes import Site, txn
+from support import ahead, call, create, far_site, FORM, signed_in, txn
+from test_website_deletes import Site
 from test_website_tags_rules import Site as TagSite
 
 REAL_WAITS = writes.FIND_WAITS  # before conftest.py removes the waiting
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
-
-
-def call(name, args, patches=()):
-    """Call a tool over MCP: (text, is_error)."""
-    async def go():
-        async with Client(server.mcp) as client:
-            r = await client.call_tool(name, args)
-            return r.content[0].text, bool(r.is_error)
-    for p in patches:
-        p.start()
-    try:
-        return asyncio.run(go())
-    finally:
-        for p in reversed(patches):
-            p.stop()
-
-
-@pytest.fixture
-def log(monkeypatch, tmp_path):
-    folder = tmp_path / "log"
-    monkeypatch.setenv("BUXFER_AUDIT_LOG", str(folder))
-
-    def lines():
-        return [json.loads(l) for f in sorted(folder.glob("*")) for l in f.read_text("utf-8").splitlines()]
-    lines.folder = folder
-    return lines
 
 
 # --- isError ---
@@ -125,15 +99,12 @@ def test_far_ahead_dates_are_flagged():
 
 # --- saving ---
 
-FORM = {f: "" for f in tools.transactions.FORM_FIELDS}
-
-
 def edit_patches(after, posts):
     """The website for one edit of transaction 7; after is what reads back (or an exception)."""
     async def post_form(action, token, fields):
         posts.append(fields)
         return ""
-    return [patch.object(credentials, "get_session", return_value="s=1"),
+    return [signed_in(),
             patch.object(credentials, "get_token", return_value="t"),
             patch.object(apix, "fetch_transaction", AsyncMock(side_effect=[txn(7), after])),
             patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", {**FORM, "parentTid": "7"}))),
@@ -237,44 +208,6 @@ def test_audit_never_holds_tag_names(log):
 
 # --- creating in the future: Buxfer lists such rows only in a keyword search, which lags a save ---
 
-def ahead(days):
-    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
-
-
-def far_site(rows, saved_ids=(9,), lag=0):
-    """The website for one create: rows are there already; saving adds one row per id in saved_ids. Keyword
-    searches miss them for the first lag looks."""
-    rows, posts, looks = list(rows), [], []
-
-    async def fetch_transactions(params, limit, start=1):
-        words = set(params.get("keywords", "").lower().split())
-        if posts and words:
-            looks.append(params)
-        return [t for t in rows if params["startDate"] <= t["date"] <= params["endDate"]
-                and (words & set(t["description"].lower().split()) and (t["id"] not in saved_ids or len(looks) > lag)
-                     if words else t["date"] <= ahead(0))], False
-
-    async def post_form(action, token, fields):
-        posts.append(fields)
-        day = datetime.datetime.strptime(fields["date"], "%d %b %Y").date().isoformat()
-        rows.extend(txn(i, description=fields["description"], date=day) for i in saved_ids)
-        return ""
-
-    async def fetch_transaction(tid):
-        return next(t for t in rows if t["id"] == tid)
-
-    return posts, [patch.object(credentials, "get_session", return_value="s=1"),
-                   patch.object(apix, "fetch_transactions", fetch_transactions),
-                   patch.object(apix, "fetch_transaction", fetch_transaction),
-                   patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", dict(FORM)))),
-                   patch.object(apix, "post_form", post_form)]
-
-
-def create(patches, days, description="Sample plan"):
-    return call("save_transaction", {"description": description, "amount": "4", "account_id": "11", "date": ahead(days)},
-                patches)
-
-
 @pytest.mark.parametrize("lag", [0, 1, 3])
 @pytest.mark.parametrize("days, warned", [(-40, False), (0, False), (1, False), (7, False), (30, False), (31, True), (60, True)])
 def test_create_is_found_whatever_its_date(log, days, warned, lag):
@@ -369,8 +302,7 @@ def test_saves_run_one_at_a_time():
     async def both():
         args = dict(description="Same", amount="4", account_id="11", date=ahead(9))
         return await asyncio.gather(*(tools.transactions.save_transaction(**args) for _ in range(2)))
-    with patch.object(writes, "SAVING", asyncio.Lock()), \
-         patch.object(credentials, "get_session", return_value="s=1"), \
+    with signed_in(), \
          patch.object(apix, "fetch_transactions", fetch_transactions), patch.object(apix, "post_form", post_form), \
          patch.object(apix, "fetch_transaction", fetch_transaction), \
          patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", dict(FORM)))):

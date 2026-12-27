@@ -1,38 +1,23 @@
 """Tests for server. Run with: python -m pytest tests/ -v"""
-import asyncio
 import json
-import os
-import sys
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
-pytestmark = pytest.mark.usefixtures("allow_writes")
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
-
 from buxfer_mcp import apix, server, credentials, formatting, public_api, tools
 
+from support import CALLS, WRITE_TOOLS, answering, call, run, signed_in, txn
+from test_website_bulk_split import split_form
 
-def run(coro):
-    return asyncio.run(coro)
+pytestmark = pytest.mark.usefixtures("allow_writes", "api_token")
 
 
 # === fmt_amount ===
 
-def test_fmt_amount_float():
-    assert formatting.fmt_amount(1234.5) == "1,234.50"
-
-
-def test_fmt_amount_string():
-    assert formatting.fmt_amount("1234.5") == "1,234.50"
-
-
-def test_fmt_amount_garbage():
-    assert formatting.fmt_amount("N/A") == '"N/A"'
-    assert formatting.fmt_amount(None) == "N/A"
+@pytest.mark.parametrize("amount, shown", [(1234.5, "1,234.50"), ("1234.5", "1,234.50"), ("N/A", '"N/A"'), (None, "N/A")])
+def test_fmt_amount(amount, shown):
+    assert formatting.fmt_amount(amount) == shown
 
 
 # === token never leaks via HTTP errors ===
@@ -88,12 +73,23 @@ def test_the_public_api_only_reads(method):
 # === tool names (snake_case verb + noun; see CLAUDE.md) ===
 
 def test_tool_names():
-    names = {t.name for t in run(server.mcp.list_tools())}
-    assert names == {"save_transaction", "list_accounts", "list_transactions", "count_transactions", "list_budgets", "list_tags", "list_rules", "list_repeats", "sign_in", "delete_transactions",
-                     "edit_transactions", "split_transaction", "unsplit_transaction", "upload_statement",
-                     "save_tag", "delete_tags", "save_rule", "delete_rules", "save_repeat", "delete_repeat", "save_budget", "delete_budget",
-                     "sync_accounts", "check_sync",
-                     "list_membership_payments", "download_membership_invoice", "download_transactions"}
+    """A new tool goes in CALLS, where the tests that run every tool find it."""
+    assert {t.name for t in run(server.mcp.list_tools())} == set(CALLS)
+
+
+@pytest.mark.parametrize("name", WRITE_TOOLS)
+def test_no_tool_writes_while_writes_are_off(monkeypatch, name):
+    monkeypatch.delenv("BUXFER_WRITES")
+    sent, halves = [], [("3:-", "5", "One", "", "71"), ("3:-", "5", "Two", "", "72")]
+
+    def handle(request):
+        sent.append(request.method)
+        if request.url.path.startswith("/apix/"):
+            return httpx.Response(200, json={**txn(7, account=7), "items": [{"id": 7, "name": "Sample", "description": "Sample"}]})
+        fields = "".join(f'<input name="{f}" value="{v}">' for f, v in {**split_form(7, halves), "parentTid": "7"}.items())
+        return httpx.Response(200, json={"status": "OK", "authToken": "t", "html": f'<form action="/w{request.url.path}">{fields}</form>'})
+    text, is_error = call(name, CALLS[name], [signed_in(), answering(handle)])
+    assert is_error and text.startswith("🔒") and "writes are off" in text and "POST" not in sent, text
 
 
 def test_every_tool_has_hints():

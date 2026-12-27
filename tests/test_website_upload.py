@@ -1,24 +1,16 @@
 """upload_statement: statement upload into one account on the website."""
-import asyncio
-import os
-import sys
 from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("BUXFER_TOKEN", "test-token")
+from buxfer_mcp import apix, pages, tools
 
-from buxfer_mcp import apix, credentials, pages, tools
+from support import patched, run, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
 OFX = "OFXHEADER:100\n<OFX><STMTTRN><DTPOSTED>20261219<TRNAMT>-3.00<FITID>1<NAME>Sample</STMTTRN></OFX>"
 CSV = "Date,Description,Amount\n2026/12/19,Sample,-4.00\n"
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 def status_html(text):
@@ -61,19 +53,13 @@ class Site:
         return {"status": "OK", "mesg": "", "html": status_html("1 new transaction downloaded")}
 
     def call(self, **kwargs):
-        ps = [patch.object(credentials, "get_session", return_value="s=1"),
-              patch.object(apix, "fetch_total", self.fetch_total),
-              patch.object(apix, "fetch_items", self.fetch_items),
-              patch.object(pages.upload, "upload_file", self.upload_file),
-              patch.object(apix, "get_form", self.get_form),
-              patch.object(apix, "post_form_body", self.post_form_body)]
-        for p in ps:
-            p.start()
-        try:
+        with patched(signed_in(),
+                     patch.object(apix, "fetch_total", self.fetch_total),
+                     patch.object(apix, "fetch_items", self.fetch_items),
+                     patch.object(pages.upload, "upload_file", self.upload_file),
+                     patch.object(apix, "get_form", self.get_form),
+                     patch.object(apix, "post_form_body", self.post_form_body)):
             return run(tools.upload.upload_statement(**kwargs))
-        finally:
-            for p in reversed(ps):
-                p.stop()
 
 
 def test_ofx_from_content_imports_and_counts():

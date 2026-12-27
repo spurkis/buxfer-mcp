@@ -13,7 +13,8 @@ import pytest
 from buxfer_mcp import credentials, files, listing, login, pages, print_pdf, safe_html
 from buxfer_mcp.tools import membership
 
-from test_hardening import call
+from support import answering, call, signed_in
+
 
 HEADING = "".join(f"<th>{c}</th>" for c in ("Date", "Type", "Amount", "Plan", "Period", "Method", ""))
 INVOICE = ('<html><head><title>Invoice</title></head><body><div class="invoiceInfoContainer"><div>INVOICE</div></div>'
@@ -49,14 +50,11 @@ REFUND = row(date="1 Feb 2026", kind="Refund", amount="2.50", plan="", period=""
 
 def site(answer, sent=None):
     """Patches for a signed-in server whose Buxfer answers each request with answer(request)."""
-    async def send(_transport, request):
+    def handle(request):
         if sent is not None:
             sent.append(request)
-        r = answer(request)
-        r.request = request
-        return r
-    return [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-            patch.object(credentials, "get_session", return_value="s=planted-cookie")]
+        return answer(request)
+    return [answering(handle), signed_in("s=planted-cookie")]
 
 
 def show(html, sent=None, **args):

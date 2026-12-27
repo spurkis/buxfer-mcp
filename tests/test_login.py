@@ -1,12 +1,9 @@
 """Tests for the sign-in helper's browser choice."""
 import os
 import plistlib
-import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from buxfer_mcp import login, default_browser
 

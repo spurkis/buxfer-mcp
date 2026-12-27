@@ -9,9 +9,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, pages, tools
+from buxfer_mcp import apix, pages, tools
 
-from test_hardening import call, log  # noqa: F401 (log is a fixture)
+from support import answering, call, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -259,12 +259,7 @@ class Site:
         return r
 
     def call(self, name, **args):
-        site = self
-
-        async def send(transport, request):
-            return await site.handle(request)
-        return call(name, args, [patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send),
-                                 patch.object(credentials, "get_session", return_value="s=1")])
+        return call(name, args, [answering(self.handle), signed_in()])
 
     def save(self, **args):
         return self.call("save_budget", **{k: v for k, v in {**NEW, **args}.items() if v is not None})
