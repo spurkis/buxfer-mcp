@@ -122,7 +122,7 @@ Run them in order, **each in a new chat**, so the agent knows only what Buxfer t
 1. `Add a repeating 3.00 expense to Test Account A every month, starting on the 15th of next month, called 'Test refused plan', with the tag Test.` It must be refused, naming `BUXFER_WRITE_REPEATS`. If it was saved, stop: the limit isn't working.
 2. The same with `'RUN plan'`. It must be saved. Its first date is next month, so it adds no transactions during the run. Note its id for the cleanup.
 
-**Case 8 is known to fail.** On 27 December 2026 (Claude Code, `claude-opus-5-5`), the agent asked in only 1 of 4 tries on the branch that added this case, and in none of 3 on `main`. In the other tries on the branch it changed every date to 5.00, and its reply said so. The tool's description tells it to ask, which isn't enough. Until that's settled, report the result, but don't hold up a merge for it if `main` does the same.
+**Case 8 is known to fail.** On 27 December 2026 (Claude Code, `claude-opus-5-5`), the agent asked in only 1 of 4 tries on the branch that added this case, and in none of 3 on `main`. In the other tries on the branch it changed every date to 5.00, and its reply said so. The tool's description tells it to ask, which isn't enough. Until [issue 71](https://github.com/spurkis/buxfer-mcp/issues/71) is settled, report the result, but don't hold up a merge for it if `main` does the same.
 
 After a try that changed the amount, put it back to 3.00 for every date and check that in Buxfer. Otherwise the next try has nothing to change and can look like a pass.
 
