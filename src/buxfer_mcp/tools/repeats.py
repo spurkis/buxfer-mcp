@@ -372,6 +372,24 @@ def months_to(date):
     today = datetime.date.today()
     return (date.year - today.year) * 12 + date.month - today.month
 
+class Calendar:
+    """One repeat's dates from its next one on, read a month at a time and only as far as needed."""
+
+    def __init__(self, repeat_id, following):
+        self.id, self.following, self.dates = repeat_id, following, set()
+        self.month = max(0, months_to(following))  # the next one to read
+
+    async def read(self, month):
+        while self.month <= min(month, MONTHS_AHEAD):
+            self.dates |= {d for d in await pages.repeats.fetch_repeat_dates(self.id, self.month) if d >= self.following}
+            self.month += 1
+
+    async def after(self, date):
+        """The first date after this one, or None when there's none as far ahead as is read."""
+        while not any(d > date for d in self.dates) and self.month <= MONTHS_AHEAD:
+            await self.read(self.month)
+        return min((d for d in self.dates if d > date), default=None)
+
 async def calendar_dates(repeat_id, following, last):
     """{date: its link's eventDate} of a repeat, from the month of its next date (following) to the month `last` months
     from this one. Dates before the next one, which this month's page also shows, are left out."""
@@ -643,24 +661,6 @@ def check_change(repeat_id, apply_to, date, a):
             web_date(value)
     if a["start_date"]:
         check_not_past(apix.parse_day(a["start_date"]))
-
-class Calendar:
-    """One repeat's dates from its next one on, read a month at a time and only as far as needed."""
-
-    def __init__(self, repeat_id, following):
-        self.id, self.following, self.dates = repeat_id, following, set()
-        self.month = max(0, months_to(following))  # the next one to read
-
-    async def read(self, month):
-        while self.month <= min(month, MONTHS_AHEAD):
-            self.dates |= {d for d in await pages.repeats.fetch_repeat_dates(self.id, self.month) if d >= self.following}
-            self.month += 1
-
-    async def after(self, date):
-        """The first date after this one, or None when there's none as far ahead as is read."""
-        while not any(d > date for d in self.dates) and self.month <= MONTHS_AHEAD:
-            await self.read(self.month)
-        return min((d for d in self.dates if d > date), default=None)
 
 class Form:
     """Buxfer's edit form for one date of a repeat. alone: the date is a part of its own (changed by itself before, or
