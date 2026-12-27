@@ -1,13 +1,16 @@
 """The gate every request to Buxfer goes through (pacing.py): spacing, back-off, and never sending a write
 twice. Buxfer and the clock are both fake, so nothing here waits."""
+import ast
 import asyncio
 import datetime
+import pathlib
 from email.utils import format_datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
+import buxfer_mcp
 from buxfer_mcp import apix, audit, credentials, pacing, pages, public_api, tools, writes
 
 from support import CALLS, answering, call, patched, run, signed_in, txn
@@ -330,6 +333,27 @@ def test_the_queue_behind_a_stalled_request_gives_up(monkeypatch, send, unsent):
         await asyncio.gather(holder, return_exceptions=True)
         assert (await asyncio.wait_for(send(request), 2)).status_code == 200  # no turn was lost
     run(go())
+
+
+# --- every request goes through it ---
+
+VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "send", "stream"}
+
+
+def test_no_request_in_the_code_skips_the_gate():
+    """support.answering checks only what a test sends. This also finds a request that no test sends."""
+    seen = False
+    for path in pathlib.Path(buxfer_mcp.__file__).parent.rglob("*.py"):
+        nodes = list(ast.walk(ast.parse(path.read_text("utf-8"))))
+        gated = {id(n) for c in nodes if isinstance(c, ast.Call) and ast.unparse(c.func) in ("pacing.read", "pacing.write", "send")
+                 and c.args and isinstance(c.args[0], ast.Lambda) for n in ast.walk(c.args[0])}
+        clients = {"httpx"} | {ast.unparse(i.optional_vars) for w in nodes if isinstance(w, (ast.With, ast.AsyncWith))
+                               for i in w.items if i.optional_vars and ("connect(" in ast.unparse(i) or "Client(" in ast.unparse(i))}
+        for n in nodes:
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in VERBS and ast.unparse(n.func.value) in clients:
+                seen = True
+                assert id(n) in gated, f"{path.name}:{n.lineno} skips the gate"
+    assert seen
 
 
 # --- the tools, over a fake Buxfer that answers HTTP requests ---

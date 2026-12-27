@@ -24,7 +24,11 @@ def certificates_loaded_once():
 def no_real_requests(monkeypatch):
     async def refuse(_transport, request):
         pytest.fail(f"The test let a request out: {request.method} {request.url.path}")
+
+    def refuse_sync(_transport, request):
+        pytest.fail(f"The test let a request out: {request.method} {request.url.path}")
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse_sync)
 
 
 @pytest.fixture(autouse=True)

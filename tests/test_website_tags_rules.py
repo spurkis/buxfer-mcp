@@ -111,6 +111,12 @@ class Site:
             return run(coro_fn(*args, **kwargs))
 
 
+def test_a_tag_is_not_renamed_to_one_that_exists():
+    site = Site()
+    out = site.call(tools.tags.save_tag, tag_id="3", new_name="sample")
+    assert out.startswith("❌") and "already a tag with that name" in out and site.posts == []
+
+
 # --- policy ---
 
 def test_tag_policy_patterns(monkeypatch):

@@ -80,16 +80,46 @@ def test_tool_names():
 @pytest.mark.parametrize("name", WRITE_TOOLS)
 def test_no_tool_writes_while_writes_are_off(monkeypatch, name):
     monkeypatch.delenv("BUXFER_WRITES")
-    sent, halves = [], [("3:-", "5", "One", "", "71"), ("3:-", "5", "Two", "", "72")]
+    sent = []
+    text, is_error = call(name, CALLS[name], [signed_in(), answering(only_7(sent))])
+    assert is_error and text.startswith("🔒") and "writes are off" in text and "POST" not in sent, text
+
+
+def only_7(sent, wrong_form=""):
+    """A Buxfer where everything has the id 7. sent: gets the method of each request. wrong_form: the path of a form that
+    is for another record."""
+    halves = [("3:-", "5", "One", "", "71"), ("3:-", "5", "Two", "", "72")]
 
     def handle(request):
+        path = request.url.path
         sent.append(request.method)
-        if request.url.path.startswith("/apix/"):
+        if path.startswith("/apix/"):
             return httpx.Response(200, json={**txn(7, account=7), "items": [{"id": 7, "name": "Sample", "description": "Sample"}]})
-        fields = "".join(f'<input name="{f}" value="{v}">' for f, v in {**split_form(7, halves), "parentTid": "7"}.items())
-        return httpx.Response(200, json={"status": "OK", "authToken": "t", "html": f'<form action="/w{request.url.path}">{fields}</form>'})
-    text, is_error = call(name, CALLS[name], [signed_in(), answering(handle)])
-    assert is_error and text.startswith("🔒") and "writes are off" in text and "POST" not in sent, text
+        i = 8 if path == wrong_form else 7
+        fields = "".join(f'<input name="{f}" value="{v}">' for f, v in {**split_form(i, halves), "id": i, "parentTid": i}.items())
+        action = apix.FORM_ACTIONS.get(path, f"/w{path}")
+        return httpx.Response(200, json={"status": "OK", "authToken": "t", "html": f'<form action="{action}">{fields}</form>'})
+    return handle
+
+
+@pytest.mark.parametrize("name, args, form", [
+    ("save_transaction", {}, "/transaction/edit"), ("split_transaction", {}, "/transaction/split"),
+    ("unsplit_transaction", {}, "/transaction/split"), ("unsplit_transaction", {}, "/split/remove"),
+    ("save_tag", {"tag_id": "7", "new_name": "New"}, "/tag/edit"), ("delete_tags", {}, "/tag/delete"),
+    ("save_rule", {"rule_id": "7"}, "/rule/edit"), ("delete_rules", {}, "/rule/delete")])
+def test_a_form_for_another_record_is_not_sent(name, args, form):
+    sent = []
+    text, is_error = call(name, {**CALLS[name], **args}, [signed_in(), answering(only_7(sent, form))])
+    assert is_error and ("is for a different" in text or "isn't for" in text) and "POST" not in sent, text
+
+
+@pytest.mark.parametrize("name, args", [("delete_tags", "tags"), ("delete_rules", "rule_ids")])
+def test_a_delete_takes_at_most_fifty(name, args):
+    sent = []
+    for n, refused in ((50, False), (51, True)):
+        text, is_error = call(name, {args: [str(i) for i in range(1, n + 1)]}, [signed_in(), answering(only_7(sent))])
+        assert is_error and ("At most 50" in text) == refused == (not sent), text
+        sent.clear()
 
 
 def test_every_tool_has_hints():
