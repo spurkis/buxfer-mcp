@@ -346,6 +346,20 @@ def test_create_stops_without_the_check_boxes_or_our_choice():
         assert is_error and "nothing was changed" in text and site.posts == [], text
 
 
+@pytest.mark.parametrize("path, act", [
+    ("/reminder/add", lambda s: s.save()), ("/reminder/edit", lambda s: s.change(amount=5)), ("/reminder/delete", lambda s: s.remove())])
+def test_a_form_for_another_address_is_not_sent(path, act):
+    site = Site(repeat())
+    real = site.answer
+
+    def answer(method, asked, query, form):
+        body = real(method, asked, query, form)
+        return {**body, "html": body["html"].replace('action="/w/reminder/', 'action="/w/other/')} if asked == path else body
+    site.answer = answer
+    text, is_error = act(site)
+    assert is_error and "nothing was" in text.lower() and path in site.requests and site.posts == [], text
+
+
 def add_another(site, form):
     site.repeats["900"] = repeat(900, description="Elsewhere")
 
@@ -1074,6 +1088,7 @@ def test_change_refuses_what_does_not_fit(log, args, said):
         assert is_error and said in text and site.posts == []
         return
     assert is_error and said in text and site.posts == [] and log() == [], text
+    assert said != "more than 0" or not site.requests
 
 
 @pytest.mark.parametrize("args", [{"stop_date": str(month_on(6))}, {"every": 2}, {"start_date": str(NEXT + datetime.timedelta(days=1))}])
@@ -1141,6 +1156,35 @@ def test_a_part_that_cannot_be_changed_is_a_warning_that_says_how_to_go_on(log, 
     assert f"date={month_on(4)}" in text and log()[0]["result"] == "check"
     site.fail = lambda s, p, n: None
     assert site.change(date=str(month_on(4)), amount=5)[0].startswith("✅") and amounts(site) == [5] * 5
+
+
+def test_a_part_that_leaves_the_limits_during_a_change_is_not_changed(monkeypatch):
+    monkeypatch.setenv(LIMIT, "Rent")
+    site = in_parts(3)
+    site.after_post = lambda s, form: s.own.update({("5", month_on(4)): {"description": "Other", "name": "Other"}})
+    text, _ = site.change(amount=5)
+    assert text.startswith("⚠️ Changed only in part") and LIMIT in text and len(site.posts) == 1, text
+
+
+def test_a_part_that_leaves_the_limits_during_a_delete_is_not_deleted(monkeypatch):
+    monkeypatch.setenv(LIMIT, "Rent")
+    site = in_parts(3)
+    site.after_post = lambda s, form: s.repeats["5"].update(description="Other", name="Other")
+    text, _ = site.remove()
+    assert text.startswith("⚠️") and LIMIT in text and len(site.posts) == 1, text
+
+
+def test_a_change_to_a_choice_the_form_does_not_offer_is_not_sent():
+    site = Site(repeat())
+    real, field = site.answer, '<input type="hidden" name="periodUnit" value="2">'
+
+    def answer(method, path, query, form):
+        body = real(method, path, query, form)
+        return {**body, "html": body["html"].replace(field, '<select name="periodUnit"><option value="2" selected>Month</option></select>')
+                } if path == "/reminder/edit" else body
+    site.answer = answer
+    text, is_error = site.change(period="year")
+    assert is_error and "/reminder/edit" in site.requests and site.posts == [], text
 
 
 def test_no_more_parts_than_the_most_for_one_change(monkeypatch):

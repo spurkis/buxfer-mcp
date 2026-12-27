@@ -82,7 +82,9 @@ def test_upload_takes_statement_files_only(tmp_path):
     secret.write_text("x")
     link = tmp_path / "statement.csv"
     link.symlink_to(secret)
-    for args in ((str(secret), "", ""), (str(link), "", ""), ("", "x", "notes.txt"), ("", "x", "csv")):
+    other = tmp_path / "statement"
+    other.symlink_to(tmp_path / "May.OFX")
+    for args in ((str(secret), "", ""), (str(link), "", ""), (str(other), "", ""), ("", "x", "notes.txt"), ("", "x", "csv")):
         with pytest.raises(ValueError, match="Only statement files"):
             tools.upload.read_statement(*args)
     good = tmp_path / "May.OFX"

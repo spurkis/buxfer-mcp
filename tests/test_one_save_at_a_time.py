@@ -61,8 +61,11 @@ def test_two_rules_created_at_once_are_told_apart():
     assert len(site.rules) == 4
 
 
-@pytest.mark.parametrize("name", WRITE_TOOLS)
-def test_every_write_tool_waits_for_the_save_before_it(name):
+@pytest.mark.parametrize("name, args", [
+    *((name, CALLS[name]) for name in WRITE_TOOLS),
+    ("save_repeat", {"repeat_id": "7", "apply_to": "this_and_future", "amount": 1}),
+    ("list_budgets", {"tag": "Sample"})])  # a read, but not of a budget that is being changed
+def test_every_write_tool_waits_for_the_save_before_it(name, args):
     sent = []
 
     def handle(request):
@@ -71,7 +74,7 @@ def test_every_write_tool_waits_for_the_save_before_it(name):
 
     async def main():
         await writes.SAVING.acquire()
-        waiting = asyncio.create_task(app.mcp.call_tool(name, CALLS[name]))
+        waiting = asyncio.create_task(app.mcp.call_tool(name, args))
         await asyncio.sleep(0.01)
         assert not waiting.done() and not sent
         writes.SAVING.release()
