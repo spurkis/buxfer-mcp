@@ -7,6 +7,7 @@ import sys
 
 from . import credentials, tools, write_policy
 from .app import logger, mcp
+from .formatting import place
 from .version import __version__
 
 # Importing tools registers every tool with mcp.
@@ -31,7 +32,7 @@ def main():
     try:
         mcp.run(transport='stdio')
     except Exception as e:
-        logger.error(f"Server error: {e}", exc_info=True)
+        logger.error(f"Server error: {place(e)}")
         sys.exit(1)
 
 if __name__ == "__main__":

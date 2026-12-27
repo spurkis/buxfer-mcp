@@ -34,7 +34,7 @@ class Site:
 
     async def fetch_transaction(self, tid):
         if tid not in self.txns:
-            raise ValueError("Buxfer /apix/transaction returned an error")
+            raise apix.RefusedError("Buxfer /apix/transaction returned an error (HTTP 200)")
         return self.txns[tid]
 
     async def get_form(self, path, params=None):

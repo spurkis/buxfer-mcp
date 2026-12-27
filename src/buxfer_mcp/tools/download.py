@@ -3,7 +3,7 @@ import datetime
 
 from .. import apix, audit, exports, files, inputs
 from ..app import SAVES_FILE, logger, tool
-from ..formatting import Problem, answer, failure, name_of, quote
+from ..formatting import Problem, answer, failure, name_of, place, quote
 from ..website import find_by_name, with_source
 from .transactions import month_range
 
@@ -47,7 +47,7 @@ async def buxfer_total(ids, start, end):
     try:
         return await apix.fetch_total({"accountId": ",".join(ids), "startDate": start, "endDate": end})
     except Exception as e:
-        logger.warning(f"Couldn't count transactions for a download: {type(e).__name__}")
+        logger.warning(f"Couldn't count transactions for a download: {place(e)}")
         return None
 
 def count_note(count, total):

@@ -9,6 +9,7 @@ The password is never stored or read here.
 """
 import logging
 import os
+import re
 
 logger = logging.getLogger("buxfer-server")
 _warned = set()  # plain-text warnings already logged (credentials are read on every call)
@@ -93,11 +94,19 @@ def token_source():
     return "config" if os.environ.get(TOKEN_ENV) else ""
 
 
-def get_session():
-    cookie = _keyring_get(SESSION_ENTRY)
-    if cookie:
+def _sendable(cookie):
+    """The cookie, or "" when it can't go in a request's header (a line break or a curly quote in it, say): it then
+    counts as no session, so that signing in replaces it."""
+    if not cookie or re.fullmatch(r"[!-~]([ -~\t]*[!-~])?", cookie):
         return cookie
-    return _env_get(SESSION_ENV)
+    if SESSION_ENTRY not in _warned:
+        _warned.add(SESSION_ENTRY)
+        logger.warning("A saved Buxfer session has characters that can't be sent, so it isn't used")
+    return ""
+
+
+def get_session():
+    return _sendable(_keyring_get(SESSION_ENTRY)) or _sendable(_env_get(SESSION_ENV))
 
 
 def set_session(cookie_header):
@@ -105,7 +114,29 @@ def set_session(cookie_header):
 
 
 def clear_session():
-    return _keyring_delete(SESSION_ENTRY)
+    """Remove the saved session: "removed", "none" when there was none, or "failed" when it's still there or that can't
+    be told. One in the environment stays: see session_in_env."""
+    if not keyring_available():
+        return "none"
+    try:
+        if not keyring.get_password(SERVICE, SESSION_ENTRY):
+            return "none"
+        _keyring_delete(SESSION_ENTRY)
+        return "failed" if keyring.get_password(SERVICE, SESSION_ENTRY) else "removed"
+    except Exception as e:  # locked, or access denied
+        logger.warning(f"Could not clear the session from the keyring ({type(e).__name__})")
+        return "failed"
+
+
+def session_in_env():
+    return bool(_sendable(os.environ.get(SESSION_ENV, "")))
+
+
+def session_source():
+    """Where the session in use comes from: "keyring", "config" (environment) or ""."""
+    if _sendable(_keyring_get(SESSION_ENTRY)):
+        return "keyring"
+    return "config" if session_in_env() else ""
 
 
 def migrate_token_from_env():

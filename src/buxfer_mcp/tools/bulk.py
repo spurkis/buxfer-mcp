@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import web_txn, with_note
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_tags, check_transactions, compare, date_note, ids_of, readback, snapshot, web_date
@@ -28,16 +28,24 @@ def delete_line(t):
 def bulk_question(verb):
     return lambda found: f"{verb} these {len(found)} Buxfer transactions?"
 
+async def read_transaction(tid, undone):
+    """The transaction, or None when Buxfer says it has none that can be read. Anything else that goes wrong (a timeout,
+    say) stops the call: it says nothing about the transaction. undone: what to say then."""
+    try:
+        return await apix.fetch_transaction(tid)
+    except apix.RefusedError:
+        return None
+    except ValueError as e:
+        text, rows = explain(e)
+        raise Problem(f"{undone}, because transaction {tid} couldn't be read: {text}", rows) from None
+
 async def check_deletable(ids):
     """The transactions, read and checked, or why none can be deleted."""
     write_policy.check_delete()
     found, problems = [], []
     for tid in ids:
-        try:
-            t = await apix.fetch_transaction(tid)
-        except apix.SessionError:
-            raise
-        except ValueError:
+        t = await read_transaction(tid, "Nothing was deleted")
+        if t is None:
             problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:
@@ -106,11 +114,8 @@ async def check_writable(ids):
     """Read every transaction first: (found, problems). Split transactions can't be bulk-edited or deleted."""
     found, problems = [], []
     for tid in ids:
-        try:
-            t = await apix.fetch_transaction(tid)
-        except apix.SessionError:
-            raise
-        except ValueError:
+        t = await read_transaction(tid, "Nothing was changed")
+        if t is None:
             problems.append(f"{tid}: not found (or the top of a split)")
             continue
         if t.get("isSplit") or t.get("canEdit") is False:

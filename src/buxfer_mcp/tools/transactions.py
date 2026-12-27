@@ -206,7 +206,6 @@ async def count_transactions(account_id: inputs.Names = [], account_name: str = 
     except apix.SessionError as e:
         return failure(e, "🔒")
     except Exception as e:
-        logger.error(f"Error counting transactions: {type(e).__name__}")
         return failure(e)
 
 # === WRITES: transactions, on the website only ===
