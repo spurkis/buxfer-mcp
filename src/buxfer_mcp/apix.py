@@ -328,7 +328,8 @@ async def _site_request(method, path, params=None, data=None, only_200=False, ti
     cookie = credentials.get_session()
     if not cookie:
         raise SessionError(SIGN_IN_MESSAGE)
-    url = str(site_url(path))
+    url = site_url(path)
+    path, url = url.path, str(url)  # errors name the path only, never a query
     send = pacing.read if method == "GET" else pacing.write
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:

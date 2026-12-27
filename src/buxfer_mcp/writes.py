@@ -123,10 +123,11 @@ def txn_accounts(t):
 
 def accounts_known(t):
     """Whether a website transaction says which accounts it touches: at least one, and an id for each side it has. The
-    empty side of a transfer may be left out, or be an account of id 0."""
+    empty side of a transfer may be left out, or be an account of id 0 without a name or named "None"."""
     def unread(side):
         account = t.get(side)
-        empty = not account or isinstance(account, dict) and str(account.get("id")) == "0"
+        empty = not account or (isinstance(account, dict) and str(account.get("id")) == "0"
+                                and account.get("name") in (None, "", "None"))
         return not empty and not side_ids(t, side)
     return bool(txn_accounts(t)) and not any(map(unread, SIDES))
 

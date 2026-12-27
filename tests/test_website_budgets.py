@@ -66,6 +66,7 @@ class Site:
         self.others = {str(i): amount for i, amount in others}   # other tags' budgets this month
         self.requests, self.posts, self.next_id = [], [], 900
         self.repeats, self.tagged, self.miscounted = [], {}, 0
+        self.extra = {}  # more fields for each tagged transaction
         self.fail = lambda site, path, n: None        # -> a response instead of the usual one (n: posts so far)
         self.after_post = lambda site, form: None
         self.change_page = lambda path, body: body    # to alter one of Buxfer's answers
@@ -125,7 +126,7 @@ class Site:
         if path == "/apix/transactions":
             if "," in str(query.get("accountId", "")):  # only the list page takes several accounts
                 return {"error": {"message": "Sorry, an error was encountered."}}
-            rows = [{"id": n, **({"account": {"id": int(t[0])}} if len(t) == 1 else
+            rows = [{"id": n, **self.extra, **({"account": {"id": int(t[0])}} if len(t) == 1 else
                                  {"fromAccount": {"id": int(t[0])}, "toAccount": {"id": int(t[1])}})}
                     for n, t in enumerate(self.with_tag(query))]
             start = int(query["navStart"]) - 1
@@ -1185,6 +1186,15 @@ def test_a_rename_needs_every_account_that_has_the_tag(monkeypatch):
             text, is_error = rename(s)
             assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "Nothing was changed" in text.replace("nothing", "Nothing"), text
             assert "enaming a tag" in text and not s.posts, text
+        s = site(entry(month(0)))  # only the tag under it has a budget in another account
+        s.budgets["2"] = [{**entry(month(0), account="12"), "id": "850"}]
+        text, is_error = rename(s)
+        assert is_error and "BUXFER_WRITE_ACCOUNTS" in text and "Sample / Sub" in text and not s.posts, text
+        for tool, args in (("save_tag", {"tag_id": "3", "new_name": "New"}), ("delete_tags", {"tags": ["3"]})):
+            s = site(tagged={"3": [["11"]]})
+            s.extra = {"toAccount": {"name": "Left out"}}  # one side can be read, the other can't
+            text, is_error = s.call(tool, **args)
+            assert is_error and "a transaction outside" in text and not s.posts, text
         s = site(tagged={"1": [["11"]]})
         s.miscounted = 1
         text, is_error = rename(s)
