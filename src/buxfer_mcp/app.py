@@ -132,7 +132,7 @@ def tool(name, title, annotations, removed=None):
     def register(fn):
         @functools.wraps(fn)
         async def call(*args, **kwargs):
-            with pacing.tool_call(), audit.recording(name) as entry:
+            with pacing.tool_call(), write_policy.tool_call(), audit.recording(name) as entry:
                 text = await fn(*args, **kwargs)
                 failed = text.startswith(FAILED)
                 if failed:

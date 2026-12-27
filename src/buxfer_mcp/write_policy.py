@@ -9,6 +9,8 @@ config; changes apply after restarting Claude. BUXFER_ALLOW_RECONCILE and BUXFER
 two off inside the kinds that are on (below). A limit that is there but empty, an unclear value or a
 misspelled BUXFER_WRITE... or BUXFER_ALLOW... name stops every tool: see settings_problem.
 """
+import contextlib
+import contextvars
 import os
 import re
 
@@ -23,6 +25,27 @@ ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_AL
 SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
 PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
 HOW_TO = "see the README, 'Allow writes'"
+
+# Whether a check has passed in this tool call: apix.py sends no write before that (must_have_checked)
+_checked = contextvars.ContextVar("buxfer_write_checked", default=False)
+
+
+@contextlib.contextmanager
+def tool_call():
+    """A check counts only for the tool call that made it."""
+    token = _checked.set(False)
+    try:
+        yield
+    finally:
+        _checked.reset(token)
+
+
+def must_have_checked():
+    """Raise PolicyError if no check has passed in this tool call. It catches a tool that forgets the checks
+    altogether; which accounts, tags and repeats to check is still up to each tool."""
+    if not _checked.get():
+        raise PolicyError("The server was about to change Buxfer without checking its write settings, so it stopped and "
+                          "nothing was sent. This is a mistake in the server, not in the settings.")
 
 
 def settings_problem():
@@ -75,6 +98,7 @@ def check_on(kind="transactions"):
                           f"list of {', '.join(KINDS)} ({HOW_TO}).")
     if not writes_on(kind):
         raise PolicyError(f"Buxfer {kind} writes are off: BUXFER_WRITES isn't on and doesn't list {kind} ({HOW_TO}).")
+    _checked.set(True)
 
 
 class PolicyError(Exception):

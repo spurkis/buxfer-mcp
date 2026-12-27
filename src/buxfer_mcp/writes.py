@@ -1,6 +1,7 @@
 """Checks and helpers shared by the write tools: amounts, dates, tags, the write
 policy, reading a write back, ids and confirmation dialogs."""
 import asyncio
+import contextvars
 import datetime
 import os
 
@@ -10,13 +11,57 @@ from pydantic import BaseModel, Field
 from . import apix, audit, write_policy
 from .app import logger
 from .formatting import Problem, answer, explain_sent, ident, quote, quote_memo, word
+from .website import signed_in
 
 STATUS_CODES = {"cleared": "0", "pending": "1", "reconciled": "2"}
 STATUS_NAMES = {v: k for k, v in STATUS_CODES.items()}
 MEMO_MAX = 1000
 
-# One save at a time: two at once could each find the other's new transaction or repeat
+# One save at a time, from its first read to its last. Buxfer's forms post every field, so of two saves at once the
+# second would put back what the first changed; and each could find the other's new transaction, repeat or rule.
 SAVING = asyncio.Lock()
+MAX_QUEUE = 60  # seconds a save waits behind others. An app may stop waiting and send it again, so it mustn't run much later
+
+class Turn:
+    """One tool call's hold on SAVING. It can let go while a person answers a dialog, and take it again."""
+    last = None  # the call that took it last
+
+    def __init__(self):
+        self.lock = None
+
+    async def take(self):
+        """Wait for the lock. Returns whether another call has had it since this one did. Raises
+        Problem when that takes too long."""
+        lock = SAVING
+        try:
+            async with asyncio.timeout(MAX_QUEUE):
+                await lock.acquire()
+        except TimeoutError:
+            raise Problem("Another change to Buxfer is still running, so this one wasn't started and nothing was saved. "
+                          "Wait a minute before trying again") from None
+        self.lock, others, Turn.last = lock, Turn.last is not self, self
+        return others
+
+    def let_go(self):
+        lock, self.lock = self.lock, None
+        if lock:  # not when the call was cancelled while it waited: another one has the lock then
+            lock.release()
+
+_turn = contextvars.ContextVar("buxfer_saving_turn", default=None)
+
+async def save(work, doing, nothing=""):
+    """Run a tool's write: signed in, one at a time, and with what goes wrong turned into an answer (website.signed_in).
+    Every write tool goes through here. work reads, checks and writes; the lock isn't re-entrant, so it can't call save."""
+    async def alone():
+        turn = Turn()
+        await turn.take()
+        token = _turn.set(turn)
+        try:
+            return await work()
+        finally:
+            _turn.reset(token)
+            turn.let_go()
+    return await signed_in(alone, doing, nothing)
 
 def web_date(iso):
     """YYYY-MM-DD -> the form's '15 Jun 2025'; ValueError outside 1980-2999 (Buxfer drops or refuses those)."""
@@ -184,6 +229,15 @@ async def read_url(transaction_id):
 DELETE_MAX = BULK_MAX = 50     # per call
 FIND_WAITS = (0, 1, 2, 4)  # seconds before each look for a new transaction: Buxfer's keyword search lags about 1 s
 
+def ids_of(text, most):
+    """parse_ids for a call that takes 1 to most ids."""
+    ids = parse_ids(text)
+    if not ids or most == 1 and len(ids) > 1:
+        raise Problem("Give one transaction id" if most == 1 else "Give at least one transaction id")
+    if len(ids) > most:
+        raise Problem(f"At most {most} transactions per call")
+    return ids
+
 def parse_ids(text):
     ids = [i.strip() for i in str(text).split(",") if i.strip()]
     bad = [i for i in ids if not i.isdigit()]
@@ -207,8 +261,8 @@ def max_without_dialog():
     return int(raw)
 
 async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
-    """Ask the person in the app's own dialog (MCP elicitation) before a bulk write. Returns (go_ahead, note).
-    Without a dialog the app's tool approval is the only yes, so a larger bulk write is refused."""
+    """Ask the person in the app's own dialog (MCP elicitation) before a bulk write. Returns (go_ahead, note, others):
+    others is whether another save ran meanwhile, as they don't wait for the person. Without a dialog the app's tool approval is the only yes, so a larger bulk write is refused."""
     session = ctx.request_context.session if ctx else None
     if not session or not session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
         most = max_without_dialog()
@@ -218,9 +272,37 @@ async def confirm_items(ctx, heading, lines, schema=ConfirmGo):
                           f"and this has {len(lines)}. Nothing was changed. Make several smaller calls, so the "
                           "person can approve each one (limit: BUXFER_BULK_MAX_WITHOUT_DIALOG).")
         return True, ("ℹ️ This app can't show a confirmation dialog (MCP elicitation), so this relied on "
-                      "its tool approval alone.\n\n")
+                      "its tool approval alone.\n\n"), False
+    turn = _turn.get()
+    if turn:
+        turn.let_go()
     result = await ctx.elicit(heading + "\n" + "\n".join(lines), schema)
-    return result.action == "accept" and result.data.confirm, ""
+    go = result.action == "accept" and result.data.confirm
+    others = await turn.take() if go and turn else False
+    return go, "", others
+
+async def confirmed(ctx, read, line, question, done, schema=ConfirmGo):
+    """Read and check the records of a bulk write and, when there are several, ask the person: (records, note, stop).
+    When stop isn't empty, nothing may be written, and it's the tool's answer.
+    read: coroutine function giving the records, checked, or the answer that refuses them. It runs again when another
+    save ran during the dialog. line and question: a record's line, and the question about all of them. done: 'deleted'."""
+    found = await read()
+    if isinstance(found, str):
+        return [], "", found
+    if len(found) < 2:
+        return found, "", ""
+    asked = question(found), [line(r) for r in found]
+    go, note, others = await confirm_items(ctx, *asked, schema)
+    if not go:
+        return [], "", f"🛑 Not confirmed, so nothing was {done}."
+    if others:
+        found = await read()
+        if isinstance(found, str):
+            return [], "", found
+        if (question(found), [line(r) for r in found]) != asked:
+            raise Problem("Another save changed some of these while the person was being asked, so they aren't as shown "
+                          f"in the dialog any more. Nothing was {done}. Make the same call again, so the person sees them as they are now")
+    return found, note, ""
 
 def unchecked(error, look, rows=(), *notes):
     """The answer when Buxfer accepted a write but reading it back failed. A warning, not a failure:

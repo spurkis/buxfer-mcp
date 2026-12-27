@@ -2,11 +2,11 @@
 import datetime
 import re
 
-from .. import apix, audit, credentials, inputs, listing, write_policy, writes
+from .. import apix, audit, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, quote, word
 from ..inputs import joined, number_text
-from ..website import find_by_name, with_source
+from ..website import find_by_name
 from ..writes import SIDES, check_amount, check_policy, check_tags, compare, diffs_note, side_ids, web_date
 
 def types_of(r):
@@ -357,21 +357,6 @@ async def read_created(before, wanted, look):
                   twins and "⚠️ One with the same name, type, amount, account and period was there already (in the data "
                             "above). Ask the person whether they want both.")
 
-async def writing(work):
-    """Run a write to repeats, one save at a time, and turn what goes wrong into an answer."""
-    try:
-        if not credentials.get_session():
-            return f"🔒 {apix.SIGN_IN_MESSAGE}"
-        async with writes.SAVING:
-            return with_source(await work(), "website")
-    except (apix.SessionError, write_policy.PolicyError) as e:
-        return failure(e, "🔒")
-    except (ValueError, apix.BuxferError) as e:
-        return failure(e)
-    except Exception as e:
-        logger.error(f"Error writing a repeating transaction: {type(e).__name__}")
-        return failure(e)
-
 # --- delete ---
 
 MONTHS_AHEAD = 12  # how far the calendar is read
@@ -618,7 +603,7 @@ async def delete_repeat(repeat_id: str, apply_to: inputs.ApplyTo, date: str = ""
         if date.strip():
             web_date(date)
         return await website_delete_repeat(repeat_id, apply_to, apix.parse_day(date))
-    return await writing(work)
+    return await writes.save(work, "deleting a repeating transaction")
 
 # --- change ---
 
@@ -1142,9 +1127,10 @@ async def save_repeat(repeat_id: str = "", apply_to: inputs.ApplyToChange = "", 
     if not repeat_id and (apply_to or date):
         return "❌ Error: apply_to and date are for changing a repeating transaction: give its repeat_id too, or leave them out to create one"
     if not repeat_id:
-        return await writing(lambda: website_create_repeat(a))
+        return await writes.save(lambda: website_create_repeat(a), "creating a repeating transaction")
     try:
         check_change(repeat_id, apply_to, date, a)
     except Problem as e:
         return failure(e)
-    return await writing(lambda: website_change_repeat(repeat_id, apply_to, apix.parse_day(date), a))
+    return await writes.save(lambda: website_change_repeat(repeat_id, apply_to, apix.parse_day(date), a),
+                             "changing a repeating transaction")
