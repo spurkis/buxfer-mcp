@@ -70,10 +70,10 @@ def _ofx(text, others):
     tags = [t.upper() for t in re.findall(r"<\s*([^\s<>/]+)", text)]
     if not re.match(r"ofxheader|<\?xml|<\?ofx|<ofx>", text, re.I) or "OFX" not in tags or "!ENTITY" in tags:
         return "it doesn't look like an OFX file"
-    if tags.count("ACCTID") > 1:
-        return "it holds more than one account's statement. Upload one file for each account"
     if any("ACCT" in t and t not in OFX_ACCOUNT_TAGS for t in tags):
         return "it names another account, such as the other side of a transfer"
+    if tags.count("ACCTID") > 1:
+        return "it holds more than one account's statement. Upload one file for each account"
     return ""
 
 
