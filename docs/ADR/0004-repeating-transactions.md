@@ -193,4 +193,4 @@ The rules in [testing.md](../testing.md#live-tests) apply. Save all of `/apix/re
 }
 ```
 
-`RUN` is the run's name, such as `E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. Delete every test repeat the same day, except those of check 15, which go the next day. Then look for transactions with the run's name, and delete them. Turn `transactions` on for that and for the correction in check 15.
+`RUN` is the run's name, such as `Test E2E 1224a`; no repeat may start with it beforehand. Test Account B is left out for check 13 only, then added for the transfer in check 14. Delete every test repeat the same day, except those of check 15, which go the next day. Then look for transactions with the run's name, and delete them. Turn `transactions` on for that and for the correction in check 15.

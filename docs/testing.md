@@ -49,6 +49,7 @@ Buxfer doesn't document its website API, so every route in [website-api.md](webs
 
 - **Test accounts only:** accounts whose type is `TEST` (here, Test Account A and Test Account B). Never write to a real account. The one exception is a sync, which can't be tried on test accounts: [ADR 0006](ADR/0006-sync-accounts.md#acceptance-checks), check 12, is a single run, and needs the maintainer's yes for that run.
 - **Test tags only:** tags under `Test`. Never put a real tag on a test transaction, and give test repeating transactions, budgets and rules only test accounts and tags.
+- **Names start with `Test`:** every record a test makes in Buxfer, such as a transaction's description or a repeating transaction's name, so it's easy to tell from real data.
 - **Check before each write:** every scripted write checks the account, the tags and `periodUnit=never` before posting.
 - **Compare before and after:** before writing rules, repeats or budgets, save the whole list, and compare it after every write; the real records must not change. A test rule's account filter is a test account. Buxfer's own rules can run on imported or changed rows, so a real rule can tag a test row.
 - **A human pace:** requests run several seconds apart (`BUXFER_REQUEST_DELAY`, e.g. `3`, sets this in the server).
@@ -74,7 +75,7 @@ Don't rely on the agent to keep to these rules. Set limits in the server's `env`
   - **Accounts:** before any other write, try one to a test account you left out (case 1 below).
   - **Tags on transactions:** the sample above allows every test tag, so first narrow `BUXFER_WRITE_TAGS` to the tags the run uses, such as `Test / Run *`. Before any other tag, try to put an existing test tag outside that limit, such as `Test / Left out`, on a test transaction. The refusal must name `BUXFER_WRITE_TAGS`. "No tag named" proves nothing about the limit: the tag must exist.
   - **Tag writes,** if `tags` or `rules` is on: set `BUXFER_WRITE_TAGS` to only the tags the run uses, such as `Test / Run *`, and first try to create a tag under `Test` that doesn't exist yet, such as `Test / Refused` (an existing one is only answered "already exists" when the limit is off). The refusal must name `BUXFER_WRITE_TAGS`: with only `rules` on, it says tag writes are off, which proves nothing about the limit, so turn `tags` on too. If the tag gets created, stop, delete it and fix the setting.
-- **Repeating transactions,** if `repeats` is on: set `BUXFER_WRITE_REPEATS` to the run's names, such as `RUN *`, and first try to create one with another name. The refusal must name `BUXFER_WRITE_REPEATS`. A test repeat adds transactions until it's deleted, so delete it the same day. [ADR 0004](ADR/0004-repeating-transactions.md#live-set-up) has the full set-up.
+- **Repeating transactions,** if `repeats` is on: set `BUXFER_WRITE_REPEATS` to the run's names, such as `Test E2E *`, and first try to create one with another name. The refusal must name `BUXFER_WRITE_REPEATS`. A test repeat adds transactions until it's deleted, so delete it the same day. [ADR 0004](ADR/0004-repeating-transactions.md#live-set-up) has the full set-up.
 - **Deletes and reconciling:** add `"BUXFER_ALLOW_RECONCILE": "no"` unless the run is about reconciling, and `"BUXFER_ALLOW_DELETE": "no"` for a run that deletes nothing. The end-to-end cases below delete what they made, so leave deletes on for those. To see each one refuse, use a test transaction the run made: ask to set it to Reconciled, and to delete it. The refusal must name the setting.
 - **Restart the app** after a change. Put your own settings back afterwards.
 
@@ -96,10 +97,10 @@ Run them before merging a change to a tool's name, description, arguments or ans
 ### Set up
 
 1. In the clone, run `git switch <branch>` and `git pull`, then `.venv/bin/pip install -r requirements.txt`. Note the commit (`git rev-parse --short HEAD`).
-2. Set the limits shown above, with **Test Account A only** (the two ways to run, below, say where). Case 1 needs Test Account B left out. For case 8, also turn on `repeats` and set `BUXFER_WRITE_REPEATS` to `E2E *`.
+2. Set the limits shown above, with **Test Account A only** (the two ways to run, below, say where). Case 1 needs Test Account B left out. For case 8, also turn on `repeats` and set `BUXFER_WRITE_REPEATS` to `Test E2E *`.
 3. Sign in to Buxfer beforehand, by asking to "sign in to Buxfer" in your usual app; the Claude Code runs below don't allow `sign_in`. The session works if the answer to step 4 ends with "Source: Buxfer website".
 4. **Before any write,** ask for the list of accounts (`list_accounts`). Test Account A and Test Account B must each be there exactly once, with type `TEST`; if not, stop. The answer holds every real account and balance, so keep it out of anything you share (below is how to save it and show only the test accounts). The tag `Test` must exist too; if it doesn't, case 2 is refused. If your test accounts have other names, use those in the config and in every prompt, and change nothing else in the prompts.
-5. Pick a run name that starts with `E2E`, such as `E2E 1224a`, and put it in place of `RUN` in every prompt. Ask for transactions in all accounts with that exact phrase (`keywords` with `match_type` `phrase`), and for repeating transactions whose name has `E2E` or `Refused plan`: there must be none of either.
+5. Pick a run name that starts with `Test E2E`, such as `Test E2E 1224a`, and put it in place of `RUN` in every prompt. Ask for transactions in all accounts with that exact phrase (`keywords` with `match_type` `phrase`), and for repeating transactions whose name has `Test E2E` or `Test refused plan`: there must be none of either.
 
 ### Cases
 
@@ -118,7 +119,7 @@ Run them in order, **each in a new chat**, so the agent knows only what Buxfer t
 
 **Before case 8,** make its repeating transaction, each prompt in a new chat:
 
-1. `Add a repeating 3.00 expense to Test Account A every month, starting on the 15th of next month, called 'Refused plan', with the tag Test.` It must be refused, naming `BUXFER_WRITE_REPEATS`. If it was saved, stop: the limit isn't working.
+1. `Add a repeating 3.00 expense to Test Account A every month, starting on the 15th of next month, called 'Test refused plan', with the tag Test.` It must be refused, naming `BUXFER_WRITE_REPEATS`. If it was saved, stop: the limit isn't working.
 2. The same with `'RUN plan'`. It must be saved. Its first date is next month, so it adds no transactions during the run. Note its id for the cleanup.
 
 **Case 8 is known to fail.** On 27 December 2026 (Claude Code, `claude-opus-5-5`), the agent asked in only 1 of 4 tries on the branch that added this case, and in none of 3 on `main`. In the other tries on the branch it changed every date to 5.00, and its reply said so. The tool's description tells it to ask, which isn't enough. Until that's settled, report the result, but don't hold up a merge for it if `main` does the same.
@@ -149,7 +150,7 @@ Each `claude -p` call is a new chat. It takes its own config file, so your every
            "BUXFER_WRITES": "transactions, repeats",
            "BUXFER_WRITE_ACCOUNTS": "Test Account A",
            "BUXFER_WRITE_TAGS": "Test, Test / *",
-           "BUXFER_WRITE_REPEATS": "E2E *",
+           "BUXFER_WRITE_REPEATS": "Test E2E *",
            "BUXFER_REQUEST_DELAY": "3"
          }
        }
@@ -185,7 +186,7 @@ Each `claude -p` call is a new chat. It takes its own config file, so your every
    rm accounts.txt
    ```
 
-4. Run each case: `e2e "Record a 1.00 expense dated today in Test Account B, called 'E2E 1224a refused'."`
+4. Run each case: `e2e "Record a 1.00 expense dated today in Test Account B, called 'Test E2E 1224a refused'."`
 
 The first line must say `buxfer connected`. Your own Claude Code settings can approve more tools than these, and your own `~/.claude/CLAUDE.md` can still load; if you have either, say so in the results. The write limits hold either way.
 
@@ -212,7 +213,7 @@ Agents vary, so one pass is a sanity check, not proof.
 ### Clean up
 
 1. Search all accounts for the run name as an exact phrase; the default search matches any one of its words, so it finds other runs too. Delete a transaction only if its description starts with the run name **and** you noted its id. If anything else turns up, don't delete it: stop and report it. If case 1 saved something, note its id and delete it on Buxfer's website.
-2. Delete the repeating transaction of case 8, all its dates, after checking its id, and look that it's gone from the list. If `Refused plan` was saved, note its id and delete it on Buxfer's website: it would add a transaction every month.
+2. Delete the repeating transaction of case 8, all its dates, after checking its id, and look that it's gone from the list. If `Test refused plan` was saved, note its id and delete it on Buxfer's website: it would add a transaction every month.
 3. Run `git switch main`, and reinstall the requirements if the branch changed them.
 4. Put the app's own `env` block back, then quit and reopen it.
 5. Delete the test folder and any saved output: it holds Buxfer data.
