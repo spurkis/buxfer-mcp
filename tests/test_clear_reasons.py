@@ -6,16 +6,21 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from mcp.shared.exceptions import MCPError
 
 import test_website_bulk_split as bulk
 import test_website_deletes as deletes
 from buxfer_mcp import apix, credentials, public_api, server, tools, website, write_policy
+from buxfer_mcp.app import ARGUMENTS, READ_ONLY, tool
 from buxfer_mcp.formatting import Problem, place
 from test_session import FakeKeyring
 from test_write_limits import call_server
 
 PRIVATE = "Private words from a payer"
 TIMEOUT = Problem("HTTP error (ReadTimeout) calling Buxfer /apix/transaction")
+
+
+ENTRY = ("buxfer-mcp", "web-session")
 
 
 def run(coro):
@@ -29,7 +34,7 @@ def buxfer(monkeypatch):
         text = body if isinstance(body, str) else json.dumps(body)
         transport = httpx.MockTransport(lambda r: httpx.Response(status, text=text, headers={"content-type": content_type}))
         real = httpx.AsyncClient
-        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(**{"transport": transport, **kw}))
         monkeypatch.setattr(credentials, "get_session", lambda: "s=1")
     return answer
 
@@ -44,7 +49,9 @@ def test_buxfers_own_error_is_a_refusal(buxfer, status):
 
 
 @pytest.mark.parametrize("status, body, kind", [
-    (502, "<html>Bad gateway</html>", "text/html"), (500, {"error": {"message": "Oops"}}, "application/json")])
+    (502, "<html>Bad gateway</html>", "text/html"), (500, {"error": {"message": "Oops"}}, "application/json"),
+    (500, {"error": {"message": "Could not start session store"}}, "application/json"), (500, {"error": "login"}, "application/json"),
+    (500, [], "application/json")])
 def test_a_server_problem_is_no_refusal_and_no_expired_session(buxfer, status, body, kind):
     buxfer(status, body, kind)
     with pytest.raises(apix.BuxferError, match=f"HTTP {status}") as e:
@@ -110,7 +117,80 @@ def test_sign_in_opens_the_window_only_when_the_session_was_refused(error, opens
     assert login.called is opens and text.startswith("✅ Signed in" if opens else "❌ Couldn't check the Buxfer session")
 
 
+LOGIN_DOWN = {"status": "ERROR", "mesg": "login service down"}
+
+
+@pytest.mark.parametrize("read", [
+    lambda: apix.fetch_total({}), lambda: apix.get_form("/tag/add"), lambda: apix.fetch_repeat_dates("7", 0),
+    lambda: apix.fetch_budget_entries("3"), lambda: apix.fetch_sync_progress(), lambda: apix.fetch_membership()])
+def test_a_server_problem_that_names_the_login_is_no_expired_session(buxfer, read):
+    buxfer(500, LOGIN_DOWN)
+    with pytest.raises(apix.BuxferError, match="HTTP 500") as e:
+        run(read())
+    assert e.value.says == "login service down"
+
+
+def test_a_sent_write_stays_unsure_after_a_server_problem(buxfer, write_checked):
+    for body in (LOGIN_DOWN, "<html>Bad gateway</html>"):
+        buxfer(500, body)
+        with pytest.raises(apix.UnsureError):
+            run(apix.post_form("/w/tag/add", "tok", {}))
+
+
+def test_a_form_by_post_recognises_an_expired_session(buxfer, write_checked):
+    buxfer(200, {"status": "ERROR", "mesg": "Please log in to continue"})
+    with pytest.raises(apix.SessionError):
+        run(apix.post_for_form("/w/transaction/bulk/action", "tok", {}))
+
+
+def test_an_invoice_during_a_server_problem_blames_neither_id_nor_session(buxfer):
+    buxfer(502, "<html>Bad gateway</html>", "text/html")
+    with pytest.raises(apix.BuxferError, match="server had a problem") as e:
+        run(apix.fetch_invoice("1"))
+    assert "id may be wrong" not in str(e.value)
+
+
+@pytest.mark.parametrize("bad", ["s=1\n", "s=\u201c1\u201d", " s=1", "s=\x001", "s=\u00e9"])
+def test_a_session_that_cannot_be_sent_opens_the_window(monkeypatch, bad):
+    login = AsyncMock(return_value=(True, "Signed in"))
+    for keyring, env in ((FakeKeyring({ENTRY: bad}), ""), (FakeKeyring(), bad)):
+        monkeypatch.setattr(credentials, "keyring", keyring)
+        monkeypatch.setattr(credentials, "get_token", lambda: "")
+        monkeypatch.setattr(tools.sign_in, "run_login_script", login)
+        login.reset_mock()
+        monkeypatch.setattr(credentials, "_env_get", lambda name: env)
+        assert credentials.get_session() == "" and run(tools.sign_in.sign_in()).startswith("✅ Signed in") and login.called
+
+
+def test_a_good_session_in_the_config_is_used_when_the_saved_one_cannot_be_sent(monkeypatch):
+    monkeypatch.setattr(credentials, "keyring", FakeKeyring({ENTRY: "s=1\n"}))
+    monkeypatch.setenv("BUXFER_SESSION_COOKIE", "a=1; b=2")
+    assert credentials.get_session() == "a=1; b=2" and credentials.session_source() == "config"
+
+
+@pytest.mark.parametrize("stored, advice", [({ENTRY: "s=1"}, "clear=true"), ({}, "remove BUXFER_SESSION_COOKIE")])
+def test_the_advice_fits_where_the_session_is(monkeypatch, stored, advice):
+    monkeypatch.setattr(credentials, "keyring", FakeKeyring(stored))
+    if not stored:
+        monkeypatch.setenv("BUXFER_SESSION_COOKIE", "s=1")
+    with patch.object(apix, "session_user", AsyncMock(side_effect=TIMEOUT)):
+        text = run(tools.sign_in.sign_in())
+    assert advice in text and ("clear=true" in text) is bool(stored)
+
+
 # === the log ===
+
+def test_a_protocol_error_goes_to_the_app_as_it_is():
+    async def fail():
+        raise MCPError(-32602, "asked for something else")
+    tool("test_only", "Test only", READ_ONLY)(fail)
+    try:
+        with pytest.raises(MCPError):
+            run(server.mcp.call_tool("test_only", {}))
+    finally:
+        server.mcp.remove_tool("test_only")
+        ARGUMENTS.pop("test_only")
+
 
 def raise_foreign(*a, **k):
     raise ValueError(PRIVATE)
@@ -207,7 +287,7 @@ def test_known_and_unrelated_names_are_fine(monkeypatch):
 
 
 @pytest.mark.parametrize("name", write_policy.LIMITS)
-@pytest.mark.parametrize("value", ["Savings, all", "*, Savings", "Savings,ALL,"])
+@pytest.mark.parametrize("value", ["Savings, all", "*, Savings", "Savings,ALL,", "Savings, **"])
 def test_all_beside_other_entries_stops_every_tool(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
     text, is_error = call_server("list_accounts", {})
@@ -215,7 +295,7 @@ def test_all_beside_other_entries_stops_every_tool(monkeypatch, name, value):
     assert write_policy._entries(name) is not None
 
 
-@pytest.mark.parametrize("value", ["all", " * ", "all, *", "Savings *, 12"])
+@pytest.mark.parametrize("value", ["all", " * ", "all, *", "**", "Savings *, 12"])
 def test_all_by_itself_and_patterns_are_fine(monkeypatch, value):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", value)
     assert write_policy.settings_problem() == ""
@@ -223,8 +303,6 @@ def test_all_by_itself_and_patterns_are_fine(monkeypatch, value):
 
 
 # === signing out ===
-
-ENTRY = ("buxfer-mcp", "web-session")
 
 
 class Stuck(FakeKeyring):
