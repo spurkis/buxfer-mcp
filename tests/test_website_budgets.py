@@ -1065,6 +1065,13 @@ def test_a_budget_on_an_archived_account(monkeypatch):
             path == "/budget/edit") else body
         text, is_error = s.remove()
         assert is_error and "can't be told" in text and not s.posts, text
+    # an account that is listed but not selected, and a blank without any choices
+    for account, chosen, cut in (("11", 'selected ', None), ("0", None, "realOption")):
+        s = Site(entry(month(0), account=account))
+        s.change_page = lambda path, body, chosen=chosen, cut=cut: {**body, "html": body["html"].replace(
+            chosen or cut, "")} if path == "/budget/edit" and "tagId" in body["html"] else body
+        text, is_error = s.remove()
+        assert is_error and "can't be told" in text and not s.posts, text
 
 
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):
