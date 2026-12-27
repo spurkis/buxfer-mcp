@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("hypothesis", reason="pip install -r requirements-dev.txt")
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
-from buxfer_mcp import apix, exports, formatting, safe_html, transfers
+from buxfer_mcp import apix, exports, formatting, forms, pages, safe_html, transfers
 
 MORE = int(os.environ.get("FUZZ_EXAMPLES") or 0)
 fuzz = settings(max_examples=MORE or 100, derandomize=not MORE, database=None, deadline=2000,
@@ -127,21 +127,21 @@ def test_raw_json_is_whole_and_shows_what_is_hidden(data):
 @fuzz
 @given(html)
 def test_no_page_crashes_a_reader_that_never_refuses(page):
-    action, fields = apix.parse_form(page)
+    action, fields = forms.parse_form(page)
     assert action is None or isinstance(action, str)
-    boxes, ticked = apix.parse_boxes(page)
+    boxes, ticked = forms.parse_boxes(page)
     assert ticked <= set(boxes)
-    apix.parse_form_options(page)
-    apix.parse_choices(page)
-    apix.is_fixed(page, "accountId")
-    message = apix.status_message(page)
-    assert len(message) <= apix.STATUS_MAX and "\n" not in message
+    forms.parse_form_options(page)
+    forms.parse_choices(page)
+    forms.is_fixed(page, "accountId")
+    message = pages.upload.status_message(page)
+    assert len(message) <= pages.upload.STATUS_MAX and "\n" not in message
 
 
 @fuzz
 @given(page_text)
 def test_a_status_message_is_the_text_or_nothing(note):
-    message = apix.status_message(f'<p>Other</p><div class="UIPageStatus success"><b>{escape(note)}</b></div><p>Other</p>')
+    message = pages.upload.status_message(f'<p>Other</p><div class="UIPageStatus success"><b>{escape(note)}</b></div><p>Other</p>')
     assert message in ("", " ".join(note.split()))
     assert "://" not in message and "authtoken" not in message.lower()
 
@@ -153,8 +153,8 @@ def test_a_page_is_read_or_refused_in_our_own_words(page):
     """As the tools do it, with Buxfer's answer faked: any exception that isn't ours fails."""
     bodies = [{"status": "OK", "html": page}, {"status": "ERROR", "mesg": page}]
     for body in bodies:
-        for read in (lambda: apix.fetch_membership(), lambda: apix.fetch_sync_accounts(3), lambda: apix.fetch_repeat_dates("1", 0),
-                     lambda: apix.fetch_budget_entries("1")):
+        for read in (lambda: pages.membership.fetch_membership(), lambda: pages.sync.fetch_sync_accounts(3), lambda: pages.repeats.fetch_repeat_dates("1", 0),
+                     lambda: pages.budgets.fetch_budget_entries("1")):
             answered(read, body)
 
 
@@ -163,7 +163,7 @@ def answered(read, body):
     async def fake(*args, **kwargs):
         return body
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(apix, "_site_request", fake)
+        patch.setattr(apix, "site_request", fake)
         try:
             read().send(None)
         except StopIteration as done:  # a coroutine that never waits ends at once
@@ -183,10 +183,10 @@ def test_text_stays_in_its_form_field(action, hidden, note, options):
     page = (f'<div>{escape(note)}</div><form action="{escape(action)}">{fields}<textarea name="0">{escape(note)}</textarea>'
             f'<select name="1">{choices}</select><p title="{escape(note)}">{escape(note)}</p></form>'
             f'<form action="/other"><input name="2" value="x"></form>')
-    found, read = apix.parse_form(page)
+    found, read = forms.parse_form(page)
     assert found == action
     assert {k: v for k, v in read.items() if k != "1"} == {**hidden, "0": note}
-    assert [v for v, _ in apix.parse_form_options(page).get("1", [])] == [v for v, _ in options]
+    assert [v for v, _ in forms.parse_form_options(page).get("1", [])] == [v for v, _ in options]
 
 
 ENTRY = "id=1&amp;eventId={0}&amp;eventDate={1}"
@@ -204,9 +204,9 @@ def test_a_budget_list_is_read_whole_or_refused(rows):
         f'<td><a href="/budget/edit?id=1&amp;eventId={i}&amp;eventDate={escape(start)}">Edit</a>'
         f'<a href="/budget/delete?budgetId=1&amp;eventId={i}&amp;eventDate={escape(start)}">Delete</a></td></tr>'
         for i, (amount, every, start, until) in enumerate(rows, 1))
-    heading = "".join(f"<th>{c}</th>" for c in apix.BUDGET_COLUMNS)
+    heading = "".join(f"<th>{c}</th>" for c in pages.budgets.BUDGET_COLUMNS)
     try:
-        entries = apix.parse_budget_list(f'<table class="UIItemList"><tr>{heading}</tr>{cells}</table>')
+        entries = pages.budgets.parse_budget_list(f'<table class="UIItemList"><tr>{heading}</tr>{cells}</table>')
     except apix.BuxferError:
         return
     assert len(entries) == len(rows)
@@ -296,15 +296,15 @@ def test_an_export_never_passes_with_a_date_or_account_not_asked_for(rows):
         assert passed == fits
 
 
-counts = st.dictionaries(st.sampled_from([*apix._SYNC_COUNTS, "syncEventIds"]), st.integers(-1, 4) | json_values, max_size=2)
-progress = counts.map(lambda odd: {**dict.fromkeys(apix._SYNC_COUNTS, 1), "syncEventIds": ["1"], **odd})  # mostly as it should be
+counts = st.dictionaries(st.sampled_from([*pages.sync._SYNC_COUNTS, "syncEventIds"]), st.integers(-1, 4) | json_values, max_size=2)
+progress = counts.map(lambda odd: {**dict.fromkeys(pages.sync._SYNC_COUNTS, 1), "syncEventIds": ["1"], **odd})  # mostly as it should be
 
 
 @fuzz
 @given(progress | json_values)
 def test_sync_progress_is_read_or_refused(found):
     try:
-        read = apix._sync_progress({"progress": found})
+        read = pages.sync._sync_progress({"progress": found})
     except formatting.Problem:
         return
     assert read.status in range(4) and min(read[:-1]) >= 0

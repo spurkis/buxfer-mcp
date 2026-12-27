@@ -14,7 +14,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import apix, credentials, formatting, public_api, server, tools, write_policy, writes
+from buxfer_mcp import apix, credentials, formatting, pages, public_api, server, tools, write_policy, writes
 from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
 from test_hardening import call
@@ -448,7 +448,7 @@ def upload_not_confirmed(x):
     async def go():
         try:
             write_policy.check_on()
-            await apix.upload_file("s.ofx", b"x")
+            await pages.upload.upload_file("s.ofx", b"x")
         except apix.BuxferError as e:
             return formatting.failure(e)
     return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
@@ -666,9 +666,9 @@ def sync_not_continued(x):
 
 def membership(x):
     fields = {"plan": x, "renews on": x, "payment method": x}
-    payment = {**{c: x for c in apix.PAYMENT_COLUMNS}, "invoice": x}
+    payment = {**{c: x for c in pages.membership.PAYMENT_COLUMNS}, "invoice": x}
     return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
-                         patch.object(apix, "fetch_membership", AsyncMock(return_value=(fields, [payment])))],
+                         patch.object(pages.membership, "fetch_membership", AsyncMock(return_value=(fields, [payment])))],
                         tools.membership.list_membership_payments)
 
 

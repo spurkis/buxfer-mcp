@@ -39,24 +39,29 @@ async def read_transaction(tid, undone):
         text, rows = explain(e)
         raise Problem(f"{undone}, because transaction {tid} couldn't be read: {text}", rows) from None
 
-async def check_deletable(ids):
-    """The transactions, read and checked, or why none can be deleted."""
-    write_policy.check_delete()
+async def check_whole(ids, done, missing, after=""):
+    """The transactions, read and checked, or why none can be deleted or changed: any that's missing, deleted or in a
+    split stops the call. done: 'deleted'. missing: what to say about one that isn't found. after: words after each problem."""
     found, problems = [], []
     for tid in ids:
-        t = await read_transaction(tid, "Nothing was deleted")
+        t = await read_transaction(tid, f"Nothing was {done}")
         if t is None:
-            problems.append(f"{tid}: not found (or the top of a split, which this server can't delete yet)")
+            problems.append(f"{tid}: {missing}{after}")
             continue
         locked = await writes.why_locked(t)
         if locked:
-            problems.append(f"{tid}: {locked}")
+            problems.append(f"{tid}: {locked}{after}")
         else:
             found.append(t)
     if problems:
-        return "❌ Nothing was deleted:\n" + "\n".join(f"• {p}" for p in problems)
+        return f"❌ Nothing was {done}:\n" + "\n".join(f"• {p}" for p in problems)
     await check_transactions(found)
     return found
+
+async def check_deletable(ids):
+    """The transactions, read and checked, or why none can be deleted."""
+    write_policy.check_delete()
+    return await check_whole(ids, "deleted", "not found (or the top of a split, which this server can't delete yet)")
 
 async def website_delete_transactions(ids, ctx):
     found, note, stop = await writes.confirmed(ctx, lambda: check_deletable(ids), delete_line, bulk_question("Delete"),
@@ -108,21 +113,6 @@ async def delete_transactions(
 
 BULK_FIELDS = ("description", "amount", "date", "memo", "url", "status", "tagsToAdd", "tagsToRemove",
                "bulkSelectedTids", "actionName", "hasProvidedEditInputs")
-
-async def check_writable(ids):
-    """Read every transaction first: (found, problems). Split and deleted transactions can't be bulk-edited or deleted."""
-    found, problems = [], []
-    for tid in ids:
-        t = await read_transaction(tid, "Nothing was changed")
-        if t is None:
-            problems.append(f"{tid}: not found (or the top of a split)")
-            continue
-        locked = await writes.why_locked(t)
-        if locked:
-            problems.append(f"{tid}: {locked}")
-        else:
-            found.append(t)
-    return found, problems
 
 def tag_set(t):
     return {x.lower() for x in t.get("tagNames") or []}
@@ -207,10 +197,9 @@ async def website_bulk_edit(ids, a, ctx):
         remove = await check_tags(a["tags_to_remove"]) if a["tags_to_remove"] else ""
         if tag_names(add) & tag_names(remove):
             return "❌ Error: a tag can't be both added and removed"
-        found, problems = await check_writable(ids)
-        if problems:
-            return "❌ Nothing was changed:\n" + "\n".join(f"• {p}: this server can't bulk-edit it" for p in problems)
-        await check_transactions(found)
+        found = await check_whole(ids, "changed", "not found (or the top of a split)", ": this server can't bulk-edit it")
+        if isinstance(found, str):
+            return found
         write_policy.check_transaction_tags([((), add.split(",")), (remove.split(","), ())])
         if wanted.get("status") == "reconciled":
             write_policy.check_reconcile([t.get("status") for t in found])

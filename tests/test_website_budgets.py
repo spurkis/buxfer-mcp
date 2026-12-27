@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, tools
+from buxfer_mcp import apix, credentials, pages, tools
 
 from test_hardening import call, log  # noqa: F401 (log is a fixture)
 
@@ -80,7 +80,7 @@ class Site:
     def ok(html):
         return {"status": "OK", "mesg": "", "authToken": "tok", "html": html}
 
-    ERROR = {"status": "ERROR", "mesg": apix.NO_BUDGET, "html": "<div>Error</div>"}
+    ERROR = {"status": "ERROR", "mesg": pages.budgets.NO_BUDGET, "html": "<div>Error</div>"}
 
     def details_list(self, tag_id):
         entries = self.budgets.get(tag_id)
@@ -485,7 +485,7 @@ def test_an_entry_that_ends_the_day_before_a_deleted_period():
     ("blue moon", "2026-12-01", "2027-01-31", "2027-01-31")])
 def test_the_last_period_is_given_by_its_first_day(every, start, until, last):
     day = datetime.date.fromisoformat
-    got, = apix.parse_budget_list(Site(entry(day(start), day(until), every=every)).details_list("1")["html"])
+    got, = pages.budgets.parse_budget_list(Site(entry(day(start), day(until), every=every)).details_list("1")["html"])
     assert got["last"] == day(last)
 
 
@@ -970,9 +970,9 @@ def test_a_change_that_reads_back_otherwise():
                                                      ("month", 1, 3, "2025-03-01"), ("month", 3, 1, "2025-03-01"), ("year", 1, 2, "2026-12-01")])
 def test_periods(unit, size, n, expected):
     e = {"start": datetime.date(2024, 12, 1), "unit": unit, "size": size}
-    day = apix.add_periods(e, n)
-    assert str(day) == expected and apix.period_at(e, day)[0] == day
-    assert apix.period_at(e, day - datetime.timedelta(days=1))[1] == day
+    day = pages.budgets.add_periods(e, n)
+    assert str(day) == expected and pages.budgets.period_at(e, day)[0] == day
+    assert pages.budgets.period_at(e, day - datetime.timedelta(days=1))[1] == day
 
 
 # === limits ===

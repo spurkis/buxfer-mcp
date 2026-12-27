@@ -11,7 +11,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, exports, files, pacing
+from buxfer_mcp import credentials, exports, files, pacing, pages
 from buxfer_mcp.formatting import Problem
 from buxfer_mcp.tools import download
 
@@ -336,7 +336,7 @@ def test_an_error_page_for_the_file(folder, status):
 @pytest.mark.parametrize("encode", [False, True])
 def test_too_large_a_file_is_given_up_on(folder, encode, monkeypatch):
     """Check 6: counted once decompressed too."""
-    monkeypatch.setattr(apix, "EXPORT_MAX", 1024 * 1024)
+    monkeypatch.setattr(pages.export, "EXPORT_MAX", 1024 * 1024)
     data = (HEAD + row() * 30000).encode()
     headers = {"content-encoding": "gzip"} if encode else {}
     data = gzip.compress(data) if encode else data

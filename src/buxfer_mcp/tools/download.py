@@ -1,7 +1,7 @@
 """Transactions as a file: download_transactions."""
 import datetime
 
-from .. import apix, audit, exports, files, inputs
+from .. import apix, audit, exports, files, inputs, pages
 from ..app import SAVES_FILE, logger, tool
 from ..formatting import Problem, answer, failure, name_of, place, quote
 from ..website import find_by_name, with_source
@@ -92,7 +92,7 @@ async def download_transactions(
             raise Problem("A QIF file doesn't say which account a transaction is in: give one account, or use csv or "
                           "ofx. No file was saved")
         ids = [str(a["id"]) for a in accounts]
-        data = await apix.export_transactions(ids, start, end, format)
+        data = await pages.export.export_transactions(ids, start, end, format)
         keys = names(accounts) if format == "csv" else set(ids)
         found = exports.CHECKS[format](data, start, end, None if every else keys)
         future = ("ℹ️ Buxfer leaves transactions dated after today out of the file."

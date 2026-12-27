@@ -2,7 +2,7 @@
 import datetime
 import re
 
-from .. import apix, audit, inputs, listing, write_policy, writes
+from .. import apix, audit, forms, inputs, listing, pages, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, place, quote, word
 from ..inputs import joined, number_text
@@ -243,14 +243,14 @@ def new_dates(start_date, stop_date):
     return start.isoformat(), stop.isoformat()
 
 def check_options(html, chosen):
-    options = apix.parse_form_options(html)
+    options = forms.parse_form_options(html)
     for field, value in chosen.items():
         if options.get(field) and value not in [v for v, _ in options[field]]:
             raise apix.BuxferError(f"Buxfer's form no longer has our choice for {field}; nothing was changed")
 
 def fill_form(fields, html, wanted, accounts):
     """The add form's fields to post. BuxferError when the form isn't the one we know."""
-    boxes, _ = apix.parse_boxes(html)
+    boxes, _ = forms.parse_boxes(html)
     missing = [f for f in FORM_FIELDS if f not in fields] + [b for b in (AUTO_ADD, ALERT) if b not in boxes]
     if missing:
         raise apix.BuxferError(f"Buxfer's form is missing {', '.join(missing)}; nothing was changed")
@@ -276,7 +276,7 @@ async def read_boxes(r):
         raise Problem("its next date couldn't be read.")
     _, _, fields, html = await apix.get_form_page(
         "/reminder/edit", {"id": r.get("id"), "eventDate": date.isoformat(), "editMode": MODES["this_and_future"]})
-    boxes, ticked = apix.parse_boxes(html)
+    boxes, ticked = forms.parse_boxes(html)
     if str(fields.get("reminderId")) != str(r.get("id")) or AUTO_ADD not in boxes or ALERT not in boxes:
         raise Problem("Buxfer's edit form for it wasn't as expected.")
     return {"auto_add": "yes" if AUTO_ADD in ticked else "no", "email_alert": "yes" if ALERT in ticked else "no"}
@@ -372,23 +372,31 @@ def months_to(date):
     today = datetime.date.today()
     return (date.year - today.year) * 12 + date.month - today.month
 
-async def calendar_dates(repeat_id, following, last):
-    """{date: its link's eventDate} of a repeat, from the month of its next date (following) to the month `last` months
-    from this one. Dates before the next one, which this month's page also shows, are left out."""
-    found = {}
-    for offset in range(max(0, months_to(following)), min(MONTHS_AHEAD, last) + 1):
-        found.update(await apix.fetch_repeat_dates(repeat_id, offset))
-    return {d: raw for d, raw in found.items() if d >= following}
+class Calendar:
+    """One repeat's dates from its next one on, read a month at a time and only as far as needed. Months count from
+    this one."""
 
-async def calendar_past(repeat_id, following, date):
-    """As calendar_dates, up to the first month that shows a date after this one: (the dates, that month)."""
-    found, offset = {}, max(0, months_to(following))
-    while offset <= MONTHS_AHEAD:
-        found.update(await apix.fetch_repeat_dates(repeat_id, offset))
-        if any(d > date for d in found):
-            break
-        offset += 1
-    return {d: raw for d, raw in found.items() if d >= following}, min(offset, MONTHS_AHEAD)
+    def __init__(self, repeat_id, following):
+        self.id, self.following = repeat_id, following
+        self.dates = {}  # date: its link's eventDate
+        self.month = max(0, months_to(following))  # the next one to read
+
+    async def read(self, month):
+        while self.month <= min(month, MONTHS_AHEAD):
+            found = await pages.repeats.fetch_repeat_dates(self.id, self.month)
+            self.dates.update({d: raw for d, raw in found.items() if d >= self.following})  # this month's page has past ones too
+            self.month += 1
+
+    @property
+    def last(self):
+        """The last month read."""
+        return min(self.month - 1, MONTHS_AHEAD)
+
+    async def after(self, date):
+        """The first date after this one, or None when there's none as far ahead as is read."""
+        while not any(d > date for d in self.dates) and self.month <= MONTHS_AHEAD:
+            await self.read(self.month)
+        return min((d for d in self.dates if d > date), default=None)
 
 def next_date(r, date):
     """A repeat's next date, after checking that the date asked for (None: that one) isn't before it or too far ahead."""
@@ -417,23 +425,23 @@ async def find_date(r, date, apply_to):
     """(the date a delete is for, the repeat's next date, the calendar's dates up to it, or None when there are none to
     compare with, the last month read). Buxfer opens its form for any date, on the schedule or not, so the date is
     checked here."""
-    repeat_id, following = r.get("id"), next_date(r, date)
+    following = next_date(r, date)
+    calendar = Calendar(r.get("id"), following)
     if not date or date == following:
         if apply_to == "this_and_future":
             return following, following, None, 0  # nothing should be left to compare
         try:
-            dates, last = await calendar_past(repeat_id, following, following)
+            await calendar.after(following)
         except ValueError as e:  # the list has vouched for the date; the answer says what wasn't checked
             logger.warning(f"Couldn't read the calendar before a skip: {place(e)}")
-            dates, last = {}, 0
-        return following, following, dates if following in dates else None, last
+            return following, following, None, 0
+        return following, following, calendar.dates if following in calendar.dates else None, calendar.last
     if apply_to == "one_date":
-        dates, last = await calendar_past(repeat_id, following, date)
+        await calendar.after(date)
     else:
-        last = months_to(date)
-        dates = await calendar_dates(repeat_id, following, last)
-    check_shown(date, dates, following)
-    return date, following, dates, last
+        await calendar.read(months_to(date))
+    check_shown(date, calendar.dates, following)
+    return date, following, calendar.dates, calendar.last
 
 async def check_part_limits(r, date):
     """Check the limits for the part of a repeat that has this date. The list shows only the current part, and another
@@ -458,7 +466,7 @@ async def post_delete(r, date, raw, apply_to, look):
     # On a part's only date Buxfer gives no choice, just a hidden "event": that date is all there is to delete. The next
     # part may follow without a gap, when this date was changed by itself.
     # A form that has a choice, but not ours, has changed: "event" would then skip a single date
-    only_date = fields.get("editMode") == "event" and apix.is_fixed(html, "editMode")
+    only_date = fields.get("editMode") == "event" and forms.is_fixed(html, "editMode")
     mode = "event" if only_date else MODES[apply_to]
     if "editMode" not in fields or f'value="{mode}"' not in html:
         raise apix.BuxferError("Buxfer's delete form doesn't have the choice of dates we expect; nothing was changed")
@@ -472,16 +480,13 @@ async def read_left(repeat_id, date, following, last, apply_to):
     now = by_id(after).get(repeat_id)
     if not now:
         return after, None, set()
+    calendar = Calendar(repeat_id, following)
     if apply_to == "one_date":
-        return after, now, set(await calendar_dates(repeat_id, following, last))
-    left = set()
-    if first_left(now, left, date):
-        return after, now, left
-    for offset in range(max(0, months_to(following)), MONTHS_AHEAD + 1):
-        left |= {d for d in await apix.fetch_repeat_dates(repeat_id, offset) if d >= following}
-        if first_left(now, left, date):
-            break
-    return after, now, left
+        await calendar.read(last)
+    else:
+        while not first_left(now, calendar.dates, date) and calendar.month <= MONTHS_AHEAD:
+            await calendar.read(calendar.month)
+    return after, now, set(calendar.dates)
 
 def first_left(now, left, date):
     """The first date from this one on that Buxfer still has, or None."""
@@ -644,24 +649,6 @@ def check_change(repeat_id, apply_to, date, a):
     if a["start_date"]:
         check_not_past(apix.parse_day(a["start_date"]))
 
-class Calendar:
-    """One repeat's dates from its next one on, read a month at a time and only as far as needed."""
-
-    def __init__(self, repeat_id, following):
-        self.id, self.following, self.dates = repeat_id, following, set()
-        self.month = max(0, months_to(following))  # the next one to read
-
-    async def read(self, month):
-        while self.month <= min(month, MONTHS_AHEAD):
-            self.dates |= {d for d in await apix.fetch_repeat_dates(self.id, self.month) if d >= self.following}
-            self.month += 1
-
-    async def after(self, date):
-        """The first date after this one, or None when there's none as far ahead as is read."""
-        while not any(d > date for d in self.dates) and self.month <= MONTHS_AHEAD:
-            await self.read(self.month)
-        return min((d for d in self.dates if d > date), default=None)
-
 class Form:
     """Buxfer's edit form for one date of a repeat. alone: the date is a part of its own (changed by itself before, or
     the only one left). Buxfer then has only its "whole schedule" form for it, which this server never sends."""
@@ -669,7 +656,7 @@ class Form:
     def __init__(self, r, date, mode, page):
         self.date, self.mode = date, mode
         self.token, self.action, fields, html = page
-        boxes, self.ticked = apix.parse_boxes(html)
+        boxes, self.ticked = forms.parse_boxes(html)
         self.alone = fields.get("editMode") == "schedule_event" and fields.get("periodUnit") == "never"
         needed = [*OWN_FIELDS, "startDate", "stopDate", "amount", "periodUnit"]
         if mode == MODES["this_and_future"] and not self.alone:
@@ -1069,7 +1056,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
     kept = {d for d in calendar.dates if months_to(d) <= last}
     reschedule = not one_date and any(first.wanted.get(k) != first.before.get(k) for k in ("period", "every", "stop_date"))
     if one_date or (day_ == date and not reschedule):
-        right = seen.dates == (kept - {date}) | {day_}
+        right = set(seen.dates) == (kept - {date}) | {day_}
     else:
         left = {d for d in seen.dates if d < day_ or d == date != day_ and (date - day_).days < 28
                 and first.wanted.get("period") in ("month", "year")}  # the old date must be gone
@@ -1078,7 +1065,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
         if stop:
             for month in {months_to(stop), months_to(stop) + 1}:
                 if 0 <= month <= MONTHS_AHEAD:
-                    ends |= set(await apix.fetch_repeat_dates(repeat_id, month))
+                    ends |= set(await pages.repeats.fetch_repeat_dates(repeat_id, month))
         right = day_ in seen.dates and left == {d for d in kept if d < date} and not (stop and any(d > stop for d in ends))
     if not right:
         wrong.append("its dates in Buxfer's calendar aren't as expected")
@@ -1094,7 +1081,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
     # A part that this server didn't notice would still be as it was: look at a date far ahead
     end = sent[-1]
     if not one_date and not plan.rest and not end.fields["stopDate"]:
-        far = max(await apix.fetch_repeat_dates(repeat_id, MONTHS_AHEAD), default=None)
+        far = max(await pages.repeats.fetch_repeat_dates(repeat_id, MONTHS_AHEAD), default=None)
         if far and far > end.day and far not in plan.stuck:
             form = await read_form(old, far, apply_to)
             if not form.alone and differences(end.wanted, form.values()):

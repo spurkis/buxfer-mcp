@@ -52,7 +52,7 @@ def test_an_error_names_the_path_without_its_query():
 
 def test_a_page_is_only_asked_from_buxfer():
     for path in NOT_BUXFER:
-        error, sent = run(apix._site_request("GET", path))
+        error, sent = run(apix.site_request("GET", path))
         assert isinstance(error, apix.BuxferError) and sent == []
 
 

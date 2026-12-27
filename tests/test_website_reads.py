@@ -328,13 +328,13 @@ def test_count_needs_the_website():
     ('<div>No transactions</div>', 0),
 ])
 def test_fetch_total_reads_the_pager(html, want):
-    with patch.object(apix, "_site_request", AsyncMock(return_value={"status": "OK", "html": html})) as req:
+    with patch.object(apix, "site_request", AsyncMock(return_value={"status": "OK", "html": html})) as req:
         assert run(apix.fetch_total({"status": "cleared"})) == want
     assert req.call_args.args[:2] == ("GET", "/a/transactions")
     assert req.call_args.args[2] == {"status": "cleared", "enableForecast": "false"}
 
 
 def test_fetch_total_fails_closed_without_a_pager():
-    with patch.object(apix, "_site_request", AsyncMock(return_value={"status": "OK", "html": '<tr class="transactionRow">'})):
+    with patch.object(apix, "site_request", AsyncMock(return_value={"status": "OK", "html": '<tr class="transactionRow">'})):
         with pytest.raises(apix.BuxferError, match="no total"):
             run(apix.fetch_total({}))

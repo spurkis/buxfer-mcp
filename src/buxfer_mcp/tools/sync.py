@@ -4,7 +4,7 @@ import math
 import re
 import time
 
-from .. import apix, audit, pacing, write_policy, writes
+from .. import apix, audit, pacing, pages, write_policy, writes
 from ..app import READ_ONLY, WRITE, tool
 from ..formatting import Problem, answer, explain, failure, ident, quote
 from ..website import signed_in
@@ -32,7 +32,7 @@ def counts(p):
 def is_new(p, before):
     """Whether the progress shows for certain a sync that wasn't there before: running, or over with new event ids. One
     that is over may have no ids (seen live), and then it looks like the one before it."""
-    return p.status == apix.SYNC_RUNNING or (p.status != apix.SYNC_INACTIVE and bool(p.events - before))
+    return p.status == pages.sync.SYNC_RUNNING or (p.status != pages.sync.SYNC_INACTIVE and bool(p.events - before))
 
 
 # --- sync_accounts ---
@@ -100,7 +100,7 @@ async def look(before):
     for wait in WAITS:
         await asyncio.sleep(wait)
         try:
-            p, error = await apix.fetch_sync_progress(), None
+            p, error = await pages.sync.fetch_sync_progress(), None
         except (apix.SessionError, pacing.BusyError) as e:
             return p, False, e
         except Exception as e:
@@ -115,12 +115,12 @@ async def start():
     global _unresolved
     accounts = syncable(await apix.fetch_items("accounts"))
     check_limits(accounts)
-    p = await apix.fetch_sync_progress()
+    p = await pages.sync.fetch_sync_progress()
     check_unresolved(p)
-    if p.status == apix.SYNC_RUNNING:
+    if p.status == pages.sync.SYNC_RUNNING:
         return answer(f"ℹ️ A sync is running already, so nothing was started: {counts(p)}", (), LATER, STALLED)
     check_total(p, accounts)
-    token = await apix.sync_token()
+    token = await pages.sync.sync_token()
 
     # From here on, whatever way the call ends (cancelled too), the start counts as unresolved until it's shown to be
     # refused, unsent or running
@@ -129,9 +129,9 @@ async def start():
     audit.write(accounts=len(accounts))
     trouble, rows, first, begun, replied = "", [], None, False, True
     try:
-        first = await apix.start_sync(token)
+        first = await pages.sync.start_sync(token)
         # None was running just before, so this is the new one
-        begun = bool(first) and first.status == apix.SYNC_RUNNING
+        begun = bool(first) and first.status == pages.sync.SYNC_RUNNING
     except apix.UnsureError as e:
         trouble, rows = explain(e)
     except (apix.BuxferError, pacing.BusyError):  # refused, or never sent
@@ -139,7 +139,7 @@ async def start():
         raise
     if not trouble:
         try:
-            replied = await apix.continue_sync(token)
+            replied = await pages.sync.continue_sync(token)
         except Exception as e:  # the start was accepted, so this is never a plain failure
             text, rows = explain(e)
             trouble = f"Buxfer accepted the start, but its second step (continue) didn't go through clearly: {text}"
@@ -148,16 +148,16 @@ async def start():
     certain = shows  # whether p is about the new sync
     if shows:
         _unresolved = None
-    elif begun and not error and p.status in (apix.SYNC_COMPLETED, apix.SYNC_CANCELLED):
+    elif begun and not error and p.status in (pages.sync.SYNC_COMPLETED, pages.sync.SYNC_CANCELLED):
         shows = True  # begun by Buxfer's own reply, and none runs now. The block stays, in case the progress is late
     notes = []
     total = max(p.total if shows else 0, first.total if begun else 0)
     if not write_policy.all_accounts_allowed() and total > len(accounts):
         notes.append(f"⚠️ Buxfer counts {total} accounts in this sync, but only {len(accounts)} were checked against "
                      "BUXFER_WRITE_ACCOUNTS: one outside the limit may be included. Tell the person.")
-    running = shows and p.status == apix.SYNC_RUNNING
+    running = shows and p.status == pages.sync.SYNC_RUNNING
     if shows and not running:
-        end = "cancelled" if p.status == apix.SYNC_CANCELLED else "completed"
+        end = "cancelled" if p.status == pages.sync.SYNC_CANCELLED else "completed"
         over = (f"Buxfer shows a new sync that was {end}: {counts(p)}" if certain else
                 f"Buxfer shows none running now. The last result it shows may still be from the sync before this one: "
                 f"{end}, {counts(p)}")
@@ -206,7 +206,7 @@ def last_day(account):
 async def problem_rows(sync_status, expected, what, days):
     """(rows for the accounts with this result, a note when the list can't be relied on)."""
     try:
-        found = await apix.fetch_sync_accounts(sync_status)
+        found = await pages.sync.fetch_sync_accounts(sync_status)
     except ValueError as e:
         text, rows = explain(e)
         return rows, f"⚠️ The list of accounts {what} couldn't be read, so some may be missing here: {text}"
@@ -217,19 +217,19 @@ async def problem_rows(sync_status, expected, what, days):
     return rows, note
 
 
-HEADS = {apix.SYNC_INACTIVE: "ℹ️ No sync is running", apix.SYNC_RUNNING: "🔄 **A sync is running**",
-         apix.SYNC_COMPLETED: "ℹ️ No sync is running. The last one completed",
-         apix.SYNC_CANCELLED: "ℹ️ No sync is running. The last one was cancelled"}
+HEADS = {pages.sync.SYNC_INACTIVE: "ℹ️ No sync is running", pages.sync.SYNC_RUNNING: "🔄 **A sync is running**",
+         pages.sync.SYNC_COMPLETED: "ℹ️ No sync is running. The last one completed",
+         pages.sync.SYNC_CANCELLED: "ℹ️ No sync is running. The last one was cancelled"}
 
 
 async def progress():
-    p = await apix.fetch_sync_progress()
+    p = await pages.sync.fetch_sync_progress()
     accounts = [a for a in await apix.fetch_items("accounts") if isinstance(a, dict)]
     days = {str(a.get("id")): last_day(a) for a in accounts}
-    failed, failed_note = await problem_rows(apix.SYNC_FAILED, p.failed, "that failed", days)
-    waiting, waiting_note = await problem_rows(apix.SYNC_NEEDS_ANSWER, p.needs_answer, "where the bank wants an answer", days)
+    failed, failed_note = await problem_rows(pages.sync.SYNC_FAILED, p.failed, "that failed", days)
+    waiting, waiting_note = await problem_rows(pages.sync.SYNC_NEEDS_ANSWER, p.needs_answer, "where the bank wants an answer", days)
     rows = (["Failed:", *failed] if failed else []) + (["The bank wants an answer:", *waiting] if waiting else [])
-    running = p.status == apix.SYNC_RUNNING
+    running = p.status == pages.sync.SYNC_RUNNING
     notes = [f"Latest day any account synced: {max(days.values(), default='') or 'unknown'}. Buxfer doesn't say when its last sync was."]
     if rows:
         notes.append(BY_HAND)

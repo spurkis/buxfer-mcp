@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, files, listing, login, print_pdf, safe_html
+from buxfer_mcp import credentials, files, listing, login, pages, print_pdf, safe_html
 from buxfer_mcp.tools import membership
 
 from test_hardening import call
@@ -200,7 +200,7 @@ def test_a_bad_argument_sends_nothing(args, tmp_path):
     httpx.Response(200, html="<p>Sorry, no such invoice</p>"), httpx.Response(404, html=INVOICE),
     httpx.Response(200, html='<form action="/login"><input type="password"></form>'), httpx.Response(200, html=""),
     httpx.Response(200, json={"status": "ERROR", "mesg": "No"}), httpx.Response(200, json=[]),
-    httpx.Response(200, html=INVOICE + " " * apix.INVOICE_MAX)])
+    httpx.Response(200, html=INVOICE + " " * pages.membership.INVOICE_MAX)])
 def test_anything_but_an_invoice_saves_nothing(reply, tmp_path):
     text, is_error = download(lambda r: reply, save_to=str(tmp_path))
     assert is_error and "didn't return" in text and not list(tmp_path.iterdir())

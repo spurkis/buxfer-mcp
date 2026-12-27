@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, credentials, write_policy, tools
+from buxfer_mcp import apix, credentials, write_policy, tools, forms
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 RF, RA = tools.rules.RuleFilter, tools.rules.RuleAction
@@ -265,9 +265,21 @@ def test_create_rule_maps_names_and_reads_back():
 
 def test_rule_menus_keep_to_their_own_choices():
     _, _, _, html = run(Site().get_form_page("/rule/add"))
-    assert apix.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")],
+    assert forms.parse_form_options(html) == {"value-status_edit-action-0": [("1", "Pending")],
                                              "value-type_edit-action-0": [("3", "Expense"), ("6", "Transfer")], "action-1": [("tag_add", "Add tags")],
                                              "value-transaction_type-filter-0": [("3", "Expense")]}
+
+
+def test_a_dropdowns_choices_are_read_whatever_is_between_their_tags():
+    html = """<div class="UIDropdown"> <input type="hidden" name="a" value="2"> <div class="x"> <!-- never closed -->
+        <div value="1" class="realOption">
+          <div class="optionValue"> <div>One &amp; only</div> <span>more</span></div>
+        </div>
+        <div class="selected realOption" value="2"><img src="x"/>Two<b>B</b></div>
+        <div name="b" class="UIDropdown"><div class="realOption" value="3"><i></i>Three</div></div>
+        <div name="c" class="UIDropdown"></div>"""
+    assert forms.parse_choices(html) == {"a": [("1", "One & only more", False), ("2", "TwoB", True)], "b": [("3", "Three", False)]}
+    assert forms.parse_form_options(html) == {"a": [("1", "One & only"), ("2", "Two")], "b": [("3", "")]}
 
 
 def test_rule_filters_on_a_type_by_name():
@@ -302,7 +314,7 @@ def test_a_rule_needs_a_type_with_one_account_when_accounts_are_limited(monkeypa
     site = Site()
     args = [RF(field="account", value="11"), *extra], [RA(action="tag_add", value="Sample")]
     choices = [("3", "Expense"), ("4", "Income"), ("6", "Transfer")]
-    monkeypatch.setattr(apix, "parse_form_options", lambda html: {"value-transaction_type-filter-0": choices})
+    monkeypatch.setattr(forms, "parse_form_options", lambda html: {"value-transaction_type-filter-0": choices})
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     out = site.call(tools.rules.save_rule, *args)
     assert out.startswith("🔒") and "transaction_type = ..." in out and site.posts == []
@@ -313,7 +325,7 @@ def test_a_rule_needs_a_type_with_one_account_when_accounts_are_limited(monkeypa
 def test_a_types_label_counts_before_its_number(monkeypatch):
     """If Buxfer renumbered its menu, a known number could stand for a transfer."""
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
-    monkeypatch.setattr(apix, "parse_form_options", lambda html: {"value-transaction_type-filter-0": [("3", "Transfer")]})
+    monkeypatch.setattr(forms, "parse_form_options", lambda html: {"value-transaction_type-filter-0": [("3", "Transfer")]})
     site = Site()
     out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), RF(field="transaction_type", value="3")],
                     [RA(action="tag_add", value="Sample")])
@@ -322,7 +334,7 @@ def test_a_types_label_counts_before_its_number(monkeypatch):
 
 def test_a_type_that_is_not_from_buxfers_menu_does_not_count(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
-    monkeypatch.setattr(apix, "parse_form_options", lambda html: {})
+    monkeypatch.setattr(forms, "parse_form_options", lambda html: {})
     site = Site()
     out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), IS_EXPENSE], [RA(action="tag_add", value="Sample")])
     assert out.startswith("🔒") and site.posts == []

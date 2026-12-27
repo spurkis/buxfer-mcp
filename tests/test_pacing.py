@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 import buxfer_mcp
-from buxfer_mcp import apix, audit, credentials, pacing, public_api, tools, writes
+from buxfer_mcp import apix, audit, credentials, pacing, pages, public_api, tools, writes
 
 from test_after_sending import Buxfer
 from test_website_deletes import Site as DeleteSite, txn
@@ -567,7 +567,7 @@ def test_a_staged_file_that_met_a_busy_buxfer_was_not_imported(clock, write_chec
     with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", send), \
          patch.object(credentials, "get_session", return_value="s=1"), \
          pytest.raises(apix.BuxferError, match="HTTP 429.*nothing was imported"):
-        run(apix.upload_file("a.ofx", b"x"))
+        run(pages.upload.upload_file("a.ofx", b"x"))
     assert posts == ["/w/upload/file"]
 
 
@@ -590,5 +590,5 @@ def test_a_file_upload_gets_its_own_time_limit(write_checked):
         return httpx.Response(200, text=html if len(limits) == 1 else "no id")
     with patch.object(pacing, "read", gate), patch.object(pacing, "write", gate), \
          patch.object(credentials, "get_session", return_value="s=1"), pytest.raises(apix.BuxferError, match="confirm"):
-        run(apix.upload_file("a.ofx", b"x"))
+        run(pages.upload.upload_file("a.ofx", b"x"))
     assert limits == [None, pacing.UPLOAD_LIMIT] and pacing.UPLOAD_LIMIT > pacing.REQUEST_LIMIT

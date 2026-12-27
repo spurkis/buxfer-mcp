@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("BUXFER_TOKEN", "test-token")
 
-from buxfer_mcp import apix, server, credentials, write_policy, writes, tools
+from buxfer_mcp import apix, server, credentials, write_policy, writes, tools, forms
 
 
 def run(coro):
@@ -118,7 +118,7 @@ FORM_HTML = """<form action="/w/transaction/add" method="post">
 
 
 def test_parse_form():
-    action, fields = apix.parse_form(FORM_HTML)
+    action, fields = forms.parse_form(FORM_HTML)
     assert action == "/w/transaction/add"
     assert fields["description"] == "Old & desc" and fields["memo"] == "old memo"
     assert fields["isEvenSplit"] == "on" and "unticked" not in fields and "nope" not in fields
@@ -141,7 +141,7 @@ class FakeSite:
         self.listing = listing or [[], []]
 
     def patches(self):
-        _, fields = apix.parse_form(self.form)
+        _, fields = forms.parse_form(self.form)
 
         async def get_form(path, params=None):
             return "tok", "/w/transaction/add", dict(fields)
