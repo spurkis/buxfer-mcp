@@ -373,40 +373,30 @@ def months_to(date):
     return (date.year - today.year) * 12 + date.month - today.month
 
 class Calendar:
-    """One repeat's dates from its next one on, read a month at a time and only as far as needed."""
+    """One repeat's dates from its next one on, read a month at a time and only as far as needed. Months count from
+    this one."""
 
     def __init__(self, repeat_id, following):
-        self.id, self.following, self.dates = repeat_id, following, set()
+        self.id, self.following = repeat_id, following
+        self.dates = {}  # date: its link's eventDate
         self.month = max(0, months_to(following))  # the next one to read
 
     async def read(self, month):
         while self.month <= min(month, MONTHS_AHEAD):
-            self.dates |= {d for d in await pages.repeats.fetch_repeat_dates(self.id, self.month) if d >= self.following}
+            found = await pages.repeats.fetch_repeat_dates(self.id, self.month)
+            self.dates.update({d: raw for d, raw in found.items() if d >= self.following})  # this month's page has past ones too
             self.month += 1
+
+    @property
+    def last(self):
+        """The last month read."""
+        return min(self.month - 1, MONTHS_AHEAD)
 
     async def after(self, date):
         """The first date after this one, or None when there's none as far ahead as is read."""
         while not any(d > date for d in self.dates) and self.month <= MONTHS_AHEAD:
             await self.read(self.month)
         return min((d for d in self.dates if d > date), default=None)
-
-async def calendar_dates(repeat_id, following, last):
-    """{date: its link's eventDate} of a repeat, from the month of its next date (following) to the month `last` months
-    from this one. Dates before the next one, which this month's page also shows, are left out."""
-    found = {}
-    for offset in range(max(0, months_to(following)), min(MONTHS_AHEAD, last) + 1):
-        found.update(await pages.repeats.fetch_repeat_dates(repeat_id, offset))
-    return {d: raw for d, raw in found.items() if d >= following}
-
-async def calendar_past(repeat_id, following, date):
-    """As calendar_dates, up to the first month that shows a date after this one: (the dates, that month)."""
-    found, offset = {}, max(0, months_to(following))
-    while offset <= MONTHS_AHEAD:
-        found.update(await pages.repeats.fetch_repeat_dates(repeat_id, offset))
-        if any(d > date for d in found):
-            break
-        offset += 1
-    return {d: raw for d, raw in found.items() if d >= following}, min(offset, MONTHS_AHEAD)
 
 def next_date(r, date):
     """A repeat's next date, after checking that the date asked for (None: that one) isn't before it or too far ahead."""
@@ -435,23 +425,23 @@ async def find_date(r, date, apply_to):
     """(the date a delete is for, the repeat's next date, the calendar's dates up to it, or None when there are none to
     compare with, the last month read). Buxfer opens its form for any date, on the schedule or not, so the date is
     checked here."""
-    repeat_id, following = r.get("id"), next_date(r, date)
+    following = next_date(r, date)
+    calendar = Calendar(r.get("id"), following)
     if not date or date == following:
         if apply_to == "this_and_future":
             return following, following, None, 0  # nothing should be left to compare
         try:
-            dates, last = await calendar_past(repeat_id, following, following)
+            await calendar.after(following)
         except ValueError as e:  # the list has vouched for the date; the answer says what wasn't checked
             logger.warning(f"Couldn't read the calendar before a skip: {place(e)}")
-            dates, last = {}, 0
-        return following, following, dates if following in dates else None, last
+            return following, following, None, 0
+        return following, following, calendar.dates if following in calendar.dates else None, calendar.last
     if apply_to == "one_date":
-        dates, last = await calendar_past(repeat_id, following, date)
+        await calendar.after(date)
     else:
-        last = months_to(date)
-        dates = await calendar_dates(repeat_id, following, last)
-    check_shown(date, dates, following)
-    return date, following, dates, last
+        await calendar.read(months_to(date))
+    check_shown(date, calendar.dates, following)
+    return date, following, calendar.dates, calendar.last
 
 async def check_part_limits(r, date):
     """Check the limits for the part of a repeat that has this date. The list shows only the current part, and another
@@ -490,16 +480,13 @@ async def read_left(repeat_id, date, following, last, apply_to):
     now = by_id(after).get(repeat_id)
     if not now:
         return after, None, set()
+    calendar = Calendar(repeat_id, following)
     if apply_to == "one_date":
-        return after, now, set(await calendar_dates(repeat_id, following, last))
-    left = set()
-    if first_left(now, left, date):
-        return after, now, left
-    for offset in range(max(0, months_to(following)), MONTHS_AHEAD + 1):
-        left |= {d for d in await pages.repeats.fetch_repeat_dates(repeat_id, offset) if d >= following}
-        if first_left(now, left, date):
-            break
-    return after, now, left
+        await calendar.read(last)
+    else:
+        while not first_left(now, calendar.dates, date) and calendar.month <= MONTHS_AHEAD:
+            await calendar.read(calendar.month)
+    return after, now, set(calendar.dates)
 
 def first_left(now, left, date):
     """The first date from this one on that Buxfer still has, or None."""
@@ -1069,7 +1056,7 @@ async def read_changed(before, old, asked, sent, plan, calendar, last, nearby, n
     kept = {d for d in calendar.dates if months_to(d) <= last}
     reschedule = not one_date and any(first.wanted.get(k) != first.before.get(k) for k in ("period", "every", "stop_date"))
     if one_date or (day_ == date and not reschedule):
-        right = seen.dates == (kept - {date}) | {day_}
+        right = set(seen.dates) == (kept - {date}) | {day_}
     else:
         left = {d for d in seen.dates if d < day_ or d == date != day_ and (date - day_).days < 28
                 and first.wanted.get("period") in ("month", "year")}  # the old date must be gone
