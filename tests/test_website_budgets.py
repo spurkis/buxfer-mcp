@@ -143,7 +143,8 @@ class Site:
             tag_id, e = next(((t, e) for t, es in self.budgets.items() for e in es if e["id"] == query["eventId"]))
             single = e["last"] in ("never", e["start"]) or (self.last_as_event and str(e["last"]) == query["eventDate"])
             if path == "/budget/edit":
-                options = [("0", "No account"), *((str(a["id"]), a["name"]) for a in self.accounts)]
+                # a budget without an account has nothing selected, and no choice for it
+                options = [*([] if e["account"] == "0" else [("0", "No account")]), *((str(a["id"]), a["name"]) for a in self.accounts)]
                 day, last = apix.parse_day(query["eventDate"]), e["start"] if e["last"] == "never" else e["last"]
                 fields = {"budgetId": "90", "eventDate": query["eventDate"], "originalPeriodUnit": "2", "editMode": query["editMode"],
                           "tagId": tag_id, "inputType": e["type"], "budgetedAmount": f"{e['amount']:,.2f}"}
@@ -152,7 +153,7 @@ class Site:
                 else:
                     fields.update(startDate=short(day), stopDate=short(last) if last else "", periodSize="1", customPeriodUnit="2")
                 fields.update(self.edit_fields)
-                chosen = e["account"] if self.chosen is None else self.chosen
+                chosen = ("" if e["account"] == "0" else e["account"]) if self.chosen is None else self.chosen
                 return self.ok(f'<form action="/w/budget/save" method="POST">{hidden(fields)}'
                                f'{dropdown("accountId", options, chosen)}{dropdown("periodUnit", [("2", "EVERY MONTH")], "2")}'
                                '<input type="checkbox" name="isRolledOver"></form>')
@@ -168,7 +169,7 @@ class Site:
             unit = form["periodUnit"]
             self.budgets[tag_id] = self.number([entry(
                 apix.parse_day(form["startDate"]), "never" if unit == "never" else None, float(form["budgetedAmount"]),
-                rollover=form["isRolledOver"] == "on", account=form["accountId"], type=form["inputType"], every=CODES[unit][0])])
+                rollover=form["isRolledOver"] == "on", account=form["accountId"] or "0", type=form["inputType"], every=CODES[unit][0])])
         elif path == "/w/budget/delete":
             self.delete(form)
         elif path == "/w/tag/delete":
@@ -207,7 +208,7 @@ class Site:
             one = form["editMode"] == "event"
             assert one or apix.parse_day(form["stopDate"]) == last
             self.next_id += 1
-            out.append({**e, "start": date, "last": date if one else last, "id": str(self.next_id), "account": form["accountId"],
+            out.append({**e, "start": date, "last": date if one else last, "id": str(self.next_id), "account": form["accountId"] or "0",
                         "amount": float(form["budgetedAmount"].replace(",", "")), "rollover": form["isRolledOver"] == "on"})
             if one and (last is None or last >= months[at + 1]):
                 self.next_id += 1
@@ -294,7 +295,7 @@ def test_list_a_tags_budget():
     lines = [line for line in text.splitlines() if line.startswith("• ")]
     assert lines == [
         f'• 20.00 per month from {month(-3)}, last period {month(-1)} | rollover off | expense | account "Sample Account" (ID 11)',
-        f"• 1,234.50 per month from {month(0)}, last period {month(1)} | rollover on | expense | no account named, so all accounts",
+        f"• 1,234.50 per month from {month(0)}, last period {month(1)} | rollover on | expense | no account shown, so all accounts, or one that was closed",
         f'• 30.00 per month from {month(2)}, no end | rollover off | income | account "Other Account" (ID 12)']
     assert not site.posts
 
@@ -350,10 +351,9 @@ def test_every_period(period, code, shown):
     ({"amount": None}, "amount required"), ({"date": str(month(1))}, "only for a change"), ({"amount": 0}, "more than 0"), ({"amount": 0.004}, "more than 0"), ({"period": "day"}, "period"), ({"period": None}, "period required"), ({"tag": "Nope"}, "No tag named"),
     ({"start_date": str(month(-1))}, "can't be before"), ({"start_date": "soon"}, "isn't a real one"),
     ({"start_date": "2999-01-31"}, "after the 28th"), ({"account_name": "Sample Account"}, "not both"),
-    ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to"), ({"account_id": None}, "names no account"),
-    ({"account_id": "all"}, "names no account")])
+    ({"account_id": "99"}, "No account with id"), ({"apply_to": "one_period"}, "apply_to")])
 def test_a_create_that_is_refused(args, says):
-    """Check 2, and check 18: no budget for all accounts until it has been tried."""
+    """Check 2."""
     site = Site()
     text, is_error = site.save(**args)
     assert is_error and says in text and not site.posts, text
@@ -627,7 +627,7 @@ def test_one_unreadable_form_stops_a_whole_delete():
 
 @pytest.mark.parametrize("fields, chosen", [
     ({"tagId": "2"}, None), ({"budgetId": "91"}, None), ({"budgetedAmount": "31.00"}, None), ({"budgetedAmount": None}, None),
-    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "77"), ({}, "0")])
+    ({"eventDate": "2020-01-01"}, None), ({"inputType": None}, None), ({}, ""), ({}, "77")])
 def test_an_edit_form_that_is_not_as_expected(fields, chosen):
     """Check 7, with no limits set: nothing selected isn't "No account"."""
     site = Site(entry(month(0)))
@@ -672,6 +672,41 @@ def test_a_delete_that_cannot_be_read_back():
         site.fail = fail
         text, is_error = site.remove()
         assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "• 30.00" in text and "Don't send it again" in text, text
+
+
+def test_nothing_was_changed_is_not_said_after_a_save():
+    """The read-back's own error may say so, but only the read changed nothing."""
+    def no_account(site):
+        def page(path, body):
+            return body if path != "/budget/edit" or not site.posts else {**body, "html": body["html"].replace(" selected ", " ")
+                                                                         .replace('value="11" name="accountId"', 'name="accountId"')
+                                                                         .replace('name="accountId" type="hidden" value="11"', 'name="accountId" type="hidden"')}
+        site.change_page = page
+        return site
+    for act in (lambda: no_account(Site()).save(), lambda: no_account(Site(entry(month(0)))).alter(amount=45)):
+        text, is_error = act()
+        assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "can't be told" in text, text
+        assert "nothing was changed" not in text.lower(), text
+
+
+@pytest.mark.parametrize("options, value", [([("0", "No account")], ""), ([("", "Pick one")], ""), ([], None), ([], "11")])
+def test_only_the_known_form_means_no_account(options, value):
+    """Nothing selected is all accounts only in the form Buxfer gives for such a budget: no choice for none, and a blank."""
+    site = Site(entry(month(0), account="0"))
+    accounts = [(str(a["id"]), a["name"]) for a in site.accounts]
+    odd = dropdown("accountId", [*options, *accounts], None).replace(
+        '<input name="accountId" type="hidden">', "" if value is None else f'<input name="accountId" type="hidden" value="{value}">')
+    site.change_page = lambda path, body: {**body, "html": body["html"].replace(dropdown("accountId", accounts, None), odd)} if (
+        path == "/budget/edit") else body
+    text, is_error = site.remove()
+    assert is_error and "can't be told" in text and not site.posts, text
+    site.change_page = lambda path, body: {**body, "html": body["html"].replace(  # an account selected beside the blank
+        'class="dropdownOption realOption" value="11"', 'class="dropdownOption selected realOption" value="11"')} if (
+        path == "/budget/edit") else body
+    text, is_error = site.remove()
+    assert is_error and "can't be told" in text and not site.posts, text
+    site.change_page = lambda path, body: body
+    assert site.remove()[0].startswith("🗑️")
 
 
 def test_gone_from_the_list_is_not_enough():
@@ -806,7 +841,7 @@ def test_a_form_for_the_entrys_own_start_stops_a_change():
     ({"start_date": "2999-01-01", "budget_type": "income"}, "budget_type, start_date can't"), ({"apply_to": "whole_budget", "amount": 5}, "apply_to"),
     ({"amount": 0}, "more than 0"), ({"amount": 5, "tag": "Nope"}, "No tag named"), ({"amount": 5, "date": month(-1)}, "is past"),
     ({"amount": 5, "date": month(1).replace(day=9)}, f"which is {month(1)}"), ({"amount": 5, "date": month(8)}, "no period on"),
-    ({"amount": 5, "tag": "Left out"}, "none to change"), ({"account_id": "99"}, "No account with id"), ({"account_id": "all"}, "names no account"),
+    ({"amount": 5, "tag": "Left out"}, "none to change"), ({"account_id": "99"}, "No account with id"), 
     ({"account_id": "11", "account_name": "Sample Account"}, "not both")])
 def test_a_change_that_is_refused(args, says):
     """Checks 1 and 2."""
@@ -950,6 +985,55 @@ def test_limits_on_tags_and_accounts(monkeypatch):
         # an entry that isn't touched may have another account
         site = Site(entry(month(0), month(1), account="12"), entry(month(2)))
         assert site.remove("this_and_future", month(2))[0].startswith("🗑️")
+
+
+def test_a_budget_for_all_accounts(monkeypatch):
+    """Check 4, and check 18 over the fake Buxfer: created, changed to one account and back, and deleted."""
+    for limit in (None, "all", "*"):
+        if limit:
+            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        for account in (None, "all"):
+            site = Site()
+            text, _ = site.save(account_id=account)
+            assert text.startswith("✅") and "so all accounts" in text and site.posts[-1][1]["accountId"] == "", text
+            text, _ = site.alter(account_id="11")
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "11" == site.posts[-1][1]["accountId"], text
+            text, _ = site.alter(account_id="all")
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "0" == site.posts[-1][1]["accountId"], text
+            text, _ = site.alter(amount=45)  # the account stays as it is
+            assert text.startswith("✅") and site.budgets["1"][-1]["account"] == "0" and not site.posts[-1][1]["accountId"], text
+            assert "nothing was changed" in site.alter(account_id="all")[0]
+            assert site.remove()[0].startswith("🗑️")
+    # one entry is for all accounts already, and its form has no choice for that
+    site = Site(entry(month(0), month(1), account="0"), entry(month(2)))
+    text, _ = site.alter(amount=45, account_id="all")
+    assert text.startswith("✅") and [f["accountId"] for _, f in site.posts] == ["0", ""], text
+    site = Site()
+    site.after_post = lambda s, form: s.budgets["1"][0].update(account="11")  # Buxfer picks one by itself
+    assert "Not saved as asked: account_id" in site.save(account_id="all")[0]
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample Account, Other *")
+    for answer in (Site().save(account_id=None), Site().save(account_id="all"), Site(entry(month(0))).alter(account_id="all")):
+        assert answer[1] and "counts as one for all accounts, and BUXFER_WRITE_ACCOUNTS allows only some" in answer[0], answer
+
+
+@pytest.mark.parametrize("options, chosen", [([("0", "No account")], None), ([("", "No account")], None), ([], "11"), ([], "77")])
+def test_a_blank_account_must_mean_none(options, chosen):
+    site = Site()
+    choices = [*options, *((str(a["id"]), a["name"]) for a in site.accounts)]
+    site.change_page = lambda path, body: body if path != "/budget/add" or "dropdownOption" not in body["html"] else {
+        **body, "html": body["html"].replace(dropdown("accountId", choices[len(options):], None), dropdown("accountId", choices, chosen))}
+    text, is_error = site.save(account_id="all")
+    assert is_error and "for no account" in text and not site.posts, text
+    if not chosen:
+        assert site.save(account_id="11")[0].startswith("✅")
+
+
+def test_a_selected_account_beside_a_blank_field():
+    site = Site()
+    site.change_page = lambda path, body: body if path != "/budget/add" else {
+        **body, "html": body["html"].replace('class="dropdownOption realOption" value="11"', 'class="dropdownOption selected realOption" value="11"')}
+    text, is_error = site.save(account_id="all")
+    assert is_error and "for no account" in text and not site.posts, text
 
 
 def test_deleting_a_tag_does_not_get_around_the_account_limit(monkeypatch):

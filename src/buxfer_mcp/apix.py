@@ -607,10 +607,14 @@ def parse_choices(html):
     return p.choices
 
 
+NO_ACCOUNT = "0"  # the edit form's value for "No account"
+
+
 async def fetch_budget_edit(entry, tag_id, date, mode):
     """An entry's edit form for one of its periods: (token, action, fields, html, details), where details is what only
     this form has: {"type", "account_id" ("0" for none), "account"}. BuxferError when the form isn't for this entry, or
-    its account can't be told: nothing selected, as for a closed account, isn't none."""
+    its account can't be told. No account selected and no choice for none is a budget for all accounts, or maybe one whose
+    account was closed: callers must treat it as for all accounts."""
     token, action, fields, html = await get_form_page(BUDGET_EDIT, {
         "id": entry["budget_id"], "eventId": entry["event_id"], "eventDate": date.isoformat(), "editMode": mode})
     try:
@@ -622,8 +626,11 @@ async def fetch_budget_edit(entry, tag_id, date, mode):
             or amount is None or abs(amount - entry["amount"]) > 0.005
             or fields.get("inputType") not in ("expense", "income")):
         raise BuxferError("Buxfer's edit form for a budget entry isn't as expected; nothing was changed")
-    chosen = [(value, label) for value, label, on in parse_choices(html).get("accountId", ()) if on]
-    if len(chosen) != 1 or not chosen[0][0].isdecimal() or chosen[0][0] != fields.get("accountId"):
+    choices, account = parse_choices(html).get("accountId", ()), fields.get("accountId")
+    if account == "" and choices and not any(on or value in ("", NO_ACCOUNT) for value, _, on in choices):
+        account, choices = NO_ACCOUNT, [(NO_ACCOUNT, "", True)]  # how a budget saved for all accounts came back live
+    chosen = [(value, label) for value, label, on in choices if on]
+    if len(chosen) != 1 or not chosen[0][0].isdecimal() or chosen[0][0] != account:
         raise BuxferError("The account of a budget entry can't be told from Buxfer's edit form; nothing was changed")
     return token, action, fields, html, {"type": fields["inputType"], "account_id": chosen[0][0], "account": chosen[0][1]}
 

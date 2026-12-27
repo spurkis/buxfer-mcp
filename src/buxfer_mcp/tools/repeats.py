@@ -4,7 +4,7 @@ import re
 
 from .. import apix, audit, credentials, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain, failure, fmt_amount, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import find_by_name, with_source
 from ..writes import SIDES, check_amount, check_policy, check_tags, compare, diffs_note, side_ids, web_date
@@ -563,7 +563,7 @@ def part_deleted(error, date, rest, old, look):
     """The answer when some parts of a repeat are deleted and a later one isn't. Unlike other unclear writes, this one
     needs another call, which starts at the date that's left."""
     audit.done(matches=False)
-    text, rows = explain(error)
+    text, rows = explain_sent(error)
     how = (f"{look} To delete the rest, call delete_repeat again with apply_to=this_and_future and date={rest}."
            if not isinstance(error, write_policy.PolicyError) else
            "The rest can't be deleted here unless the person changes that limit. They can also delete it in Buxfer.")
@@ -1037,7 +1037,7 @@ def part_changed(error, date, rest, rows, look, plan, tagged):
     """The answer when a part of a repeat couldn't be saved after others were. The same call again is safe: parts that
     are as asked aren't sent again."""
     audit.done(matches=False)
-    text, own = explain(error)
+    text, own = explain_sent(error)
     unsure = getattr(error, "unsure", False)
     how = ("The rest can't be changed here unless the person changes that limit. They can also change it in Buxfer."
            if isinstance(error, write_policy.PolicyError) else

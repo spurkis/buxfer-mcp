@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, credentials, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
 from ..inputs import joined, number_text
 from ..website import web_txn, with_note, with_source
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, compare, date_note, parse_ids, readback, snapshot, txn_accounts, web_date
@@ -73,7 +73,7 @@ async def website_delete_transactions(ids, ctx):
             await check_deleted(tid)
         except Exception as e:  # stop at the first surprise: the website may have changed
             if accepted:
-                text, rows = explain(e)
+                text, rows = explain_sent(e)
                 e = Problem(f"Buxfer accepted the delete, but it couldn't be confirmed: {text}", rows)
             return with_note(note, writes.stopped(len(found), lines[n], e, deleted))
         deleted.append(lines[n])
