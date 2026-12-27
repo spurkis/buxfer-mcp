@@ -1,11 +1,12 @@
 """upload_statement: statement upload into one account on the website."""
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from buxfer_mcp import apix, pages, tools
 
-from support import patched, run, signed_in
+from support import answering, patched, run, signed_in
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -307,3 +308,14 @@ def test_the_suggested_columns_say_that_a_type_column_cannot_be_used(monkeypatch
         monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
         out = Site(csv=True).call(account_id="11", content=CSV, file_name="s.csv")
         assert ("Use ignore for a type column" in out) == says
+
+
+@pytest.mark.parametrize("expired_at", ["GET", "POST"])
+def test_a_session_that_expires_while_the_file_is_staged(write_checked, expired_at):
+    """Both steps are requests of their own, which send the server to the sign-in page."""
+    def handle(request):
+        if request.method == expired_at:
+            return httpx.Response(302, headers={"location": "/login"})
+        return httpx.Response(200, text='<form action="/w/upload/file"><input name="__authToken" value="t"></form>')
+    with signed_in(), answering(handle), pytest.raises(apix.SessionError, match="expired"):
+        run(pages.upload.upload_file("a.ofx", b"x"))
