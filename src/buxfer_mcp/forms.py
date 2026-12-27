@@ -84,15 +84,17 @@ class _DropdownParser(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.dropdowns = []  # [name, [[value, label, whether it's selected]]]
+        self.dropdowns = []  # [name, [option]]
         self.names = set()   # every name used in a dropdown, or after the first one
-        self._option = None  # the one whose label comes next: the first text in it, before any tag closes
+        self._option = None  # {"value", "text": all of it, "first": its text up to the next tag, "selected"}
+        self._divs = 0       # how deep we are in the option
+        self._first = False  # whether its first text can still come, or go on
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         classes = (a.get("class") or "").split() if tag == "div" else ()
-        if self._option and self._option[1].strip():
-            self._option = None
+        if self._option and self._option["first"].strip():
+            self._first = False
         if "UIDropdown" in classes:
             self.dropdowns.append([a.get("name"), []])
             self._option = None
@@ -103,18 +105,27 @@ class _DropdownParser(HTMLParser):
         if tag == "input" and not dropdown[0]:
             dropdown[0] = a.get("name")
         if "realOption" in classes:
-            self._option = [a.get("value") or "", "", "selected" in classes]
+            self._option = {"value": a.get("value") or "", "text": "", "first": "", "selected": "selected" in classes}
+            self._divs, self._first = 1, True
             dropdown[1].append(self._option)
+        elif tag == "div":
+            self._divs += 1
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)  # <img/> closes nothing
 
     def handle_endtag(self, tag):
-        self._option = None
+        self._first = False
+        if tag == "div":
+            self._divs -= 1
+            if not self._divs:
+                self._option = None
 
     def handle_data(self, data):
         if self._option:
-            self._option[1] += data
+            self._option["text"] += data
+            if self._first:
+                self._option["first"] += data
 
 
 def _read_dropdowns(html):
@@ -124,17 +135,19 @@ def _read_dropdowns(html):
 
 
 def parse_choices(html):
-    """The choices of Buxfer's own dropdowns: {field name: [(value, label, whether it's selected)]}."""
-    return {name: [(v, " ".join(label.split()), on) for v, label, on in found]
+    """The choices of Buxfer's own dropdowns: {field name: [(value, all its text, whether it's selected)]}."""
+    return {name: [(o["value"], " ".join(o["text"].split()), o["selected"]) for o in found]
             for name, found in _read_dropdowns(html).dropdowns if name and found}
 
 
 def parse_form_options(html):
-    """{field name: [(value, label)]} for the first form's selects and Buxfer's own dropdowns."""
+    """{field name: [(value, label)]} for the first form's selects and Buxfer's own dropdowns. A dropdown's label is the
+    choice's first text, without what may come after it in tags of its own."""
     p = _FormParser()
     p.feed(html if isinstance(html, str) else "")
     return {**{k: [tuple(o) for o in v] for k, v in p.options.items()},
-            **{k: [(v, label) for v, label, _ in found] for k, found in parse_choices(html).items()}}
+            **{name: [(o["value"], o["first"].strip()) for o in found]
+               for name, found in _read_dropdowns(html).dropdowns if name and found}}
 
 
 def is_fixed(html, name):
