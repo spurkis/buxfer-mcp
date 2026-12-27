@@ -284,9 +284,9 @@ async def save_rule(
         filters: inputs.about(list[RuleFilter], "Up to 5; all must match"),
         actions: inputs.about(list[RuleAction], "Up to 5"),
         rule_id: inputs.about(str, "The one to replace, from list_rules") = "",
-        apply_to_past: inputs.about(bool, "true also runs it on existing transactions; only when the person asked for that") = False,
+        apply_to_past: inputs.about(bool, "true also runs it on existing transactions") = False,
 ) -> str:
-    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one."""
+    """Create a Buxfer rule or, with rule_id, replace one as a whole: filters and actions you leave out are gone. When the server's config limits accounts, the rule needs an 'account =' filter for an allowed one. Use apply_to_past, which changes existing transactions, only when the person asked for that."""
     logger.info("Saving a rule")
     if rule_id and not str(rule_id).strip().isdigit():  # a blank one too: it was meant to replace a rule
         return "❌ Error: rule_id is a number from list_rules"

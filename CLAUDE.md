@@ -93,8 +93,9 @@ Dependencies go in `requirements.in`. Never edit `requirements.txt` by hand: it'
    async def list_things(search: inputs.about(str, "Text in the name, in any case") = "", start: inputs.Start = 1) -> str:
        """Get Buxfer's things, with their IDs."""
        async def website():
-           things = await apix.fetch_items("things")
-           return answer(f"📋 **Things** ({len(things)})", [f"• {name_of(t)} (ID {ident(t.get('id'))})" for t in things])
+           return listing.whole("📋 **Things**", "things", await apix.fetch_items("things"),
+                                lambda t: f"• {name_of(t)} (ID {ident(t.get('id'))})",
+                                lambda t, text: text in str(t.get("name") or "").lower(), search, start)
        return await signed_in(website, "listing things")
    ```
 
