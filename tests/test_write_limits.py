@@ -306,6 +306,24 @@ def test_create_by_account_name_follows_the_limit(account_limit):
         assert not sent or site.posted["accountId"] == "11"
 
 
+@pytest.mark.parametrize("kwargs", [
+    {"account_id": "11"}, {"transaction_type": "income", "account_id": "11"},
+    {"transaction_type": "transfer", "from_account_id": "11"}, {"transaction_type": "transfer", "to_account_id": "11"},
+    {"transaction_type": "transfer", "from_account_id": "11", "to_account_id": "12"},
+    {"transaction_type": "transfer", "from_account_id": "12", "to_account_id": "11"},
+    {"transaction_type": "transfer", "account_id": "11", "to_account_id": "12"}, {"transaction_type": "transfer", "account_id": "12", "to_account_id": "11"}])
+def test_create_checks_every_account_it_names(monkeypatch, kwargs):
+    given = {v for k, v in kwargs.items() if k != "transaction_type"}
+    for limit in ("12", "11,12"):
+        monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+        site = FakeSite(None, web_txn())
+        out = save(site, description="New", amount="4", date="2026-12-19", **kwargs)
+        if limit == "12":
+            assert out.startswith("🔒") and "BUXFER_WRITE_ACCOUNTS" in out and "account 11 " in out and site.posted is None
+        else:
+            assert {site.posted[k] for k in ("accountId", "fromAccountId", "toAccountId")} - {""} == given
+
+
 # === settings with a mistake ===
 
 @pytest.mark.parametrize("name", ["BUXFER_WRITE", "BUXFER_WRITE_TAG", "BUXFER_WRITES_ACCOUNTS", "buxfer_write_tags",

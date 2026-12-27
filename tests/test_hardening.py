@@ -11,10 +11,12 @@ import pytest
 
 from buxfer_mcp import apix, audit, credentials, public_api, tools, website, writes
 
-from support import ahead, call, create, far_site, FORM, signed_in, txn
+from support import ahead, call, create, fake_ctx, far_site, FORM, signed_in, txn
+from test_website_bulk_split import Site as SplitSite, txn as split_txn
 from test_website_deletes import Site
 from test_website_tags_rules import Site as TagSite
 
+HALVES = [("3:-", "5", "One", "", "71"), ("3:-", "5", "Two", "", "72")]
 REAL_WAITS = writes.FIND_WAITS  # before conftest.py removes the waiting
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
@@ -204,6 +206,22 @@ def test_audit_never_holds_tag_names(log):
     assert created["action"] == "create" and created["ids"] == ["901"] and created["fields"] == ["name"]
     assert deleted["ids"] == ["2"] and deleted["result"] == "ok"
     assert "Sample" not in json.dumps([created, deleted])
+
+
+@pytest.mark.parametrize("name, work, ids, fields", [
+    ("edit_transactions", lambda: SplitSite([split_txn(7), split_txn(8)]).call(
+        tools.bulk.edit_transactions, "7,8", memo="Sample note", tags_to_add="sample", ctx=fake_ctx()[0]), ["7", "8"], ["memo", "tags"]),
+    ("edit_transactions", lambda: SplitSite([split_txn(7)]).call(
+        tools.bulk.edit_transactions, "7", memo="Sample note", ctx=fake_ctx()[0]), ["7"], ["memo"]),
+    ("unsplit_transaction", lambda: SplitSite([split_txn(7)], splits={"7": HALVES}).call(tools.splits.unsplit_transaction, "7"), ["7"], ["pieces"]),
+    ("save_tag", lambda: TagSite().call(tools.tags.save_tag, tag_id="3", new_name="Sample new"), ["3"], ["name"]),
+    ("delete_rules", lambda: TagSite().call(tools.rules.delete_rules, "500"), ["500"], [])])
+def test_every_kind_of_change_is_logged_without_its_values(log, name, work, ids, fields):
+    with audit.recording(name):
+        assert work().startswith(("✅", "🗑️"))
+    [line] = log()
+    assert (line["tool"], line["ids"], line.get("fields", []), line["result"]) == (name, ids, fields, "ok")
+    assert not any(x in json.dumps(line) for x in ("Sample", "note", "Txn", "before", "after"))
 
 
 # --- creating in the future: Buxfer lists such rows only in a keyword search, which lags a save ---
