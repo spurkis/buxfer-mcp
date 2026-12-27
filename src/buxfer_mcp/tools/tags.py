@@ -165,7 +165,7 @@ async def save_tag(
         tag_id: inputs.about(str, "The tag to rename, instead of name") = "",
         new_name: inputs.about(str, "The full new name, to rename or move") = "",
 ) -> str:
-    """Create a Buxfer tag, or rename or move one. With new_name it renames or moves the tag given by tag_id or name: its transactions, rules and budgets keep it, and the tags under it move with it. Without, it creates name. ' / ' in a name always means nesting, e.g. 'Home / Garden', and the parent must exist."""
+    """Create a Buxfer tag, or rename or move one. With new_name it renames or moves the tag given by tag_id or name: its transactions, rules and budgets keep it, and the tags under it move with it. Without, it creates name. ' / ' in a name always means nesting, e.g. 'Home / Garden', and the parent must exist. When the server's config limits accounts, transactions with a future date, and split ones tagged before the split, can't be checked before a rename."""
     logger.info("Saving a tag")
     if not (name or tag_id):
         return "❌ Error: Give name (to create, or the tag to rename) or tag_id"
@@ -318,7 +318,7 @@ async def delete_tags(
         tags: inputs.about(inputs.Names, "Up to 50 ids or full names"),
         ctx: Context = None,
 ) -> str:
-    """Delete Buxfer tags. Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead. A tag with tags under it is refused unless they're deleted in the same call. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
+    """Delete Buxfer tags. Can't be undone: Buxfer deletes the tag's budgets and takes it off every transaction; if the tag is under another one, its transactions get that one instead. A tag with tags under it is refused unless they're deleted in the same call. When the server's config limits accounts, transactions with a future date, and split ones tagged before the split, can't be checked: tell the person before you delete. More than one needs the person's OK in the app's own dialog; in an app without one, a call takes at most 5 (the server's config can change that)."""
     logger.info("Deleting tags")
     refs = split_refs(joined(tags))
     if not refs:
