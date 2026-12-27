@@ -238,6 +238,22 @@ def edit(x):
                         lambda: tools.transactions.save_transaction(transaction_id="7", description="New", memo="n", url="u"))
 
 
+def likely_copy(x):
+    """A transfer that isn't saved, as the other account has what looks like its copy. x + a code: both descriptions
+    share it, so the code is shown too."""
+    this = {**txn(7, description=x + " ref12345"), "transactionType": "transfer", "fromAccount": {"id": 11, "name": x}}
+    copy = web_item(x, id=8, description=x + " ref12345", transactionType="transfer", toAccount={"id": 12, "name": x},
+                    totalAmount=this.get("totalAmount", 4), date=this["date"])
+    del copy["account"]
+    form = {**{f: "" for f in tools.transactions.FORM_FIELDS}, "parentTid": "7", "fromAccountId": "11",
+            "description": x + " ref12345"}
+    return with_patches([patch.object(credentials, "get_session", return_value="s=1"),
+                         patch.object(apix, "fetch_transaction", AsyncMock(return_value=this)),
+                         patch.object(apix, "fetch_transactions", AsyncMock(return_value=([copy], False))),
+                         patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", form)))],
+                        lambda: tools.transactions.save_transaction(transaction_id="7", to_account_id="12"))
+
+
 def delete_site(x, count=2):
     return DeleteSite([txn(i, description=x, status=x, account=11) for i in range(7, 7 + count)])
 
@@ -660,7 +676,7 @@ def membership(x):
 
 
 SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
-             public_transactions, public_save, edit, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
+             public_transactions, public_save, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,

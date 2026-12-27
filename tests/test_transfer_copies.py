@@ -1,0 +1,219 @@
+"""Stopping a transfer that would probably be in Buxfer twice (docs/design.md, Safeguards)."""
+import asyncio
+import datetime
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from buxfer_mcp import apix, credentials, public_api, tools, transfers, writes
+
+pytestmark = pytest.mark.usefixtures("allow_writes")
+
+A, B, C = ({"id": i, "name": f"Sample {n}"} for i, n in ((11, "A"), (12, "B"), (13, "C")))
+
+
+def txn(i, source=None, target=None, account=None, kind="transfer", date="2026-06-10", amount=500, **extra):
+    sides = {k: v for k, v in (("fromAccount", source), ("toAccount", target), ("account", account)) if v}
+    return {"id": i, "description": f"Move {i}", "date": date, "transactionType": kind, "tagNames": [],
+            "status": "cleared", "totalAmount": amount, "memo": "", "isSplit": False, "canEdit": True, **sides, **extra}
+
+
+class Site:
+    """A Buxfer that holds transactions, lists them by account, dates and amount, and saves what is posted."""
+
+    def __init__(self, *rows, broken_search=False):
+        self.rows, self.queries, self.posted, self.broken_search = {str(t["id"]): t for t in rows}, [], [], broken_search
+
+    async def fetch_transaction(self, i):
+        return self.rows[str(i)]
+
+    async def fetch_transactions(self, q, limit, start=1):
+        self.queries.append(q)
+        if "keywords" in q and self.broken_search:
+            raise apix.Problem("Buxfer returned an error")
+        found = []
+        for t in self.rows.values():
+            ids = {str((t.get(k) or {}).get("id")) for k in ("account", "fromAccount", "toAccount")}
+            future = t["date"] > datetime.date.today().isoformat()
+            if (q["accountId"] in ids and q["startDate"] <= t["date"] <= q["endDate"] and (not future or "keywords" in q)
+                    and ("keywords" not in q or set(q["keywords"].lower().split()) & set(t["description"].lower().split()))
+                    and ("amount" not in q or float(q["amount"]) == t["totalAmount"])):
+                found.append(t)
+        return found, False
+
+    async def get_form(self, path, params=None):
+        fields = {f: "" for f in tools.transactions.FORM_FIELDS}
+        if path == "/transaction/edit":
+            t = self.rows[str(params["id"])]
+            source, target, account = (str((t.get(k) or {}).get("id", "")) for k in ("fromAccount", "toAccount", "account"))
+            if t["transactionType"] == "income":
+                target = account
+            elif t["transactionType"] == "expense":
+                source = account
+            fields.update(parentTid=str(t["id"]), description=t["description"], amount=f"{t['totalAmount']:,}", status="0",
+                          accountId=account or source or target, fromAccountId=source, toAccountId=target)
+        return "tok", "/w/transaction/add", fields
+
+    async def post_form(self, action, token, fields):
+        self.posted.append(fields)
+        i = fields.get("parentTid") or "99"
+        accounts = {str(a["id"]): a for a in (A, B, C)}
+        self.rows[i] = txn(int(i), accounts.get(fields["fromAccountId"]), accounts.get(fields["toAccountId"]),
+                           date=datetime.datetime.strptime(fields["date"], "%d %b %Y").date().isoformat(),
+                           amount=float(fields["amount"].replace(",", "")), description=fields["description"])
+
+    def save(self, **kwargs):
+        with patch.object(credentials, "get_session", return_value="s=1"), \
+             patch.multiple(apix, fetch_transaction=self.fetch_transaction, fetch_transactions=self.fetch_transactions,
+                            get_form=self.get_form, post_form=self.post_form), \
+             patch.object(writes, "read_url", AsyncMock(return_value="")):
+            return asyncio.run(tools.transactions.save_transaction(**kwargs))
+
+    def sides(self, n=0):
+        return self.posted[n]["fromAccountId"], self.posted[n]["toAccountId"]
+
+
+def test_setting_the_other_account_stops_at_a_likely_copy():
+    site = Site(txn(7, A, description="Transfer To Account 32100 ab12345"),
+                txn(8, target=B, date="2026-06-13", description="Transfer From Account 12300 AB12345"))
+    out = site.save(transaction_id="7", to_account_id="12")
+    assert out.startswith("❌ Not saved: transaction 7 may already be in Buxfer a second time") and not site.posted
+    assert "• 8 | 2026-06-13 | transfer | 500.00" in out and 'same code in both descriptions: "ab12345"' in out
+    assert "not_duplicates (8)" in out and "delete_transactions" in out
+
+
+def test_the_caller_can_say_that_it_is_another_transfer():
+    site = Site(txn(7, A), txn(8, target=B), txn(9, target=B))
+    out = site.save(transaction_id="7", to_account_id="12", not_duplicates=["8"])
+    assert out.startswith("❌ Not saved") and "• 9 |" in out and "• 8 |" not in out and not site.posted
+    out = site.save(transaction_id="7", to_account_id="12", not_duplicates=["8", "9"])
+    assert out.startswith("✅") and site.sides() == ("11", "12") and "not_duplicates" not in site.posted[0]
+    assert "isn't a transaction id" in site.save(transaction_id="7", to_account_id="12", not_duplicates=["all"])
+
+
+@pytest.mark.parametrize("other, stops", [
+    (dict(target=B), True), (dict(source=A, target=B), True),            # its own copy; the whole transfer
+    (dict(account=B, kind="income"), True), (dict(account=B, kind="refund"), True),
+    (dict(account=B, kind="expense"), False), (dict(source=B), False),   # money going out
+    (dict(source=C, target=B), False),                                   # from a third account
+    (dict(target=B, date="2026-06-05"), True), (dict(target=B, date="2026-06-15"), True),
+    (dict(target=B, date="2026-06-04"), False), (dict(target=B, date="2026-06-16"), False),
+    (dict(target=B, amount=498.5), False),                               # a fee
+    (dict(target=B, isForecastTransaction=True), False),
+    (dict(target=B, fromAccount={"id": 0, "name": "None"}), True)])
+def test_what_counts_as_a_copy(other, stops):
+    site = Site(txn(7, A), txn(8, **other))
+    out = site.save(transaction_id="7", to_account_id="12")
+    assert out.startswith("❌ Not saved" if stops else "✅") and bool(site.posted) != stops
+
+
+def test_adding_the_source_looks_for_money_going_out():
+    for other in (dict(source=A), dict(account=A, kind="expense")):
+        site = Site(txn(7, target=B), txn(8, **other))
+        assert "• 8 |" in site.save(transaction_id="7", from_account_id="11") and not site.posted
+    site = Site(txn(7, target=B), txn(8, account=A, kind="income"))
+    assert site.save(transaction_id="7", from_account_id="11").startswith("✅") and site.sides() == ("11", "12")
+
+
+def test_a_match_uses_the_new_amount_and_date():
+    site = Site(txn(7, A, date="2026-01-01", amount=1), txn(8, target=B, amount=1234.5))
+    out = site.save(transaction_id="7", to_account_id="12", amount=1234.5, date="2026-06-10")
+    assert "• 8 |" in out and not site.posted
+
+
+def test_a_copy_that_shares_a_code_comes_first():
+    site = Site(txn(7, A, description="Out ref99887"), txn(8, target=B), txn(9, target=B, description="In REF99887"))
+    out = site.save(transaction_id="7", to_account_id="12")
+    assert out.index("• 9 |") < out.index("• 8 |") and out.count("same code") == 1
+
+
+def test_other_edits_look_for_nothing():
+    site = Site(txn(7, A, B), txn(8, A, B))
+    assert site.save(transaction_id="7", description="New").startswith("✅")
+    assert site.save(transaction_id="7", from_account_id="12", to_account_id="11").startswith("✅")  # turned round
+    assert site.save(transaction_id="7", transaction_type="transfer", amount=5).startswith("✅")
+    assert site.sides(2) == ("12", "11") and not site.queries
+    one_sided = Site(txn(7, A), txn(8, target=B))
+    assert one_sided.save(transaction_id="7", description="New").startswith("✅") and not one_sided.queries
+
+
+def test_moving_one_side_looks_only_in_the_new_account():
+    site = Site(txn(7, A, B), txn(8, target=C), txn(9, A))
+    out = site.save(transaction_id="7", to_account_id="13")
+    assert "• 8 |" in out and "• 9 |" not in out and [q["accountId"] for q in site.queries] == ["13"]
+
+
+@pytest.mark.parametrize("before, args, sides", [
+    (dict(source=A), {"to_account_id": "12"}, ("11", "12")),
+    (dict(target=B), {"from_account_id": "11"}, ("11", "12")),
+    (dict(source=A, target=B), {"to_account_id": "13"}, ("11", "13")),
+    (dict(account=A, kind="expense"), {"transaction_type": "transfer", "to_account_id": "12"}, ("11", "12")),
+    (dict(account=B, kind="income"), {"transaction_type": "transfer", "from_account_id": "11"}, ("11", "12")),
+    (dict(account=B, kind="income"), {"transaction_type": "transfer"}, ("", "12"))])
+def test_a_side_that_is_not_passed_stays(before, args, sides):
+    """It used to be emptied, which moved the transfer to the other account instead of adding that account."""
+    site = Site(txn(7, **before))
+    assert site.save(transaction_id="7", **args).startswith("✅") and site.sides() == sides
+
+
+def test_an_expense_made_a_transfer_is_checked():
+    site = Site(txn(7, account=A, kind="expense"), txn(8, account=B, kind="income"))
+    out = site.save(transaction_id="7", transaction_type="transfer", to_account_id="12")
+    assert "• 8 | 2026-06-10 | income" in out and not site.posted
+
+
+NEW = dict(description="Move money", amount=500, transaction_type="transfer", date="2026-06-10")
+
+
+@pytest.mark.parametrize("copy", [txn(8, A), txn(8, target=B), txn(8, A, B)])
+def test_a_new_transfer_between_two_accounts_is_checked_on_both_sides(copy):
+    site = Site(copy)
+    out = site.save(**NEW, from_account_id="11", to_account_id="12")
+    assert out.startswith("❌ Not saved: this new transfer") and out.count("• 8 |") == 1 and not site.posted
+    assert "don't add another" in out
+    out = site.save(**NEW, from_account_id="11", to_account_id="12", not_duplicates=["8"])
+    assert out.startswith("✅") and len(site.posted) == 1
+
+
+def test_a_new_one_sided_transfer_is_not_checked():
+    site = Site(txn(8, target=B))
+    assert site.save(**NEW, to_account_id="12").startswith("✅")
+    assert not any("amount" in q for q in site.queries)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_future_copy_is_searched_for_by_keyword(broken):
+    """Buxfer leaves future dates out of a list. A description it can't search for doesn't block the save."""
+    day = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+    site = Site(txn(7, A, date=day), txn(8, target=B, date=day), broken_search=broken)
+    out = site.save(transaction_id="7", to_account_id="12")
+    assert out.startswith("✅" if broken else "❌ Not saved") and bool(site.posted) == broken
+
+
+def test_a_check_that_fails_saves_nothing():
+    site = Site(txn(7, A))
+    site.fetch_transactions = AsyncMock(side_effect=apix.Problem("Buxfer returned an error"))
+    assert site.save(transaction_id="7", to_account_id="12").startswith("❌") and not site.posted
+
+
+def test_an_account_outside_the_limit_is_refused_before_looking(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    site = Site(txn(7, A), txn(8, target=B))
+    out = site.save(transaction_id="7", to_account_id="12")
+    assert out.startswith("🔒") and not site.queries and not site.posted
+
+
+@pytest.mark.parametrize("args, noted", [
+    ({"transaction_id": "7", "to_account_id": "12"}, True), ({**NEW, "from_account_id": "11", "to_account_id": "12"}, True),
+    ({**NEW, "account_id": "11", "to_account_id": "12"}, True), ({**NEW, "to_account_id": "12"}, False),
+    ({"transaction_id": "7", "description": "New"}, False)])
+def test_the_public_api_says_that_it_did_not_look(args, noted):
+    with patch.object(credentials, "get_session", return_value=""), patch.object(credentials, "get_token", return_value="t"), \
+         patch.object(public_api, "public_set_transaction", AsyncMock(return_value="✅ ok")):
+        out = asyncio.run(tools.transactions.save_transaction(**args))
+    assert out.startswith("✅ ok") and ("Not checked for duplicates" in out) == noted
+
+
+def test_codes():
+    assert transfers.codes("Transfer To Account 321 CAxy9012, ref: 77-12345") == {"caxy9012", "12345"}
+    assert transfers.codes(None) == set()

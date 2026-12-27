@@ -92,7 +92,7 @@ def test_the_old_forms_are_still_taken():
 def test_old_forms_reach_the_tool_as_before():
     seen = {}
 
-    async def record(a):
+    async def record(a, not_duplicates=()):
         seen.update(a)
         return "✅"
 

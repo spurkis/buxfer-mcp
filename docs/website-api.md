@@ -249,7 +249,7 @@ The two sides of a real transfer rarely look identical:
 - Dates can differ by a few days of transit; the source side is usually earlier.
 - Amounts can differ when the sender deducts a fee, or for a currency exchange. Treat those as unmatched.
 
-Most duplicates arrive from synced bank imports. The risky write is setting both accounts on an existing one-sided transfer, so a write tool should check the other account for a likely match first and warn, without changing what Buxfer itself does.
+Most duplicates arrive from synced bank imports. The risky write is setting both accounts on an existing one-sided transfer, so `save_transaction` looks in the other account for a likely copy first, and saves nothing if there is one (see [Safeguards](design.md#safeguards-for-destructive-actions)).
 
 ## Options for the MCP server without storing a password
 
