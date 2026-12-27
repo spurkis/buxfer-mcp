@@ -121,6 +121,29 @@ def test_nothing_deleted_if_any_id_is_missing_or_split():
     assert "8: part of a split" in out and "9: part of a split" in out and "10: not found" in out
 
 
+def test_a_deleted_transaction_says_so():
+    """Buxfer still gives the record, and only its edit form says that it's deleted (live 2026-12-27)."""
+    gone = dict(canEdit=False, canDelete=False, canSplit=True)
+    site = Site([txn(7, **gone), txn(8, **gone), txn(9, canEdit=False, canDelete=False, canSplit=False)])
+    site.deleted = ["7"]
+    for tool in (tools.bulk.delete_transactions, tools.bulk.edit_transactions, tools.transactions.save_transaction):
+        for tid, why in (("7", "already deleted"), ("8", "doesn't say why"), ("9", "part of a split")):
+            out = call(site, tid) if tool is tools.bulk.delete_transactions else edit(site, tool, tid)
+            assert out.startswith("❌") and why in out and site.deleted == ["7"]
+            assert (why == "part of a split") == ("split" in out)
+
+
+def edit(site, tool, tid):
+    ps = site.patches()
+    for p in ps:
+        p.start()
+    try:
+        return run(tool(**{"transaction_ids" if "transactions" in tool.__name__ else "transaction_id": tid}, memo="x"))
+    finally:
+        for p in reversed(ps):
+            p.stop()
+
+
 def test_policy_checked_before_deleting(monkeypatch):
     monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
     site = Site([txn(7), txn(8, account=12)])

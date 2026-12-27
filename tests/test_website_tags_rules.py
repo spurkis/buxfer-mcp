@@ -20,6 +20,9 @@ def run(coro):
     return asyncio.run(coro)
 
 
+EXPENSE = {"filter": "transaction_type", "matchType": "equal", "value": "3"}  # a filter, as Buxfer keeps it
+
+
 class Site:
     """Fake website: tags, rules and accounts; applies posted tag and rule forms."""
 
@@ -27,7 +30,7 @@ class Site:
         self.tags = [{"id": 1, "name": "Sample", "parentId": -1}, {"id": 2, "name": "Sample / Sub", "parentId": 1},
                      {"id": 3, "name": "Other", "parentId": -1}]
         self.accounts = [{"id": 11, "name": "Sample Account"}, {"id": 12, "name": "Live Account"}]
-        self.rules = [{"id": 500, "data": {"filters": [{"filter": "account", "matchType": "equal", "value": "11"}],
+        self.rules = [{"id": 500, "data": {"filters": [{"filter": "account", "matchType": "equal", "value": "11"}, dict(EXPENSE)],
                                            "actions": [{"action": "tag_add", "value": [{"name": "Sample"}]}]}},
                       {"id": 501, "data": {"filters": [{"filter": "description", "matchType": "contains_text", "value": "x"}],
                                            "actions": [{"action": "tag_add", "value": [{"name": "Other"}]}]}}]
@@ -85,7 +88,8 @@ class Site:
             n = sum(1 for k in fields if k.startswith("filter-"))
             m = sum(1 for k in fields if k.startswith("action-"))
             sets = [(fields[f"action-{i}"], fields[f"value-{fields[f'action-{i}']}-action-{i}"]) for i in range(m)]
-            data = {"filters": [{"filter": fields[f"filter-{i}"], "matchType": "x", "value": "v"} for i in range(n)],
+            data = {"filters": [{"filter": k, "matchType": fields[f"matchType-{k}-filter-{i}"], "value": fields[f"value-{k}-filter-{i}"]}
+                                for i in range(n) for k in [fields[f"filter-{i}"]]],
                     "actions": [{"action": a, "value": self.transfer_account(v, sets) if a.startswith("transfer_set") else "v"}
                                 for a, v in sets]}
             if fields.get("id"):
@@ -243,6 +247,9 @@ def test_delete_tags_not_confirmed():
 
 # --- rules ---
 
+IS_EXPENSE = RF(field="transaction_type", value="expense")
+
+
 def test_create_rule_maps_names_and_reads_back():
     site = Site()
     out = site.call(tools.rules.save_rule,
@@ -283,10 +290,75 @@ def test_rule_needs_an_allowed_account_filter_when_accounts_are_limited(monkeypa
     site = Site()
     out = site.call(tools.rules.save_rule, [RF(field="description", value="SHOP")], [RA(action="tag_add", value="Sample")])
     assert out.startswith("🔒") and "account = ..." in out
-    out = site.call(tools.rules.save_rule, [RF(field="account", value="Live Account")], [RA(action="tag_add", value="Sample")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="Live Account"), IS_EXPENSE], [RA(action="tag_add", value="Sample")])
     assert out.startswith("🔒") and site.posts == []
-    out = site.call(tools.rules.save_rule, [RF(field="account", value="Sample Account")], [RA(action="tag_add", value="Sample")])
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="Sample Account"), IS_EXPENSE], [RA(action="tag_add", value="Sample")])
     assert out.startswith("✅")
+
+
+@pytest.mark.parametrize("extra", [[], [RF(field="transaction_type", match="!=", value="expense")],
+                                   [RF(field="transaction_type", value="6")], [RF(field="description", value="expense")]])
+def test_a_rule_needs_a_type_with_one_account_when_accounts_are_limited(monkeypatch, extra):
+    site = Site()
+    args = [RF(field="account", value="11"), *extra], [RA(action="tag_add", value="Sample")]
+    choices = [("3", "Expense"), ("4", "Income"), ("6", "Transfer")]
+    monkeypatch.setattr(apix, "parse_form_options", lambda html: {"value-transaction_type-filter-0": choices})
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    out = site.call(tools.rules.save_rule, *args)
+    assert out.startswith("🔒") and "transaction_type = ..." in out and site.posts == []
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    assert site.call(tools.rules.save_rule, *args).startswith("✅")
+
+
+def test_a_types_label_counts_before_its_number(monkeypatch):
+    """If Buxfer renumbered its menu, a known number could stand for a transfer."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    monkeypatch.setattr(apix, "parse_form_options", lambda html: {"value-transaction_type-filter-0": [("3", "Transfer")]})
+    site = Site()
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), RF(field="transaction_type", value="3")],
+                    [RA(action="tag_add", value="Sample")])
+    assert out.startswith("🔒") and site.posts == []
+
+
+def test_a_type_that_is_not_from_buxfers_menu_does_not_count(monkeypatch):
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    monkeypatch.setattr(apix, "parse_form_options", lambda html: {})
+    site = Site()
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), IS_EXPENSE], [RA(action="tag_add", value="Sample")])
+    assert out.startswith("🔒") and site.posts == []
+
+
+@pytest.mark.parametrize("type_filter, allowed", [
+    (EXPENSE, True), ({**EXPENSE, "value": 9}, True), ({**EXPENSE, "value": "Income"}, True),
+    (None, False), ({**EXPENSE, "matchType": "not_equal"}, False), ({**EXPENSE, "value": "6"}, False),
+    ({**EXPENSE, "value": ["3", "6"]}, False), ({**EXPENSE, "value": None}, False), ({**EXPENSE, "value": []}, False)])
+def test_an_old_rules_type_filter_is_checked(monkeypatch, type_filter, allowed):
+    for args in ((tools.rules.delete_rules, "500"),
+                 (tools.rules.save_rule, [RF(field="account", value="11"), IS_EXPENSE], [RA(action="tag_add", value="Sample")], "500")):
+        for limit in ("11", "all"):
+            monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", limit)
+            site = Site()
+            site.rules[0]["data"]["filters"][1:] = [type_filter] if type_filter else []
+            out = site.call(*args)
+            assert bool(site.posts) == (allowed or limit == "all")
+            assert site.posts or out.startswith("🔒") and "Rule 500, as it is now" in out and "Rules page" in out
+
+
+@pytest.mark.parametrize("lost", [0, 1])
+def test_a_limiting_filter_that_does_not_read_back_is_a_warning(monkeypatch, lost):
+    site = Site()
+    post = site.post_form
+
+    async def post_form(*args):
+        await post(*args)
+        site.rules[-1]["data"]["filters"][lost]["value"] = "12"
+    site.post_form = post_form
+    args = [RF(field="account", value="11"), IS_EXPENSE], [RA(action="tag_add", value="Sample")]
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "11")
+    out = site.call(tools.rules.save_rule, *args)
+    assert out.startswith("⚠️ Saved, but the rule's account and type filters") and "active now" in out and len(site.posts) == 1
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "all")
+    assert site.call(tools.rules.save_rule, *args).startswith("✅")
 
 
 def test_rule_tags_must_be_allowed(monkeypatch):
@@ -301,7 +373,7 @@ def test_replace_rule_checks_the_old_rule_too(monkeypatch):
     site = Site()
     out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")], rule_id="501")
     assert out.startswith("🔒") and site.posts == []  # 501 isn't limited to an allowed account
-    out = site.call(tools.rules.save_rule, [RF(field="account", value="11")], [RA(action="tag_add", value="Sample")],
+    out = site.call(tools.rules.save_rule, [RF(field="account", value="11"), IS_EXPENSE], [RA(action="tag_add", value="Sample")],
                     rule_id="500", apply_to_past=True)
     assert site.posts[0][1]["id"] == "500" and site.posts[0][1]["applyRule"] == "on"
     assert out.startswith("✅ Replaced the rule. It was also applied") and "Rule 500" in out
@@ -320,7 +392,7 @@ def test_rule_input_errors():
 
 TRANSFER = RA(action="type_edit", value="Transfer")
 SOURCE, DESTINATION = "transfer_set_source", "transfer_set_destination"
-FROM_11 = [RF(field="account", value="11")]
+FROM_11 = [RF(field="account", value="11"), IS_EXPENSE]
 
 
 @pytest.mark.parametrize("rule_id", ["", "500"])
@@ -341,7 +413,6 @@ def test_a_transfer_rule_can_be_replaced_with_what_list_rules_shows(monkeypatch)
     site = Site()
     actions = [TRANSFER, RA(action=SOURCE, value="11")]
     assert site.call(tools.rules.save_rule, FROM_11, actions).startswith("✅")
-    site.rules[-1]["data"]["filters"] = [{"filter": "account", "matchType": "equal", "value": "11"}]
     saved = site.rules[-1]["data"]["actions"][1]
     assert saved["value"] == {"id": 11, "name": "Sample Account"}
     assert f'{SOURCE} "Sample Account"' in site.call(tools.rules.list_rules, "sample account")

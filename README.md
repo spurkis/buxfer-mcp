@@ -147,7 +147,7 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 | Variable | Values | Default |
 | --- | --- | --- |
 | `BUXFER_WRITES` | which kinds of write are on: `on` (or `yes`, `true`, `all`) for every kind, or a list of `transactions`, `tags`, `rules`, `repeats`, `budgets`, `sync` (e.g. `transactions, tags`). `off` (or `no`, `false`) or unset: none | off |
-| `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them, and any transfer source or destination it sets must be one of them too | every account |
+| `BUXFER_WRITE_ACCOUNTS` | the accounts any write may touch, comma-separated: account names, name patterns where `*` matches anything (`Loan *`), or account ids. Names ignore case. `all` or `*` means every account. A rule must then have an `account =` filter for one of them and be limited to a type with one account, and any transfer source or destination it sets must be one of them too | every account |
 | `BUXFER_WRITE_TAGS` | the tags that writes may create, change or delete, add with a rule, or put on or take off a transaction, and the tags whose budgets they may create, change or delete, comma-separated: full tag names or `*` patterns, matched like account names: the whole name, ignoring case, with `*` for any characters (`Test` is only that tag; `Test, Test / *` adds the tags under it). `all` or `*` means every tag | every tag |
 | `BUXFER_WRITE_REPEATS` | the repeating transactions that writes may create, change or delete (a new name must match too), comma-separated: names, `*` patterns or ids, matched like accounts. An entry of digits only is an id. `all` or `*` means every one | every repeating transaction |
 | `BUXFER_ALLOW_RECONCILE` | `no` (or `false`, `off`): Claude can't set a transaction's status to Reconciled, nor save a rule that does. Uploads are only checked afterwards (below). `yes`, `true` and `on` allow it | yes |
@@ -162,6 +162,17 @@ Writes are **off** by default: Claude can read your Buxfer data but not change i
 **What the tag limit does on transactions.** A tag outside the limit can't be added to a transaction or removed from one. It can stay where it is, so you can still change the other fields. When a save replaces a transaction's tags, list such a tag again to keep it. When splitting a transaction, or changing its pieces, put such a tag on at least one piece. Removing the splits is refused if such a tag is only on the pieces. Deleting a transaction needs only the account limit. With the limit set, `upload_statement` refuses a CSV's tags column and asks Buxfer not to import tags from any file (tested with QIF only, so check the tags after uploading another kind). Buxfer's own rules can still tag new transactions.
 
 **What the limits do on a transaction without an account.** With `BUXFER_WRITE_ACCOUNTS` listing only some accounts, a transaction can be changed, split or deleted only if Buxfer says which account it's in, both accounts for a transfer between two. One where that can't be read is refused: change it on Buxfer's website.
+
+**What the account limit does on rules.** A transfer has two accounts, so with `BUXFER_WRITE_ACCOUNTS` listing only some, a rule also needs a `transaction_type =` filter for expense, income or refund. For two of these types, save two rules. A rule already in Buxfer that lacks these filters can't be replaced or deleted from here: do that on Buxfer's Rules page.
+
+**What the account limit does on uploads.** With `BUXFER_WRITE_ACCOUNTS` listing only some accounts, `upload_statement` refuses a file that names another account, or that it can't check:
+
+- **OFX, QFX:** one account's statement per file, without the account number of a transfer's other side.
+- **QIF:** only a plain bank, cash or credit card list. Leave out the category (`L`) and split (`S`, `E`, `$`) lines.
+- **CSV:** a `type` column can't be imported, so ignore it.
+- **IIF, JSON:** refused.
+
+You can still upload such a file on Buxfer's website.
 
 **What the limits do on repeating transactions.** Turn on `repeats` in `BUXFER_WRITES`. A repeating transaction must then pass every limit: its name or id, every account on it and every tag on it. For a change, that goes for what it has now and what it would have. Buxfer adds its transactions from then on, even if `transactions` is off. Names aren't unique, so a name in `BUXFER_WRITE_REPEATS` allows every repeating transaction that has it; `BUXFER_WRITE_ACCOUNTS` is the stronger limit. A new one has no id yet, so with only ids listed none can be created. A name with a comma needs a `*` pattern or the id.
 

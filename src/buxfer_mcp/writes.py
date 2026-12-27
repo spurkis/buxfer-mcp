@@ -125,6 +125,33 @@ async def check_transactions(found, new_accounts=()):
             [f"Transaction {ident(t.get('id'))}: {quote(t.get('description'))}" for t in unread])
     await check_policy(set(new_accounts).union(*map(txn_accounts, found)))
 
+async def is_deleted(tid):
+    """Whether Buxfer says the transaction is deleted: only its edit form does, as the record is still there. Any other
+    error is raised."""
+    try:
+        await apix.get_form("/transaction/edit", {"id": tid})
+    except apix.BuxferError as e:
+        if "deleted" in e.says.lower():
+            return True
+        raise
+    return False
+
+async def why_locked(t):
+    """Why this transaction, as read, can't be changed or deleted, or "" when it can."""
+    piece = "part of a split (remove it with unsplit_transaction first)"
+    if t.get("isSplit"):
+        return piece
+    if t.get("canEdit") is not False:
+        return ""
+    try:
+        if await is_deleted(str(t.get("id"))):
+            return "already deleted (the person can restore it in Buxfer within 45 days)"
+    except apix.BuxferError:
+        pass  # it's locked either way, so go by the record
+    if t.get("canSplit") is True:  # a piece of a split has it false
+        return "Buxfer doesn't let it be changed, and doesn't say why"
+    return piece
+
 DELETES_BUDGET = "Deleting a tag deletes its budget too"
 RENAMES_BUDGET = "Renaming a tag renames it on its budget too"
 
