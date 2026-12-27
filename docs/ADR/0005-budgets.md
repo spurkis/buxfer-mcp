@@ -120,7 +120,7 @@ The answer shows entries in the format of `list_budgets`, before and after for a
 
 ### Budgets for all accounts
 
-This is Buxfer's default: its wizard starts with the account blank. Seen live, a budget saved that way comes back with an edit form that has no account selected, no "No account" choice and a blank `accountId`. It never says "all accounts", and a budget whose account was closed might look the same (not known).
+This is Buxfer's default: its wizard starts with the account blank. Seen live, a budget saved that way, or changed to "No account", comes back with an edit form that has no account selected, no "No account" choice and a blank `accountId`. It never says "all accounts", and a budget whose account was closed might look the same (not known).
 
 - **Exactly that form counts as all accounts,** so with accounts limited such a budget is refused, whichever of the two it is. That keeps the account limit whole. Any other form without a selected account stops the write.
 - **With every account allowed** it can be created, changed and deleted. A change that doesn't ask for another account posts the blank as it came, as Buxfer's own form does.
@@ -173,7 +173,7 @@ Checks 1 to 11 use a fake Buxfer. The rest are live, on test accounts and a test
 15. **Live.** On an unused test tag, create one of each other period, one for income, and one with rollover on, each deleted with `whole_budget` before the next. Each reads back as asked. Note the first day of each period.
 16. **Live.** Turn rollover on from the current period on, and note the amounts carried over in later periods. Then change the amount for a later period only. The website shows it there, the old amount before and after it, and rollover still on in all of them. The carried amounts differ only by what the change explains.
 17. **Live.** Change the amount from the current period on, then the account from a later one on. Every later entry has the new amount, and the account changes only from its date on. Then delete one later period, and from an earlier one on, across the gap. Only the periods before are left. Then create: it's refused. Then delete `whole_budget`: the tag has no budget.
-18. **Live, only with the maintainer's yes for that run,** as the live test rules allow test accounts only: create a budget for all accounts on the test tag, change its amount, change it to one test account and back, and delete it.
+18. Done live once, 2026-12-26 (Toronto time), with the maintainer's yes, and passed. It isn't to be repeated: live tests use test accounts only.
 19. **Live, before the create tool is merged.** With Buxfer's own forms, create a monthly budget that started last month and delete it from this month on, so that it has ended (Buxfer accepts a start in the past, the tool doesn't). Read each of the three signs by itself and note what it says. Then create again: it's refused, and the old one is still listed. Delete `whole_budget`.
 20. **Live.** After every write, all other budgets are the same as in the copy saved before check 12.
 
