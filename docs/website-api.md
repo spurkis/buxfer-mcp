@@ -1,6 +1,6 @@
 # Buxfer website API (`/apix`, `/w/...`)
 
-Observed 2026-12-17 to 2026-12-21 from Buxfer's own web app while signed in: reads first, then writes on test accounts and test tags only (see [testing.md](testing.md), which also lists what is not yet tested). Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
+Observed from 2026-12-17 on, from Buxfer's own web app while signed in: reads first, then writes on test accounts and test tags only (see [testing.md](testing.md), which also lists what is not yet tested). Buxfer doesn't document this API and can change it without notice. Treat everything here as "seen working", not as a contract.
 
 ## Two APIs
 
@@ -9,7 +9,7 @@ Observed 2026-12-17 to 2026-12-21 from Buxfer's own web app while signed in: rea
 | Base | `https://www.buxfer.com/api/<command>` | `https://www.buxfer.com/apix/<resource>` |
 | Docs | [buxfer.com/help/api](https://www.buxfer.com/help/api) | none |
 | Auth | `token` query parameter from `POST /api/login` | browser session cookie from `POST /apix/session` |
-| Used by | the MCP server today | Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
+| Used by | the MCP server's fallback, without a website session | the MCP server; Buxfer's web app; [buxfer-ts-client](https://github.com/nisan-tagar/buxfer-ts-client) `src/apix/` |
 | Memo, currency, splits, attachments, rules | no | yes |
 
 ## Sign-in
@@ -32,16 +32,16 @@ All return JSON. Lists return `{items, numTotalItems, navStart, listSize, ...}`.
 | `GET /apix/rules?navStart=1` | all rules (several hundred came back in one page) | each `{id, data: {filters[], actions[]}}`. Filter: `{filter, matchType, value, valueForDisplay}`, e.g. `description`/`phrase`, `account`/`equal` (value is the account id). Action: `{action, value, valueForDisplay}`, e.g. `tag_add` with a list of `{id, name, relativeName, parentId}` tags. |
 | `GET /apix/accounts?navStart=1` | accounts | adds `type`, `typeName`, `sectionName`, `bank`, `currency` (via ts-client), `balanceInDefaultCurrency`. |
 
-Web pages such as `/a/transactions` and `/transaction/details` return HTML fragments for the old UI, not JSON. Ignore them.
+Web pages such as `/a/transactions` and `/transaction/details` return HTML fragments for the old UI, not JSON. The server reads only the total from `/a/transactions` (see [The list page's own request](#the-list-pages-own-request-website)).
 
 ## What this means for the fields we want
 
 - **Memo:** `memo` on each transaction (free text). Useful for links to receipts. `url` is a separate field: the add and edit forms take it, but `/apix/transactions` doesn't return it, so it is read from the edit form (`GET /transaction/edit?id=<id>&__mode=async`).
 - **URL / attachment:** `hasAttachment` is a boolean only. Attachment endpoints aren't captured yet.
 - **Currency:** `currency` on each transaction (null means the account's default) and on each account.
-- **Splits** (checked on one bill split across two tags): each piece is its own transaction with its own id, amount and tag, and `canEdit`/`canSplit` false. The public API already returns the pieces, but not the parent. The parent (the bank line, which holds the memo) returned an error from `/apix/transaction?id=`; the web app reads it from the old HTML fragment `/transaction/details?id=<id>&__mode=async`. How pieces link to their parent is not yet known.
+- **Splits** (checked on one bill split across two tags): each piece is its own transaction with its own id, amount and tag, and `canEdit`/`canSplit` false. The public API returns the pieces, but not the parent. The parent (the bank line, which holds the memo) returned an error from `/apix/transaction?id=`; the web app reads it from the old HTML fragment `/transaction/details?id=<id>&__mode=async`. In the lists, nothing links a piece to its parent, but the split form of a piece is its parent's (below).
 - **Rules:** fully readable, as above.
-- **Writes:** adding, editing, deleting and splitting transactions, and adding tags, are captured below.
+- **Writes** are below: transactions (add, edit, delete, split, upload), tags, rules, repeating transactions, budgets and syncs.
 
 ## Adding a transaction (website)
 
@@ -106,7 +106,7 @@ The search box and the advanced search both load the transaction list, and `/api
 - A keyword search also returns future transactions; without `keywords` they are left out, with or without a date range. To find one after saving it, send its date and its description as `keywords`.
 - **The keyword search lags a save by up to about a second:** of five new rows, one was found at once and all five after 0.8 s (22 Dec 2026). Accents, `&` and double spaces in a description are kept and found.
 - `tagId=0` returns untagged transactions. `status` also takes `reconciled` (or `2`).
-- Pages are always 10: `listSize`, `pageSize`, `numItems`, `limit`, `count`, `perPage` and `rows` are all ignored (2026-12-19).
+- The page size can't be chosen (10 on the first page, up to 50 on later ones): `listSize`, `pageSize`, `numItems`, `limit`, `count`, `perPage` and `rows` are all ignored (2026-12-19).
 - **Unknown parameters are ignored, not refused** (for example `tagName`): the request returns the unfiltered list. A tool must check its own parameter names.
 
 ## Uploading a statement (website)
@@ -153,7 +153,7 @@ The search box and the advanced search both load the transaction list, and `/api
   - `type` is a word and `transactionType` the form's code: `expense` and 3, `income` and 4, `transfer` and 6. A refund wasn't seen.
   - A transfer has `fromAccountId`, `toAccountId`, `fromAccount` and `toAccount`, and no `accountId` or `account`. With no destination, `toAccountId` is null and `toAccount` is an account of id 0 named "None".
   - Every 2 weeks, posted as `custom` with `customPeriodUnit` 1 and `periodSize` 2, is stored as `periodUnit` `week`, `periodSize` 2.
-  - A repeat that starts today keeps today as its `startDate`, and its `nextExecution` is the date after.
+  - A repeat that starts today keeps today as its `startDate`, and its `nextExecution` is the date after. A daily one, set to add its transactions, added its first the next day and none for the day it was made (seen once, 2026-12-26). Whether that's always so isn't known.
 - **Skipping a later date splits a repeat into parts under the same id.** `/apix/reminders` shows only the current part: its `stopDate` is the day before the skipped date (or the part's only date, if it has one), while the calendar carries on after the gap. `schedule_future` acts only on the part that has its date. Once the current part is deleted, the list shows the next one. So a tool must look in the calendar, and delete each part.
 - **The delete form's choices depend on the date.** On the first date of a part they are `event` and `schedule_future` (labelled "All events in this schedule"). When it's the part's only date there are none, just a hidden `editMode` of `event`.
 - **Changing a repeat, seen live 2026-12-25:**
@@ -252,6 +252,8 @@ Most duplicates arrive from synced bank imports. The risky write is setting both
 
 ## Options for the MCP server without storing a password
 
-1. **Browser-side reads (no secrets).** A skill runs the GET calls above inside a browser where the owner is already signed in, and saves the results (for example a rules export). The MCP server stays on the public API.
-2. **Session cookie in the OS keyring (chosen).** The owner signs in on Buxfer's own page, and only the resulting session cookie is saved to the OS keyring, where the server reads it. Nothing goes in the Claude config file. It stops working when the session expires (lifetime unknown); `GET /apix/session` tells the server when to ask for a fresh one. See [design.md](design.md).
+Weighed before the server used the website API; option 2 was built.
+
+1. **Browser-side reads (no secrets).** A skill runs the GET calls above inside a browser where the owner is already signed in, and saves the results (for example a rules export). The MCP server would have stayed on the public API.
+2. **Session cookie in the OS keyring (chosen).** The owner signs in on Buxfer's own page, and only the resulting session cookie is saved to the OS keyring, where the server reads it. Nothing goes in the Claude config file. It stops working when the session expires (after about six months, in the maintainer's use); `GET /apix/session` tells the server when to ask for a fresh one. See [design.md](design.md).
 3. **Password in a keyring or config:** rejected; the server never handles the password.

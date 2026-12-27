@@ -29,21 +29,25 @@ The code is in `src/buxfer_mcp/`; file names in this guide are relative to it. `
 - **Transport**: stdio (standard input/output)
 
 ### Security Features
-- **Keyring Credentials**: API token and website session in the OS keyring (`credentials.py`); `BUXFER_TOKEN` / `BUXFER_SESSION_COOKIE` env vars are a plain-text fallback
+- **Keyring Credentials**: website session and API token in the OS keyring (`credentials.py`); `BUXFER_TOKEN` / `BUXFER_SESSION_COOKIE` env vars are a plain-text fallback
 - **No Password Handling**: the server never reads or stores the Buxfer password; the person types it into Buxfer's own page (`login.py`)
 - **HTTPS Only**: All API communications encrypted
 
 ## Implementation Details
 
 ### Authentication Flow
-1. User obtains a token via POST to `/api/login` (README step 4) and saves it in the OS keyring (service `buxfer-mcp`, entry `api-token`)
-2. Server reads it on every request (so keyring changes apply without a restart) from the keyring, else from `BUXFER_TOKEN` (copied into the keyring once on start when possible)
-3. Token appended as query parameter to all public API requests
-4. Website session: `sign_in` runs `login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `buxfer_apix.py` sends them as a `Cookie` header. `sign_in` then checks the API token (`GET /api/tags`) and reports where it comes from
+1. Website session (every tool): `sign_in` runs `login.py` in its own process; it opens a Playwright browser window, waits for `GET /apix/session` to succeed, and saves the cookies to the keyring (entry `web-session`). `apix.py` sends them as a `Cookie` header. `sign_in` then checks the API token (`GET /api/tags`) and reports where it comes from
+2. API token (optional fallback): the person gets one with the README's snippet (step 4), which saves it in the keyring (service `buxfer-mcp`, entry `api-token`)
+   - Server reads it on every request (so keyring changes apply without a restart) from the keyring, else from `BUXFER_TOKEN` (copied into the keyring once on start when possible)
+   - Token appended as query parameter to all public API requests
 
 ### API Communication Pattern
 ```python
-# Token passed as query parameter (not header)
+# Website API: session cookie; a write gets Buxfer's form first, then posts it
+GET https://www.buxfer.com/apix/accounts
+POST https://www.buxfer.com/w/transaction/add?__mode=async
+
+# Public API (fallback): token passed as query parameter (not header)
 GET https://www.buxfer.com/api/accounts?token=YOUR_TOKEN
 POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 ```
@@ -76,13 +80,11 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 - No parameters needed
 - Returns all accounts with IDs, names, banks, balances
 - No currency symbol or grand total: the API does not give currencies, and accounts may differ
-- Shows last sync timestamp for connected accounts
+- Shows the last sync date for accounts that can sync
 
 **Response Format**:
 - Emoji indicators for visual clarity
-- Formatted currency values
-- Account grouping by type
-- Summary statistics
+- Amounts with two decimals, and the account's currency when it isn't the default
 
 **API Endpoint**: `GET /apix/accounts` (website), `GET /api/accounts` (fallback)
 
@@ -113,11 +115,15 @@ POST https://www.buxfer.com/api/transaction_add?token=YOUR_TOKEN
 
 Takes the filters of `list_transactions` in the same form; `account_id` may hold several ids. Website only, never the public API. The numbers are the totals on the website's list page (`apix.fetch_total`, `/a/transactions`).
 
+#### The other tools
+
+The overview above and docs/design.md describe them; each tool's own description lists its arguments.
+
 ### Error Handling
 
 The server implements comprehensive error handling:
 
-1. **Token Validation**: Checks for token presence before API calls
+1. **Credentials**: Without a website session, or a token where one will do, a tool answers 🔒 and asks for `sign_in`
 2. **HTTP Errors**: Catches and reports connection/timeout issues
 3. **API Errors**: Parses Buxfer API error responses
 4. **Parameter Validation**: Validates required parameters
@@ -218,6 +224,8 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 - User needs to find specific transactions
 - User wants spending analysis by category/time
 
+For every other tool, its own description says when to use it.
+
 ### Conversation Flow Recommendations
 
 1. **Account Discovery First**: 
@@ -240,7 +248,7 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 
 ### API Limitations
 - 10 to 50 transactions per request on the website, 100 on the public API
-- Token may expire (require refresh)
+- The website session and the token may expire (sign in again, or save a new token)
 - Rate limiting may apply (not documented); a 429 or 503 pauses every request (`pacing.py`)
 
 ### Server Limitations
@@ -259,7 +267,10 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 
 ### Common Issues
 
-**"No Buxfer API token"**
+**"Not signed in to Buxfer's website"**
+- Ask Claude to sign in to Buxfer (`sign_in`)
+
+**"No Buxfer API token"** (only the fallback needs one)
 - Check the keyring entry (service `buxfer-mcp`, entry `api-token`) or `BUXFER_TOKEN` in the config
 - Verify no extra spaces in token
 - Confirm token hasn't expired
@@ -271,7 +282,7 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
 **"Unexpected response format"**
 - May indicate API changes
 - Check Buxfer API status
-- Verify token is still valid
+- Sign in again with `sign_in`
 
 **"Module not found" / import errors**
 - Ensure dependencies are installed (`pip install -r requirements.txt`)
@@ -284,32 +295,20 @@ All tools return text only (`structured_output=False`, docs/ADR/0003), with:
    .venv/bin/python -c "import mcp, httpx; print('ok')"
    ```
 
-2. **Test API Manually**:
-   ```bash
-   curl "https://www.buxfer.com/api/accounts?token=YOUR_TOKEN"
-   ```
+2. **Test the Credentials**: ask Claude to sign in to Buxfer. `sign_in` checks the website session, and the API token if one is saved
 
 3. **View Server Logs**:
    - Check Claude Desktop developer console
-   - Look for stderr output from container
-
-4. **Validate Token**:
-   ```bash
-   curl -X POST https://www.buxfer.com/api/login \
-     -d "email=YOUR_EMAIL" \
-     -d "password=YOUR_PASSWORD"
-   ```
+   - Look for the server's stderr output
 
 ## Extension Possibilities
 
 ### Potential Future Features
-1. **Transaction Editing**: Add edit and delete capabilities
+1. **Transfer duplicates**: Warn when the other side of a transfer may already be there (docs/design.md, Safeguards; planned, not built)
 2. **Budget Management**: Change a budget's period, type or start (docs/ADR/0005)
-3. **Tag Management**: Create and manage transaction tags
-4. **Loan Tracking**: Manage IOUs and group expenses
-5. **Report Generation**: Generate spending reports
-6. **Recurring Transactions**: Set up automatic transaction rules
-7. **Statement Upload**: Upload bank statements via API
+3. **Repeating transactions**: Change a date again that was already changed by itself (docs/ADR/0004)
+
+What's out of scope is listed in docs/design.md.
 
 ### Adding New Tools
 
@@ -377,7 +376,7 @@ Add a scenario to `tests/test_marking.py`, so hostile text is tried in it.
 ## Maintenance
 
 ### Regular Tasks
-1. **Token Refresh**: When expired or compromised
+1. **Sign in again**: When the website session expires; the same for the token, if one is saved
 2. **Dependency Updates**: Update Python packages
 3. **API Monitoring**: Watch for Buxfer API changes
 
@@ -391,7 +390,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # Restart Claude Desktop
-# No config changes needed if token unchanged
+# No config changes needed
 ```
 
 ## Support Resources
@@ -408,7 +407,7 @@ pip install -r requirements.txt
 ---
 
 **Version**: 1.1.0 (see `version.py`)  
-**Last Updated**: 2024  
+**Last Updated**: December 2026  
 **Compatibility**: Claude Desktop with MCP support  
 **Python Version**: 3.11+  
 **MCP Version**: Python SDK 2.4.0 (`requirements.txt`)

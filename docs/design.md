@@ -11,16 +11,16 @@ Fields: `amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, 
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 1.1 | Create | `save_transaction` (public API) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; Buxfer never matches transfers |
-| ✅ | 1.2 | Read | `list_transactions`, `count_transactions` | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 per request, with no page-size option and no total |
-| ✅ | 1.3 | Update | `save_transaction` with `transaction_id` (public API) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
+| ✅ | 1.1 | Create | `save_transaction` (website; public API as the fallback) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; Buxfer never matches transfers |
+| ✅ | 1.2 | Read | `list_transactions` (website; public API as the fallback), `count_transactions` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 on the first page, up to 50 on later ones, with no page-size option and no total; the list page, `/a/transactions`, has the total |
+| ✅ | 1.3 | Update | `save_transaction` with `transaction_id` (website; public API as the fallback) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
 | ✅ | 1.3.1 | Bulk Update | `edit_transactions` (website) | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
 | ✅ | 1.4 | Delete | `delete_transactions` (website) | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
-| ✅ | 1.4.1 | Bulk Delete |  | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` <br> ⚠️ no confirmation step (but restorable for 45 days) |
+| ✅ | 1.4.1 | Bulk Delete | `delete_transactions` (website): one at a time, not with the bulk action | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` <br> ⚠️ no confirmation step (but restorable for 45 days) |
 | ✅ | 1.5 | Split | `split_transaction`, `unsplit_transaction` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove <br> ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
-| ✅ | 1.6 | Search: Text |  | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
-| ✅ | 1.7 | Search: Filters | `list_transactions`: `accountId`, `tagId`, `startDate`, `endDate`, `status` (public API) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
-| ✅ | 1.8 | Upload (OFX, CSV) | `upload_statement` (website) | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
+| ✅ | 1.6 | Search: Text | `list_transactions`, `count_transactions`: `keywords`, `match_type` (website) | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
+| ✅ | 1.7 | Search: Filters | `list_transactions`, `count_transactions`: account, tag or untagged, dates or month, status, type, amount (website) <br> ⚠️ `list_transactions` falls back to the public API, without the amount filter | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.8 | Upload (OFX, CSV, QIF, IIF, JSON) | `upload_statement` (website) | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
 
 ### 2. Repeating Transactions (reminders)
 Fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`, `tags`, `startDate`, `stopDate`, `periodUnit`, `periodSize`, `nextExecution`, `dueDateDescription`, `editMode`
@@ -34,34 +34,34 @@ Fields: `name`, `description`, `type`, `transactionType`, `amount`, `accountId`,
 | ❌ | 2.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
 
 ### 3. Rules
-Fields: fields: `filters` (`filter`: `description`, `account`, `amount`, `date`, `transaction_type`; each with `matchType` and `value`), `actions` (`action`: `tag_add`, `type_edit`, `transfer_set_source`, `transfer_set_destination`; each with `value`)
+Fields: `filters` (`filter`: `description`, `account`, `amount`, `date`, `transaction_type`; each with `matchType` and `value`), `actions` (`action`: `tag_add`, `description_edit`, `description_remove`, `type_edit`, `status_edit`, `transfer_set_source`, `transfer_set_destination`; each with `value`)
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 3.1 | Create |  | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; actions also include `description_edit`, `description_remove`, `status_edit`; optional `applyRule` (apply to past transactions) <br> ❌ the new rule’s id is not returned |
+| ✅ | 3.1 | Create | `save_rule` (website) | ❌ | ✅ `/w/rule/add`: all fields, up to 5 filters and 5 actions; optional `applyRule` (apply to past transactions) <br> ❌ the new rule’s id is not returned |
 | ✅ | 3.2 | Read | `list_rules` (website) | ❌ | ✅ `/apix/rules` |
-| ✅ | 3.3 | Update |  | ❌ | ✅ `/w/rule/add` with `id`: all fields, replaced as a whole; `applyRule` re-applies to past transactions |
-| ✅ | 3.4 | Delete |  | ❌ | ✅ `/w/rule/delete` with `id` <br> ❌ can’t be undone; tags it already added stay |
-| ❌ | 3.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
+| ✅ | 3.3 | Update | `save_rule` with `rule_id` (website): replaces the whole rule | ❌ | ✅ `/w/rule/add` with `id`: all fields, replaced as a whole; `applyRule` re-applies to past transactions |
+| ✅ | 3.4 | Delete | `delete_rules` (website) | ❌ | ✅ `/w/rule/delete` with `id` <br> ❌ can’t be undone; tags it already added stay |
+| ✅ | 3.5 | Bulk Delete | `delete_rules` (website): up to 50, one at a time | ❌ | ❌ only a Delete All button, which a tool must never use |
 
 ### 4. Tags
-Fields: fields: `name` (full path), `relativeName`, `parentId`
+Fields: `name` (full path), `relativeName`, `parentId`
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
-| ✅ | 4.1 | Create |  | ❌ | ✅ `/w/tag/add` <br> ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
-| ✅ | 4.2 | Read | `list_tags` (public API) | ✅ `tags` | ✅ `/apix/tags` |
-| ✅ | 4.3 | Update |  | ❌ | ✅ `/w/tag/edit`: `name` and parent |
-| ✅ | 4.4 | Delete |  | ❌ | ✅ `/w/tag/delete` <br> ❌ also removes the tag from its transactions, or replaces it with the tag it was under, and deletes its budgets |
-| ❌ | 4.5 | Bulk Delete | *Out of scope* | *Out of scope* | *Out of scope* |
+| ✅ | 4.1 | Create | `save_tag` (website) | ❌ | ✅ `/w/tag/add` <br> ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
+| ✅ | 4.2 | Read | `list_tags` (website; public API as the fallback) | ✅ `tags` | ✅ `/apix/tags` |
+| ✅ | 4.3 | Update | `save_tag` with `new_name` (website) | ❌ | ✅ `/w/tag/edit`: `name` and parent |
+| ✅ | 4.4 | Delete | `delete_tags` (website) | ❌ | ✅ `/w/tag/delete` <br> ❌ also removes the tag from its transactions, or replaces it with the tag it was under, and deletes its budgets |
+| ✅ | 4.5 | Bulk Delete | `delete_tags` (website): up to 50, one at a time | ❌ | ❌ |
 
 ### 5. Budgets
-Fields: fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, `available`, `forecast`), `isOverlimit`
+Fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, `available`, `forecast`), `isOverlimit`
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 5.1 | Create | `save_budget` (website) | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
-| ✅ | 5.2 | Read | `list_budgets` | ✅ `budgets` | ✅ `/apix/budgets`: this month’s amounts <br> ✅ `/budget/edit?tagId=`: one tag’s budget, past and future |
+| ✅ | 5.2 | Read | `list_budgets` (website; this month's falls back to the public API) | ✅ `budgets` | ✅ `/apix/budgets`: this month’s amounts <br> ✅ `/budget/edit?tagId=`: one tag’s budget, past and future |
 | ✅ | 5.3 | Update | `save_budget` (website) | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent, and the form doesn’t show when it’s on |
 | ✅ | 5.4 | Delete | `delete_budget` (website) | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
 
@@ -83,7 +83,7 @@ Fields: *n/a*
 | ❌ | 7.2 | Insights, Budgets, Accounts, Tags, Reminders, Investments, Attachments | *Out of scope* | ❌ | *Out of scope* |
 
 ### 8. Membership (My Account > Settings > Membership, *read only*)
-Fields: fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id
+Fields: `plan`, `renewsOn`, `paymentMethod` (type only, e.g. Credit Card); payments: `date`, `type`, `amount` (with currency), `plan`, `period`, `method`, invoice id
 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
@@ -134,7 +134,7 @@ Because the public API only supports a small subset of actions users need. Linki
    2. **Force HTTPS**, so all requests are encrypted.
    3. **Credentials live in the OS keychain by default.** That means the website `session` and API `token`, on macOS, Windows and Linux via the `keyring` library.
    4. **Credentials in environment variables is a fallback option**, and the server logs a warning whenever it uses one as plain-text is less secure. This includes the Claude config.
-   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched with standard tools rather than this project’s code: the shell reads the password at a hidden prompt, `curl` sends it to Buxfer’s `/api/login` over HTTPS, and the `keyring` command saves the token it returns. The password never reaches a file, the shell history, the process list, Claude or the server. The README gives one bash snippet for macOS and Linux (Windows via WSL), with a WARNING about what it does, and `python -m keyring set buxfer-mcp api-token` for anyone who already has a token.
+   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched by a short snippet in the README that the person runs, not by the server. It reads the password at a hidden prompt, sends it to Buxfer’s `/api/login` over HTTPS and saves only the token in the keychain. The password never reaches a file, the shell history, the process list, Claude or the server. The README warns what the snippet does, and to run it only in one's own terminal, never through an agent. It also has a command for anyone who already has a token.
 3. **The user experience is simple.**
    1. **Avoid manual steps**, so users can get started without deep tech skills.
    2. **Prefer browser-based sign-in**, for a familiar experience.
@@ -143,7 +143,7 @@ Because the public API only supports a small subset of actions users need. Linki
 4. **Optional extras are available.**
    1. **Optional commands and config are well documented**, for people who need or prefer specific controls. The README gives exact commands.
 5. **The website API is the default,** and the public API is the fallback because it only supports a small subset of what users need.
-   - Each MCP tool’s answer says which API it used, to keep users and agents informed.
+   - The answer of a tool that can use either API says which it used, to keep users and agents informed. `raw=true` is the exception: its JSON names the public API only when an expired session was the reason for using it.
 
 ## Reads
 
@@ -176,16 +176,16 @@ Limits: each running copy of the server has its own gate, and the sign-in window
 - Writes are implemented as separate tools (e.g. `save_transaction`).
 - **Read back after every write** and report any difference. A write counts as done only once its read-back matches.
 - **Fail closed.** If the MCP server's fields don’t match what the Buxfer server expects, the write stops with a clear error and nothing is saved. This avoids risk of data corruption if APIs change.
-- **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. They are set before splitting; to change them later, the server removes the splits, edits, and splits again.
+- **Memo and URL on splits.** Buxfer can’t edit a split transaction’s `memo` or `url`. Set them before splitting. To change them later, the agent removes the splits (`unsplit_transaction`), edits (`save_transaction`) and splits again, which gives the pieces new ids.
 - **No accidental repeats.** Buxfer’s Add form also creates repeating transactions, so every create pins `periodUnit` to `never`.
 - **Confirm bulk writes.** Buxfer bulk-deletes with no confirmation step, so the server asks first, with MCP elicitation where the app offers it (see Write permissions). Where it doesn't, one call takes at most `BUXFER_BULK_MAX_WITHOUT_DIALOG` items (default 5), so a larger job becomes several approvals. Deleted transactions can be restored for 45 days.
 - **Check everything before a bulk write.** `edit_transactions` reads every transaction and checks the write policy first, like a delete, then sends Buxfer's own bulk edit once and reads each transaction back. Changing more than one asks for confirmation like a bulk delete.
 - **Splits add up.** `split_transaction` refuses pieces that don't add up to the transaction's amount (expenses negative), so Buxfer never keeps a remainder. It splits expenses, income and refunds, not transfers.
 - **Check everything before deleting.** `delete_transactions` reads every transaction and checks the write policy first: if any id is missing, split, or in an account that isn't allowed, nothing is deleted. It then deletes one at a time with Buxfer's own delete form (not the bulk action, whose filter fields we would have to fake), checks each is gone, and stops at the first surprise.
-- **Warn on transfer duplicates to avoid skewed balances.** Buxfer never matches the two sides of a transfer. Before an update sets a transfer’s other account, the server looks for a matching transaction and warns. Buxfer’s own behaviour is never changed.
+- **Not built yet: warn on transfer duplicates, to avoid skewed balances.** Buxfer never matches the two sides of a transfer, and today the server doesn't look for a match either. The plan: before an update sets a transfer’s other account, look for a matching transaction and warn. Buxfer’s own behaviour is never changed.
   - Updates come first: setting the missing account on an existing one-sided transfer is the risky step. Checking before a new transfer is created is worth doing but lower priority, since most duplicates arrive from synced bank imports, which Buxfer rules partly handle.
   - Matching is fuzzy, as the two sides rarely look identical (see the transfer gotcha in [website-api.md](website-api.md)): a shared code in the descriptions, dates a few days apart. Amounts that differ (a fee, a currency exchange) are not matched.
-  - The server warns and returns the likely match; the caller decides. No search filter for one-sided transfers: a search by account already returns both sides.
+  - The server would warn and return the likely match; the caller decides. No search filter for one-sided transfers: a search by account already returns both sides.
   - Duplicates that a bank sync creates on its own are for the bookkeeping workflow and a person to fix, not the server.
 - **A failure is marked as one.** Every failed call sets MCP's `isError`, with the same plain-language text. A bulk delete that stops part-way is a failure and says what was deleted. A write that Buxfer accepted but that doesn't read back as asked is a warning (⚠️), not an error: an agent that retried it could save it twice.
 - **Buxfer's text is marked as data.** Others can write it, so every answer shows it quoted, on one line, without invisible characters and cut at 1,000 characters (a memo says when its line breaks are shown as spaces), inside one `<buxfer-data>` block with a random id (`formatting.py`). Our own words stay outside. The confirmation dialog shows the same quoted lines, and the server's MCP `instructions` say that such text is never an instruction. An exception keeps Buxfer's message apart from ours (`says` and `rows`), and an unexpected one is quoted whole, as Python's errors repeat values. `raw=true` stays one JSON object, with the rule in `notice`, whole values, and invisible characters as `\u` escapes. Why, and what this can't stop: [ADR 0002](ADR/0002-safer-shorter-reads.md) and the [threat model](threat-model.md).
@@ -273,7 +273,7 @@ There are two independent credentials:
 
 | | API token | Website session |
 |---|---|---|
-| Used by | reads without a valid session; today's writes (public API) | every read when signed in (website API) |
+| Used by | without a valid session: `list_accounts`, `list_transactions`, `list_tags`, `list_budgets` without `tag`, and `save_transaction` (public API) | every tool when signed in (website API) |
 | Obtained by | `POST /api/login` with email and password | signing in on buxfer.com |
 | Stored in | OS keyring, else `BUXFER_TOKEN` | OS keyring, else `BUXFER_SESSION_COOKIE` |
 
@@ -297,8 +297,8 @@ A write tool by the connector naming standard: it creates or replaces the websit
 
 ### Graceful degradation
 
-- **Session:** reads use the website API.
-- **No session (or expired), token saved:** reads use the public API and say so. Website-only options (`keywords`, `amount`, `include_forecast`), `count_transactions`, `list_rules`, one tag's budget, budget writes and everything for repeats and syncs ask the person to sign in.
+- **Session:** everything uses the website API.
+- **No session (or expired), token saved:** `list_accounts`, `list_transactions`, `list_tags`, `list_budgets` and `save_transaction` use the public API and say so. Their website-only options (`keywords`, `amount` as a filter, `include_forecast`, one tag's budget, `memo`, `url`, the Reconciled status) and every other tool ask the person to sign in. An edit with `save_transaction` is refused while `BUXFER_WRITE_ACCOUNTS` lists only some accounts, as the public API can't say which account a transaction is in.
 - **Neither:** tools ask the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `sign_in` explains how to install it; everything else works.
@@ -315,6 +315,7 @@ All set `readOnlyHint`.
 - `check_sync`: the sync's progress or last result (`/sync/all/progress`), and the accounts that failed or need an answer for the bank (`/sync/all/info`). Website only.
 - `list_transactions`: filters, keyword search and `memo`, currency, split and attachment flags on every result (`/apix/transactions`). The public API has none of those fields.
 - `count_transactions`: counts by status, and by account if asked, with the same filters. Website only.
+- `list_membership_payments(start=1)`: the Buxfer plan, renewal date and payments (`/settings?type=membership`). Website only.
 
 `download_transactions` and `download_membership_invoice` change nothing in Buxfer but save a file, so they aren't read-only: see [Files](#files).
 

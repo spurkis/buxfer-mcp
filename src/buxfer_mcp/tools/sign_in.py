@@ -35,7 +35,7 @@ async def run_login_script():
 
 @tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def sign_in(clear: bool = False) -> str:
-    """Sign in to Buxfer's website so the rules and transaction-detail tools work. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also checks the API token used by the other tools and reports whether it works."""
+    """Sign in to Buxfer's website, which every other tool needs, except for a few that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Takes up to 5 minutes while waiting for the person. With clear=true, removes the saved session instead. Also reports whether that API token, if there is one, works."""
     if clear:
         credentials.clear_session()
         return "✅ Buxfer website session removed from the keyring."

@@ -2,11 +2,11 @@
 
 # Buxfer MCP Server
 
-A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.com/) transactions and accounts. This server allows Claude to interact with your financial data securely, enabling you to add transactions, check balances, and analyze spending using natural language.
+A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.buxfer.com/). It lets Claude read your accounts, transactions, tags, rules, budgets and repeating transactions, and change them within limits you set, using natural language.
 
 ## Features
 
-- **Add Transactions**: Record expenses, income, transfers, and loans.
+- **Add Transactions**: Record expenses, income, refunds and transfers.
 - **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
 - **Edit Several at Once**: Change the description, amount, date, status, memo or URL of up to 50 transactions in one go, and add or remove tags without touching the others. Nothing changes if any of them can't be.
 - **Split Transactions**: Split a transaction into pieces with their own amounts, descriptions, tags and types, change the pieces, or remove the split.
@@ -17,10 +17,10 @@ A Model Context Protocol (MCP) server for managing [Buxfer](https://www.buxfer.c
 - **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
-- **List Budgets & Tags**: View your budgets and transaction tags.
-- **Budgets**: See all of one tag's budget, past and future periods included, create a budget for a tag that has none, change its amount, account or rollover, and delete it. A change or delete is for one period, or for a period and all later ones; a delete can also be for the whole budget. A tag has only one budget, and Claude can't replace it by creating another. A budget is for one account or for all of them; for all, every account must be allowed.
+- **Tags**: List them, create one, rename or move one, or delete them. Deleting a tag deletes its budget and takes it off its transactions, which get the tag it was under instead, if there is one.
+- **Budgets**: List this month's budgets, see all of one tag's budget, past and future periods included, create a budget for a tag that has none, change its amount, account or rollover, and delete it. A change or delete is for one period, or for a period and all later ones; a delete can also be for the whole budget. A tag has only one budget, and Claude can't replace it by creating another. A budget is for one account or for all of them; for all, every account must be allowed.
 - **Repeating Transactions**: List them, create one, change it, skip one of its dates, or delete it. A change is for one date, or for a date and all later ones. A new one adds its transactions by itself on each date unless you ask for a reminder only. A date you changed by itself can't be changed a second time here, only in Buxfer.
-- **List Rules**: Read your Buxfer auto-categorisation rules (filters and actions), optionally searching by supplier or tag.
+- **Rules**: List Buxfer's auto-categorisation rules, optionally searching by supplier or tag. Create, replace or delete them, and run one on past transactions if you ask.
 - **Download Transactions**: Save a period's transactions as a CSV, OFX or QIF file, for a spreadsheet, other software or a backup. Claude gets the file's place and the number of rows, not its contents.
 - **Buxfer Membership**: See your own Buxfer plan, renewal date and payments, and save an invoice as a PDF. Read only: nothing about the membership can be changed.
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
@@ -77,16 +77,18 @@ In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
 2. Sign in there yourself, including any captcha or verification step.
 3. The window closes and the website session is saved in your OS keychain. Claude's reply says which browser was used, and whether your API token (step 4) works.
 
-Your password is never read or stored by the server, and the session never passes through Claude. Every read (accounts, transactions, search, tags, budgets, repeats, rules) uses the website session. When it expires, reads fall back to the API token if you saved one (step 4), and otherwise ask you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
+Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session. When it expires, the tools listed in step 4 fall back to the API token if you saved one, and everything else asks you to sign in again. Ask to "sign out of Buxfer's website" to remove it.
 
 The window uses Playwright's Chromium if installed, otherwise your default browser if it is Chromium-based (Brave, Chrome, Edge, Vivaldi, Arc, Opera), then Chrome or Edge.
 
 ### 4. Save your API token (optional, once)
 
-Adding and editing transactions still use Buxfer's public API, which needs an API token; it is also the reads' backup when the website session has expired. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain:
+You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. It works for listing accounts, transactions, tags and this month's budgets, and for adding or editing a single transaction, all through Buxfer's public API, which has fewer fields. Editing isn't possible this way while `BUXFER_WRITE_ACCOUNTS` (step 5) lists only some accounts, as that API can't say which account a transaction is in. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain.
+
+**Warning:** this command sends your Buxfer email and password to Buxfer. Run it only in your own terminal, never through Claude or another agent, and don't paste your password into a chat.
 
 ```bash
-.venv/bin/python - <<'PY'
+.venv/bin/python -c '
 import getpass, httpx, keyring
 email = input("Buxfer email: ")
 r = httpx.post("https://www.buxfer.com/api/login",
@@ -97,7 +99,7 @@ if token:
     print("Token saved to the keychain.")
 else:
     print("Login failed:", r.json().get("error", r.text))
-PY
+'
 ```
 
 If you already have a token, save it directly instead:
@@ -125,7 +127,7 @@ See [docs/website-api.md](docs/website-api.md) for how Buxfer's website API work
 
 ### 5. Allow writes (optional)
 
-Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it add and edit transactions, add an `env` block to the server's entry in the Claude Desktop config (step 2):
+Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it make changes, add an `env` block to the server's entry in the Claude Desktop config (step 2):
 
 ```json
 "buxfer": {
@@ -253,6 +255,13 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Upload ~/Downloads/statement.ofx to my Checking account"
 -   "Delete transactions 12345 and 12346"
 
+### Tags
+
+-   "Which tags do I have under Home?"
+-   "Create a tag 'Garden' under Home"
+-   "Rename the tag 'Home / Garden' to 'Home / Yard'"
+-   "Delete the tag 'Home / Yard'"
+
 ### Repeating Transactions
 
 -   "Which repeating transactions do I have?"
@@ -271,11 +280,12 @@ Once installed, you can interact with your Buxfer data using natural language in
 -   "Next month only, allow $600 for Groceries"
 -   "End the Groceries budget from next month on"
 
-### Rules and Details
+### Rules
 
--   "Sign in to Buxfer"
 -   "Which Buxfer rules tag my electricity bills?"
--   "Show last month's utility transactions with their memos"
+-   "Add a rule that tags anything from Example Hardware in my Checking account as 'Home / Repairs'"
+-   "Run that rule on past transactions too"
+-   "Delete the rule for Example Hardware"
 
 ### Downloading Transactions
 
@@ -303,6 +313,7 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 -   "List all expenses from last month"
 -   "Find all transactions tagged 'travel' from January 2024"
 -   "Show me pending transactions in my Credit Card account"
+-   "Show last month's utility transactions with their memos"
 -   "Show last week's transactions as raw JSON"
 -   "How many transactions need reconciling in each account?"
 
@@ -313,7 +324,7 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 | **Server not showing up** | Restart Claude Desktop. Check `claude_desktop_config.json` syntax. Verify the `command` and `args` paths are absolute and correct. |
 | **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
 | **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
-| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Reads need it; without it they use the API token, if saved. |
+| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Most tools need it. A few can use the API token instead, if saved (Installation step 4). |
 | **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
 | **"Adding or removing these tags on a transaction isn't allowed"** | The tag isn't in `BUXFER_WRITE_TAGS`. Add it there and restart Claude Desktop, or use another tag. |
 | **"Deleting anything in Buxfer is turned off"** / **"Setting a status to Reconciled is turned off"** | `BUXFER_ALLOW_DELETE` or `BUXFER_ALLOW_RECONCILE` is `no`. Do it in Buxfer, or change the setting and restart Claude Desktop. |
@@ -351,7 +362,7 @@ The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfe
 -   **Language**: Python 3.11+
 -   **Framework**: MCP Python SDK 2.x (`MCPServer`)
 -   **Transport**: stdio
--   **APIs**: Buxfer's public API v1 (token), and Buxfer's website API for rules and transaction details (website session, read-only)
+-   **APIs**: Buxfer's website API (website session) for every read and write. Its public API (token) is the fallback for a few tools (Installation step 4)
 -   **Credentials**: `keyring`
 -   **Sign-in window**: Playwright
 
