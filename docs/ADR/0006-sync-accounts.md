@@ -48,7 +48,7 @@ It never waits, and never starts or continues a sync.
 
 - **`BUXFER_WRITE_ACCOUNTS` covers the whole sync.** Every account with `canSync` must be allowed, whatever its status. If one isn't, or its id can't be read, nothing is sent, and the refusal names the ones outside the limit. A person who limits accounts and wants syncs lists them all, or uses Buxfer's website. So with only test accounts allowed, a sync can't start.
 - **The accounts must be known for certain.** With or without a limit, nothing is sent if any account's `canSync` isn't plainly true or false, or if no account can sync. With a limit, `numSyncableAccounts` is compared too, before the start, and a higher number than the accounts we found is refused. That number may date from the last sync, so an account unlinked since could cause a refusal: it says that a sync on Buxfer's website should clear it. A higher number after the start, in its reply or in the progress, is a ⚠️.
-- **`BUXFER_WRITE_TAGS`, `BUXFER_ALLOW_RECONCILE` and `BUXFER_ALLOW_DELETE` have no effect.** A sync sets no tag or status of ours. Buxfer's own rules run on what it brings in, as they do on its own syncs.
+- **`BUXFER_WRITE_TAGS`, `BUXFER_ALLOW_RECONCILE` and `BUXFER_ALLOW_DELETE` have no effect.** A sync sets no tag or status of ours. Buxfer's own rules run on what it brings in, as they do on its own syncs (not tested).
 
 ### Safeguards
 

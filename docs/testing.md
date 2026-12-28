@@ -67,7 +67,7 @@ Buxfer doesn't document its website API, so every route in [website-api.md](webs
 - **Test tags only:** tags under `Test`. Never put a real tag on a test transaction, and give test repeating transactions, budgets and rules only test accounts and tags.
 - **Names start with `Test`:** every record a test makes in Buxfer, such as a transaction's description or a repeating transaction's name, so it's easy to tell from real data.
 - **Check before each write:** every scripted write checks the account, the tags and `periodUnit=never` before posting.
-- **Compare before and after:** before writing rules, repeats or budgets, save the whole list, and compare it after every write; the real records must not change. A test rule's account filter is a test account. Buxfer's own rules can run on imported or changed rows, so a real rule can tag a test row.
+- **Compare before and after:** before writing rules, repeats or budgets, save the whole list, and compare it after every write; the real records must not change. A test rule's account filter is a test account. Buxfer's own rules can run on imported rows, so a real rule can tag a test row (a changed one wasn't tagged when tried).
 - **A human pace:** requests run several seconds apart (`BUXFER_REQUEST_DELAY`, e.g. `3`, sets this in the server).
 - **Nothing live in git:** no real ids, names, URLs or account details in code, tests, docs or commit messages. Unit tests use made-up ids.
 - **Test transactions stay** in the test accounts as read fixtures until the maintainer has them removed. End-to-end tests delete the ones they made, and only those.
@@ -99,7 +99,7 @@ What these limits don't cover, so check it by hand:
 
 - **Reads.** The agent can list every real account and transaction, and what it lists ends up in the chat or the saved output.
 - **Other records in an allowed account.** `transactions` allows edits, bulk edits, splits, uploads and deletes of anything in that account, the test transactions kept as fixtures included.
-- **Tags added by Buxfer's own rules.** `BUXFER_WRITE_TAGS` limits the tags the server adds or removes. A rule already in Buxfer can still tag an imported or changed row.
+- **Tags added by Buxfer's own rules.** `BUXFER_WRITE_TAGS` limits the tags the server adds or removes. A rule already in Buxfer can still tag an imported row (a changed one wasn't tagged when tried).
 - **Single rules.** No setting lists the rules that may change. Leave `rules` out of `BUXFER_WRITES` unless you're testing them. With `BUXFER_WRITE_ACCOUNTS` set, the server only saves or deletes a rule that has an `account =` filter for an allowed account and a `transaction_type =` filter for a type with one account, and no transfer source or destination outside the limit.
 - **Account type.** The server compares names and ids. It doesn't check that an account's type is `TEST`.
 - **Scripts that use the saved session directly.** The limits are in the server's tools, so make test writes through those.
