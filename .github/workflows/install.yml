@@ -1,8 +1,9 @@
 name: Install
 
 # requirements*.txt have the versions for every system, so check that they install on each, without a compiler.
-# Only when they may have changed, as GitHub can be short of Macs: a job that gets none within a while is cancelled,
-# which shows as a failure. Then run it again.
+# Only when they may have changed, as GitHub can be short of Macs: a job that gets none within 15 minutes is cancelled,
+# which shows as a failure. Then run it again. To ask for fewer Macs, macOS checks only the newest Python,
+# where a missing wheel is likeliest; Ubuntu and Windows still check both.
 on:
   push:
     branches: [main]
@@ -30,6 +31,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.14"]
+        exclude:
+          - os: macos-latest
+            python-version: "3.11"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
