@@ -368,7 +368,7 @@ def date_question(choices, account="11", more=""):
     return ('<div class="UIUpload"><form action="/w/upload" method="POST"><div name="dateFormat" value="0" class="UIPopup UIDropdown">'
             f'<input name="dateFormat" type="hidden" value="0"/>{options}</div><input type="hidden" name="taskId" value="t2"/>'
             f'<input type="hidden" name="accountId" value="{account}"/><input type="hidden" name="uploadType" value="ofx"/>'
-            '<input type="hidden" name="uploadId" value="up-1"/><input type="hidden" name="shouldCreateReminder" value="on"/>{more}</form></div>')
+            f'<input type="hidden" name="uploadId" value="up-1"/><input type="hidden" name="shouldCreateReminder" value="on"/>{more}</form></div>')
 
 
 class DateSite(Site):
