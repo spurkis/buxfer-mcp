@@ -35,13 +35,13 @@ text = st.lists(st.sampled_from(NASTY) | st.text(max_size=8), max_size=8).map(""
 page_text = text.map(lambda s: re.sub("[\r\0\ud800-\udfff]", "", s))
 
 TAGS = ["form", "input", "textarea", "select", "option", "div", "table", "tr", "th", "td", "a", "span", "b", "br", "p", "script",
-        "style", "title", "svg", "template", "iframe", "button", "img", "FORM", "x-y"]
-NAMES = ["name", "value", "type", "action", "checked", "selected", "class", "href", "id", "style", "media", "onclick", "src"]
+        "style", "title", "svg", "template", "iframe", "button", "img", "link", "FORM", "x-y"]
+NAMES = ["name", "value", "type", "action", "checked", "selected", "class", "href", "id", "style", "media", "onclick", "src", "rel"]
 VALUES = ["checkbox", "radio", "hidden", "submit", "UIItemList", "UIDropdown", "realOption selected", "optionValue",
           "UIPageStatus success", "UIPageStatus error", "UISyncAllInfo", "readableText", "labelledInputContainer", "inputLabel",
           "UIMembershipPaymentList", "/account?id=1", "/sync?accountId=1", "/membership/invoice?id=1",
           "/budget/edit?id=1&eventId=2&eventDate=2025-01-01", "/budget/delete?budgetId=1&eventId=2&eventDate=2025-01-01",
-          "http://[", "javascript:x", "accountId"]
+          "http://[", "javascript:x", "accountId", "stylesheet"]
 value = st.sampled_from(VALUES) | text
 attribute = st.builds(lambda n, v, q: f" {n}={q}{v}{q}", st.sampled_from(NAMES), value, st.sampled_from(['"', "'", ""]))
 start_tag = st.builds(lambda t, a, end: f"<{t}{''.join(a)}{end}", st.sampled_from(TAGS), st.lists(attribute, max_size=4),
@@ -225,17 +225,18 @@ class Kept(HTMLParser):
 
 
 @fuzz
-@given(html, page_text)
-def test_a_saved_page_has_nothing_that_runs_or_loads(page, title):
+@given(html, page_text, text)
+def test_a_saved_page_has_nothing_that_runs_or_loads(page, title, css):
     try:
-        saved = safe_html.safe_page(page, title)
+        wanted = safe_html.wanted(page)
+        saved = safe_html.safe_page(page, title, {a: css for a in wanted.stylesheets + wanted.images})
     except formatting.Problem:
         return
     kept = Kept()
     kept.feed(saved)
     kept.close()
-    assert kept.tags <= safe_html.TAGS | {"html", "head", "meta", "title", "style", "body"}
-    assert kept.attributes <= safe_html.ATTRIBUTES | {"charset", "http-equiv", "content", "media"}
+    assert kept.tags <= safe_html.TAGS | {"img", "html", "head", "meta", "title", "style", "body"}
+    assert kept.attributes <= safe_html.ATTRIBUTES | {"charset", "http-equiv", "content", "media", "src", "alt", "height"}
     head = f'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{safe_html.POLICY}">'
     assert saved.startswith(head)
 

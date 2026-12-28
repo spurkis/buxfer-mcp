@@ -5,6 +5,7 @@ hostile text, and the two answers must have the same lines."""
 import html
 import json
 import re
+import tempfile
 import urllib.parse
 from unittest.mock import AsyncMock, patch
 
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import apix, credentials, formatting, pages, public_api, server, tools, write_policy, writes
+from buxfer_mcp import apix, credentials, files, formatting, pages, public_api, server, tools, write_policy, writes
 from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
 from support import CALLS, answering, call, fake_ctx, patched, run, signed_in, txn
@@ -670,7 +671,14 @@ def membership(x):
                         tools.membership.list_membership_payments)
 
 
-SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
+def invoice_without_its_look(x):
+    page = '<div class="invoiceInfoContainer">x</div>' + f'<link rel="stylesheet" href="https://example.com/{html.escape(x)}">'
+    return with_patches([signed_in(), patch.object(pages.membership, "fetch_invoice", AsyncMock(return_value=page)),
+                         patch.object(files, "save", return_value="/a.html")],
+                        lambda: tools.membership.download_membership_invoice("7", f"{tempfile.gettempdir()}/a.html"))
+
+
+SCENARIOS = [membership, invoice_without_its_look, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
              public_transactions, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
