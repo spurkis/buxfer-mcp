@@ -27,7 +27,6 @@ logger = logging.getLogger("buxfer-server")
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
-# Initialize MCP server - NO PROMPT PARAMETER!
 def server_icons():
     """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
     import base64
