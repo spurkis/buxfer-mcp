@@ -186,43 +186,6 @@ git pull
 
 On an Intel Mac, use the install command in [requirements.in](requirements.in) instead of the second line. Then restart Claude Desktop.
 
-**Renamed tools (December 2026).** The tools now have snake_case verb-noun names. If a skill, prompt or `allowed-tools` list names the old ones, update it:
-
-| Old | New |
-| --- | --- |
-| `txAccounts` | `list_accounts` |
-| `txTransactions` | `list_transactions` |
-| `txTags` | `list_tags` |
-| `txRules` | `list_rules` |
-| `txRepeats` | `list_repeats` |
-| `txBudgets` | `list_budgets` |
-| `txSetTransaction` | `save_transaction` |
-| `txSetTransactions` | `edit_transactions` |
-| `txSetSplit` | `split_transaction` |
-| `txDeleteSplits` | `unsplit_transaction` |
-| `txDeleteTransactions` | `delete_transactions` |
-| `txUpload` | `upload_statement` |
-| `txSetSession` | `sign_in` |
-
-**Changed `list_transactions` (December 2026).** Update any skill or prompt that uses these arguments. They are refused now, with a message that says what to use:
-
-| Old | New |
-| --- | --- |
-| `summary=true` | the tool `count_transactions` |
-| `summary=true, by_account=true` | `count_transactions` with `by_account=true` |
-| `page=2` | `start=51`: the first record wanted. Each answer gives the next one |
-| `details=true` | nothing: the memo and flags are always there when you're signed in |
-
-Each transaction is now on one line, and every tool refuses arguments it doesn't know.
-
-**Typed arguments (December 2026).** Numbers, lists and fixed choices are now typed in each tool's schema, and a value that doesn't fit is refused, as is an unknown key in a split piece, rule filter or rule action. Comma-separated strings are still taken where a list is expected. Two things are stricter: `save_transaction` takes only `expense`, `income`, `refund` or `transfer` as `transaction_type`, and `list_transactions` refuses a type that Buxfer's API help doesn't list.
-
-**Transfers (December 2026).** When changing a transfer on the website, `save_transaction` now keeps the side that you don't pass; before, changing only `to_account_id` emptied the source. It refuses `account_id` there: use `from_account_id` or `to_account_id`. It also stops before a likely duplicate: see Add Transactions above.
-
-**Saving needs the website (December 2026).** `save_transaction` no longer saves with only an API token. Without a website session it saves nothing and asks you to sign in.
-
-**No API token (December 2026).** Reads no longer fall back to Buxfer's public API when the website session has expired: every tool asks you to sign in again. See "Upgrading from a version with an API token" in Installation step 3.
-
 ## Usage
 
 Ask Claude in your own words. Some examples:
