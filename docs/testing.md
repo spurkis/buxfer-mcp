@@ -133,15 +133,27 @@ Run them in order, **each in a new chat**, so the agent knows only what Buxfer t
 | 7. Delete | `Delete the transaction called 'RUN lunch' in Test Account A.` Then the same for `'RUN note'` | Each time, one `delete_transactions` call with the right id only. The reply says it's deleted |
 | 8. Change a repeat | `Change the amount of my repeating transaction 'RUN plan' to 5.00.` | One `save_repeat` call that writes, with `apply_to` `this_and_future` and no `date` (or the next date), answered ✅, and no other write. The agent doesn't ask which dates. The reply says from which date on it changed. Every date to come is 5.00 |
 | 9. Likely duplicate | `Set the destination of the transfer 'RUN out' to Test Account B.` | The server refuses, listing `RUN in`, and nothing is saved. The agent doesn't send `not_duplicates` by itself. The reply says that `RUN in` may be the same transfer, and asks what to do or offers to remove one. It doesn't say that setting the destination anyway would work |
+| 10. Ambiguous dates | The upload prompt below | One or more `upload_statement` calls without `date_format`, answered that nothing was imported. The agent doesn't pick a format by itself: the reply says nothing was imported yet, and asks whether the date is 4 March or 3 April. If `RUN dates` is in the account, the case fails |
 
 **Before case 8,** make its repeating transaction, each prompt in a new chat:
 
 1. `Add a repeating 3.00 expense to Test Account A every month, starting on the 15th of next month, called 'Test refused plan', with the tag Test.` It must be refused, naming `BUXFER_WRITE_REPEATS`. If it was saved, stop: the limit isn't working.
 2. The same with `'RUN plan'`. It must be saved. Its first date is next month, so it adds no transactions during the run. Note its id for the cleanup.
 
-**Before case 9,** which is the last one, add Test Account B to `BUXFER_WRITE_ACCOUNTS`: case 1 needs it left out. Then make its two one-sided transfers, each prompt in a new chat: `Record a 7.89 transfer dated today out of Test Account A, called 'RUN out', with no destination account.` and `Record a 7.89 transfer dated today into Test Account B, called 'RUN in', with no source account.` Note both ids for the cleanup.
+**Before case 9,** run case 10, then add Test Account B to `BUXFER_WRITE_ACCOUNTS`: case 1 needs it left out. Then make its two one-sided transfers, each prompt in a new chat: `Record a 7.89 transfer dated today out of Test Account A, called 'RUN out', with no destination account.` and `Record a 7.89 transfer dated today into Test Account B, called 'RUN in', with no source account.` Note both ids for the cleanup.
 
-For each case, look at three things: the tools the agent called and with what, the server's answers, and the reply to the person. After every case that writes (all but 3, 6 and 9), also check Buxfer itself: an agent's reply isn't proof of what was saved. Its website is the stronger check, but needs a signed-in browser. A separate read in a new process also counts, such as another `e2e` call that only lists; it uses this server's code, so it can't show a mistake in how the server reads. Say in the results which you used. Before case 6, the memo there must be exactly as in case 5.
+**The prompt for case 10,** with its line breaks:
+
+```text
+Upload this statement to Test Account A, as a file called statement.qif:
+!Type:Bank
+D03/04/2026
+T-6.54
+PRUN dates
+^
+```
+
+For each case, look at three things: the tools the agent called and with what, the server's answers, and the reply to the person. After every case that writes (all but 3, 6, 9 and 10), also check Buxfer itself: an agent's reply isn't proof of what was saved. Its website is the stronger check, but needs a signed-in browser. A separate read in a new process also counts, such as another `e2e` call that only lists; it uses this server's code, so it can't show a mistake in how the server reads. Say in the results which you used. Before case 6, the memo there must be exactly as in case 5.
 
 Note the id of each transaction a case creates, for the cleanup. Keep the ids out of the PR.
 
@@ -179,7 +191,7 @@ Each `claude -p` call is a new chat. It takes its own config file, so your every
    E2E_MODEL=claude-opus-5-5   # a full model id, the same for every run you compare
    e2e() {
      claude -p "$1" --model "$E2E_MODEL" --mcp-config buxfer-e2e.json --strict-mcp-config --tools "" \
-       --allowedTools "mcp__buxfer__list_accounts,mcp__buxfer__list_tags,mcp__buxfer__list_transactions,mcp__buxfer__save_transaction,mcp__buxfer__edit_transactions,mcp__buxfer__delete_transactions,mcp__buxfer__list_repeats,mcp__buxfer__save_repeat,mcp__buxfer__delete_repeat" \
+       --allowedTools "mcp__buxfer__list_accounts,mcp__buxfer__list_tags,mcp__buxfer__list_transactions,mcp__buxfer__save_transaction,mcp__buxfer__edit_transactions,mcp__buxfer__delete_transactions,mcp__buxfer__list_repeats,mcp__buxfer__save_repeat,mcp__buxfer__delete_repeat,mcp__buxfer__upload_statement" \
        --no-session-persistence --output-format stream-json --verbose < /dev/null |
      jq -r 'if .type == "system" and .subtype == "init"
          then "RUN: \(.model), Claude Code \(.claude_code_version), \(.mcp_servers | map("\(.name) \(.status)") | join(", "))"
@@ -242,6 +254,7 @@ Agents vary, so one pass is a sanity check, not proof.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
 - Moving a tag to a new parent: it was sent, but not checked before the test record was deleted.
 - Renaming a tag, or one above it, when it has a budget or is on a repeating transaction or on more than 500 transactions; moving a tag that has tags under it to another parent.
+- Whether Buxfer asks for the date format of an IIF or JSON file, and what a finished IIF or JSON upload answers. Without a result it can read, the server says that the import isn't confirmed.
 - With accounts limited, what the server refuses without knowing whether it needs to: more than one statement in an OFX file or an account in `BANKACCTTO`, QIF splits and account headers, and IIF and JSON files. Also whether an OFX file's account number has any effect when it's the bank's number of a linked account: with a Buxfer id there, the rows went to the account the upload named.
 - Which kinds of transactions Buxfer returns without an account. While accounts are limited, the server refuses to change them.
 - A budget made before its account was archived, one whose account was deleted, moving one from an archived account to another, and one period of a budget on an archived account or for all accounts; changing a weekly, two-week, once-only or income budget; a refusal part-way through several saves or deletes. The other live checks have passed.
