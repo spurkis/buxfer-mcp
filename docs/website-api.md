@@ -124,7 +124,7 @@ The search box and the advanced search both load the transaction list, and `/api
 - **An OFX file's `ACCTID` was ignored** when it held another account's Buxfer id: the row went to `accountId`. Not tried with the bank's number of a linked account (live 2026-12-27).
 - **A CSV row of type Transfer** comes in as a one-sided transfer, without another account. One with a negative amount came in as money into the account, both times it was tried, so `upload_statement` warns when a file with a type column has the word "transfer" (live 2026-12-27). A positive amount wasn't tried.
 - With `BUXFER_WRITE_ACCOUNTS` set, the server checks what a file holds before it's staged, and sends the format it checked as `uploadType` ([design.md](design.md#safeguards-for-destructive-actions)).
-- Buxfer's own rules may run on imported rows, so they can tag them.
+- Buxfer's own rules run on imported rows, so they can tag them ([when rules run](#rules-website)).
 
 ## Rules (website)
 
@@ -137,6 +137,11 @@ The search box and the advanced search both load the transaction list, and `/api
   - The new rule's id is not returned: compare `/apix/rules` before and after.
 - Edit: `GET /rule/edit?id=` returns the same form with `id`; posting it to `/w/rule/add` replaces the rule as a whole.
 - Delete: `GET /rule/delete?id=` (confirm), then `POST /w/rule/delete?__mode=async` with `id`. It can't be undone, and tags the rule already added stay.
+- **When rules run** (live 2026-12-28, with one rule in one account: a description phrase, the account and the expense type, adding a tag):
+  - Uploading a statement ran it: all 3 rows of an OFX file and both rows of a QIF file had the tag at the first look.
+  - Posting the add form didn't: 3 matching expenses had no tag, then or at least 5 minutes later. Nor did posting the edit form, whether only the memo changed or the description changed to match the rule (looked at again after about 4 minutes).
+  - The upload didn't tag the matching expenses that were already in the account.
+  - What wasn't tried is in [testing.md](testing.md#not-yet-tested-live).
 - The Rules page also has a Delete All button. A tool must never call it.
 
 ## Repeating transactions (website)

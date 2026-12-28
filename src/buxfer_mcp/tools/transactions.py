@@ -518,6 +518,8 @@ async def save_transaction(
 ) -> str:
     """Create a Buxfer transaction or, with transaction_id, change only the fields you pass. To create: description, amount and an account are required (for a transfer, from_account_id and/or to_account_id).
 
+    Buxfer's rules may not tag what this saves: in tests they tagged uploaded transactions, but not expenses created or changed here. So give a new transaction the tags the person wants; on a change, pass `tags` only to change them.
+
     Buxfer doesn't join the two sides of a transfer into one, so when a transfer gets an account that may already have its own copy, nothing is saved and the answer lists the likely copies and what to do: usually delete the extra one. Use not_duplicates only when they are different transfers.
 
     The answer shows the transaction as Buxfer reads it back, the status before if it changed, and any field that didn't save as asked."""
