@@ -234,13 +234,15 @@ async def website_bulk_edit(ids, a, ctx):
                                            ["Checked:", *out, *same.values()] if out else (), date_note(wanted.get("date")))
         got = readback(after, url)
         wrong = compare(wanted, got)
-        # Said once, as it's the same wherever it saved (a row's ⚠️ says where it didn't): 50 long memos would make the answer too long
-        same.update({f: f"New {label}, as read back: {show(got[f])}"
+        # Said once, as it's the same on every one: 50 long memos would make the answer too long
+        same.update({f: f"New {label}, where it saved: {show(got[f])}"
                      for f, label, show in (("memo", "memo", quote_memo), ("url", "URL", quote)) if f in wanted and f not in wrong})
         diffs = [*wrong.values(), *account_diffs(kept_accounts(t), after).values()]
         tags = tag_set(after)
         diffs += [f"tag {quote(x)} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
         diffs += [f"tag {quote(x)} is still there" for x in remove.split(",") if x and x.lower() in tags]
+        if remove and after.get("tagNames") is None:
+            diffs.append("Buxfer didn't give the tags, so removing them couldn't be checked")
         audit.done(after=snapshot(after, url), matches=not diffs)
         if diffs:
             bad += 1
