@@ -4,7 +4,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from buxfer_mcp import apix, pages, tools
+from buxfer_mcp import apix, audit, pages, tools
 
 from support import answering, patched, run, signed_in
 
@@ -363,26 +363,26 @@ YEAR_FIRST, MONTH_FIRST = ("YYYY/MM/DD", "YYYY/DD/MM"), ("MM/DD/YYYY", "DD/MM/YY
 AMBIGUOUS_QIF = "!Type:Bank\nD10/07/2026\nT-3.00\nPSample\n^\n"
 
 
-def date_question(choices, account="11"):
+def date_question(choices, account="11", more=""):
     options = "".join(f'<div class="dropdownOption realOption" value="{c}"><div class="optionValue">{c}</div></div>' for c in choices)
     return ('<div class="UIUpload"><form action="/w/upload" method="POST"><div name="dateFormat" value="0" class="UIPopup UIDropdown">'
             f'<input name="dateFormat" type="hidden" value="0"/>{options}</div><input type="hidden" name="taskId" value="t2"/>'
             f'<input type="hidden" name="accountId" value="{account}"/><input type="hidden" name="uploadType" value="ofx"/>'
-            '<input type="hidden" name="uploadId" value="up-1"/><input type="hidden" name="shouldCreateReminder" value="on"/></form></div>')
+            '<input type="hidden" name="uploadId" value="up-1"/><input type="hidden" name="shouldCreateReminder" value="on"/>{more}</form></div>')
 
 
 class DateSite(Site):
     """Asks for the date format, `times` times, before it imports. Its result comes with a search form, as Buxfer's does."""
-    def __init__(self, choices=YEAR_FIRST, times=1, **kwargs):
+    def __init__(self, choices=YEAR_FIRST, times=1, more="", **kwargs):
         super().__init__(**kwargs)
-        self.choices, self.times, self.tokens = choices, times, []
+        self.choices, self.times, self.more, self.tokens = choices, times, more, []
 
     async def post_form_body(self, action, token, fields):
         assert action == "/w/upload"
         self.tokens.append(token)
         if len(self.posts) < self.times:
             self.posts.append(dict(fields))
-            return {"status": "OK", "mesg": "", "html": date_question(self.choices), "authToken": "tok2"}
+            return {"status": "OK", "mesg": "", "html": date_question(self.choices, more=self.more), "authToken": "tok2"}
         body = await super().post_form_body(action, token, fields)
         return {**body, "html": body["html"] + '<form action="/transactions"><input name="startDate" value=""/></form>'}
 
@@ -398,6 +398,7 @@ def test_an_ofx_file_with_ambiguous_dates_is_imported_as_year_month_day(monkeypa
     assert site.posts[1] == {"dateFormat": "YYYY/MM/DD", "taskId": "t2", "accountId": "11", "uploadType": "ofx", "uploadId": "up-1"}
     assert site.tokens == ["tok", "tok2"]
     assert out.startswith("✅") and "(5 → 6)" in out and "date_format" not in out
+    assert "answered year, month, day" in out
 
 
 def test_an_ambiguous_ofx_file_uploaded_again_adds_nothing():
@@ -410,6 +411,7 @@ def test_an_ofx_file_isnt_imported_when_year_month_day_isnt_a_choice():
     site = DateSite(MONTH_FIRST)
     out = site.call(account_id="11", content=OFX, file_name="s.ofx")
     assert out.startswith("❌") and "nothing was imported" in out and '"MM/DD/YYYY"' in out and len(site.posts) == 1
+    assert "upload_type" in out
 
 
 @pytest.mark.parametrize("name, kwargs", [("s.ofx", {}), ("s.qfx", {}), ("s.txt.ofx", {"upload_type": "ofx"})])
@@ -462,3 +464,58 @@ def test_a_date_question_asked_again_isnt_a_success():
     site = DateSite(times=2)
     out = site.call(account_id="11", content=OFX, file_name="s.ofx")
     assert out.startswith("⚠️") and "another question" in out and len(site.posts) == 2 and site.total == 5
+
+
+@pytest.mark.parametrize("html", ['<div class="UIPageStatus error">No</div>', '<form action="/w/other"><input name="a" value="1"/></form>', ""])
+def test_text_in_mesg_alone_isnt_a_success(html):
+    out = reply_with(mesg="The file could not be read", html=html)
+    assert out.startswith("⚠️") and "isn't confirmed" in out and "✅" not in out
+    assert 'Buxfer says: "The file could not be read"' in out and "are matched" not in out
+
+
+def test_the_answer_keeps_the_format_that_was_checked(monkeypatch):
+    """Buxfer's form could name another format, or turn a saved column map on."""
+    monkeypatch.setenv("BUXFER_WRITE_ACCOUNTS", "Sample*")
+    more = '<input type="hidden" name="uploadType" value="auto"/><input name="shouldUsePreviousFieldMap" value="on"/>'
+    site = DateSite(MONTH_FIRST, more=more)
+    site.call(account_id="11", content=AMBIGUOUS_QIF, file_name="s.qif", date_format="MM/DD/YYYY")
+    assert [p["uploadType"] for p in site.posts] == ["qif", "qif"] and "shouldUsePreviousFieldMap" not in site.posts[1]
+
+
+def test_an_unconfirmed_import_that_cant_be_counted_isnt_called_accepted(log):
+    site = DateSite(times=2)
+    real = site.fetch_total
+
+    async def fetch_total(params):
+        if site.posts:
+            raise apix.BuxferError("Buxfer didn't answer")
+        return await real(params)
+    site.fetch_total = fetch_total
+    with audit.recording("upload_statement"):
+        out = site.call(account_id="11", content=OFX, file_name="s.ofx")
+    assert out.startswith("⚠️ The import of") and "isn't confirmed" in out and "couldn't be counted" in out
+    assert "accepted" not in out and "didn't answer" in out and log()[0]["result"] == "check"
+
+
+def test_the_reply_shown_is_the_one_in_doubt():
+    site = DateSite(MONTH_FIRST)
+
+    async def post_form_body(action, token, fields):
+        site.posts.append(dict(fields))
+        last = '<form action="/w/upload"><input name="currency" value="1"/></form>'
+        return {"status": "OK", "html": last if len(site.posts) == 2 else date_question(MONTH_FIRST)}
+    site.post_form_body = post_form_body
+    out = site.call(account_id="11", content=CSV, file_name="s.csv", date_format="MM/DD/YYYY")
+    assert out.startswith("⚠️") and '"currency"' in out and "taskId" not in out
+
+
+@pytest.mark.parametrize("site, kwargs, results", [
+    (DateSite(MONTH_FIRST), {}, []),
+    (DateSite(MONTH_FIRST), {"date_format": "nope"}, []),
+    (DateSite(MONTH_FIRST), {"date_format": "MM/DD/YYYY"}, ["ok"]),
+    (DateSite(MONTH_FIRST, times=2), {"date_format": "MM/DD/YYYY"}, ["check"]),
+])
+def test_the_audit_log_has_only_uploads_that_buxfer_was_told_to_import(log, site, kwargs, results):
+    with audit.recording("upload_statement"):
+        site.call(account_id="11", content=AMBIGUOUS_QIF, file_name="s.qif", **kwargs)
+    assert [line["result"] for line in log()] == results

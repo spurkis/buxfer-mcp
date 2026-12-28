@@ -4,7 +4,7 @@ import re
 
 from .. import apix, audit, forms, inputs, pages, statements, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, quote, word
+from ..formatting import Problem, answer, explain_sent, quote, word
 from ..inputs import joined
 from ..website import find_by_name
 from ..writes import check_policy
@@ -114,7 +114,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     is_ofx = kind == "ofx" or (kind == "auto" and name.lower().endswith((".ofx", ".qfx")))
     if date_format and is_ofx:
         raise Problem("date_format doesn't apply to OFX and QFX files: their dates are always year, month, day. "
-                      "Leave it out. Nothing was uploaded")
+                      "Leave it out, or give upload_type if the file is another kind. Nothing was uploaded")
     await check_policy({account_id})
     tags_limited = write_policy.allowed_tags() is not None
     if tags_limited and "tags" in columns:
@@ -153,7 +153,10 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         answers.pop("shouldCreateReminder", None)
         if tags_limited:
             answers.pop("shouldImportTags", None)
+        answers.pop("shouldUsePreviousFieldMap", None)  # it's answered here, not from a map saved earlier
         answers.update({"accountId": str(account_id), "uploadId": upload_id})
+        if kind != "auto":
+            answers["uploadType"] = kind  # the format the file was checked as, whatever the reply says
         return await apix.post_form_body(action, body.get("authToken") or token, answers)
 
     audit.write(account=str(account_id), before={"file": name})
@@ -173,7 +176,7 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         csv_note, reply = "", []
     formats = forms.parse_form_options(body.get("html")).get("dateFormat", [])
     labels = {v: (l or v) for v, l in formats}
-    format_used = False
+    format_used, date_note = False, ""
     if any(k.startswith("field-") for k in mapping):
         # CSV: Buxfer asks how to read the columns
         if not columns:
@@ -206,19 +209,25 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
             audit.nothing_written()
             if is_ofx:
                 raise Problem("Buxfer asked how to read the file's dates, and year, month, day isn't one of its choices; "
-                              "nothing was imported", [f"Choices: {quoted(labels.values())}"])
+                              "nothing was imported. If the file isn't really OFX, give its upload_type", [f"Choices: {quoted(labels.values())}"])
             return answer("ℹ️ Nothing was imported yet: Buxfer can't tell which part of the file's dates is the day and which "
                           "is the month.", [f"Choices: {quoted(labels.values())}"] if labels else [date_format_hint(body.get("html"))],
                           "Call again with date_format, one of the choices. If the file doesn't show which one is right, ask the "
                           "person: a wrong choice swaps days and months.")
         mapping["dateFormat"], format_used = chosen, bool(date_format)
+        if is_ofx:
+            date_note = ("ℹ️ Buxfer asked how to read the file's dates, and the MCP server answered year, month, day, the order "
+                         "OFX files use.")
         body = await answer_form(mapping)
-    # After an upload mesg is empty, and the result is only in the reply's page content
-    msg = str(body.get("mesg") or "").strip() or pages.upload.status_message(body.get("html"))
-    confirmed = bool(msg) and not asks_more(body)
-    doubt = "" if confirmed else ("Buxfer answered with another question instead of a result" if asks_more(body)
-                                  else "Buxfer's reply had no result that the MCP server could read")
-    if doubt and not reply:
+    # After an upload mesg is empty, and the result is only in the reply's page content. Text in mesg may be a problem
+    result = pages.upload.status_message(body.get("html"))
+    msg = str(body.get("mesg") or "").strip() or result
+    doubt = "" if result and not asks_more(body) else ("Buxfer answered with another question instead of a result" if asks_more(body)
+                                                       else "Buxfer's reply had no result that the MCP server could read")
+    not_confirmed = f"⚠️ The import of {quote(name)} to account {account_id} isn't confirmed: {doubt}."
+    look = "Tell the person, and look with list_transactions before trying again."
+    said = [f"Buxfer says: {quote(msg)}"] if msg else []
+    if doubt:
         reply = reply_lines(body)
     unused = ("⚠️ date_format wasn't used, as Buxfer didn't ask for one. Check the new transactions' dates."
               if date_format and not format_used else "")
@@ -226,10 +235,15 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
         after = await apix.fetch_total({"accountId": account_id})
         more = await apix.fetch_total(reconciled) - reconciled_before if watch else 0
     except Exception as e:
-        return writes.unchecked(e, "See what was imported with list_transactions first.", reply if doubt else [],
-                                f"⚠️ {doubt}, so the import isn't confirmed." if doubt else "", unused)
+        if not doubt:
+            return writes.unchecked(e, "See what was imported with list_transactions first.", (), unused, date_note)
+        audit.done(matches=False)
+        logger.warning(f"Read-back failed: {type(e).__name__}")
+        why, own = explain_sent(e)
+        return answer(f"{not_confirmed} The account's transactions couldn't be counted either: {why}\n\n{look}",
+                      [*said, *reply, *own], unused, date_note)
     added = after - before
-    audit.done(added=added, matches=confirmed and more <= 0)
+    audit.done(added=added, matches=not doubt and more <= 0)
     warning = (f"⚠️ The account has {more} more Reconciled transaction{'s' if more != 1 else ''} than before the upload, although "
                f"{write_policy.ALLOW_RECONCILE} is no. The file, or a rule in Buxfer, may have set that. Tell the person, "
                "so they can check." if more > 0 else "")
@@ -242,10 +256,11 @@ async def website_upload(account_id, account_name, upload_type, file_path, conte
     future_note = ("ℹ️ The MCP server's own count" + (", and the check for new Reconciled ones," if watch else "") + " can't see transactions dated "
                    "after today. If the file has future dates, look for those rows with list_transactions and `keywords`.")
     count = f"{added} new transaction{'s' if added != 1 else ''} in the account ({before:,} → {after:,})."
-    text = (f"⚠️ The import of {quote(name)} to account {account_id} isn't confirmed: {doubt}. The MCP server counts {count} "
-            "Tell the person, and look with list_transactions before trying again." if doubt else
+    text = (f"{not_confirmed} The MCP server counts {count} {look}" if doubt else
             f"{'⚠️' if warning else '✅'} Uploaded {quote(name)} to account {account_id} (website): {count}")
-    return answer(text, ([f"Buxfer says: {quote(msg)}"] if msg else []) + reply, warning, unused, type_note, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "") + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    matched = ("" if doubt else "Rows already in the account are matched, not added again" + (", though Buxfer's own number can count them as new" if msg else "")
+               + ". Buxfer's rules may have tagged the new ones; review them with list_transactions.")
+    return answer(text, said + reply, warning, unused, date_note, type_note, csv_note, future_note, "ℹ️ The MCP server asked Buxfer not to import tags from the file, because BUXFER_WRITE_TAGS is set." if tags_limited else "", matched)
 
 @tool(name="upload_statement", title="Upload a statement", annotations=WRITE)
 async def upload_statement(
