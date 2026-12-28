@@ -330,6 +330,7 @@ All set `readOnlyHint`.
 - **`requirements.in`** holds what the server uses itself, with exact versions. `pyproject.toml` reads it. `mcp` comes without its `[cli]` extra (typer, rich and others), which only its developer commands use. The SDK itself needs starlette and uvicorn, even over stdio, so those stay.
 - **`requirements.txt`** is made from it: every package underneath too, each with its version and the hashes of its files. One file covers macOS, Windows and Linux, and Python 3.11 and later. As it has hashes, `pip install -r requirements.txt` refuses any file that doesn't match, without an extra option.
 - **`requirements-dev.in`** and **`requirements-dev.txt`** are the same for running the tests, and for building the package in CI.
+- **`requirements-docs.in`** and **`requirements-docs.txt`** are the same for building the website (below). They are installed on their own, without the server's packages.
 - **Intel Macs aren't supported out of the box.** `cryptography`, which `mcp` brings in, has no ready-made build for them from version 49 on, so installing `requirements.txt` there needs a compiler. `requirements.in` says how to use version 48 instead. That version has published holes, in checking certificate chains and in decrypting PKCS#7 messages. The server does neither, but later holes won't be fixed in it either, and that install doesn't check hashes, nor use the locked versions of the packages underneath: it takes their newest releases, without the week's wait. We don't lock 48 for Intel Macs, as Dependabot would then always warn about it, and a warning that's always there hides new ones.
 
 Never edit the `.txt` files by hand. After changing a `.in` file, make them again with [uv](https://docs.astral.sh/uv/), in this order:
@@ -337,11 +338,30 @@ Never edit the `.txt` files by hand. After changing a `.in` file, make them agai
 ```bash
 uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-newer 7d --output-file requirements.txt requirements.in
 uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-newer 7d --output-file requirements-dev.txt requirements-dev.in
+uv pip compile --universal --python-version 3.11 --generate-hashes --exclude-newer 7d --output-file requirements-docs.txt requirements-docs.in
 ```
 
 That changes only what it must. Before a release, add `--upgrade` to bring everything underneath up to date as well: Dependabot's weekly PRs cover only the packages in the `.in` files, and its security PRs the rest. `--exclude-newer 7d` leaves out releases under a week old, as a hijacked one is often noticed within days.
 
 When these files change, on `main` and weekly, CI installs both with `--only-binary :all:` on each system, with the oldest and a recent Python, so a package that would have to be built on someone's computer fails there first.
+
+## Website
+
+The project website, [spurkis.github.io/buxfer-mcp](https://spurkis.github.io/buxfer-mcp/), is built with [MkDocs](https://www.mkdocs.org/) and the [Material](https://squidfunk.github.io/mkdocs-material/) theme from this repo's own files, so it never holds a second copy of the docs:
+
+- **`mkdocs.yml`** sets the theme and the menu. The home page is `docs/index.md`, the only page written for the site alone.
+- **`mkdocs_hooks.py`** makes `README.md` the "Setup and use" page, lists every ADR under Decisions, uses the icons in `assets/`, and points each link to a file outside `docs/` at its page on the site or on GitHub. A new doc goes in the menu in `mkdocs.yml`; a new ADR needs nothing.
+- **`.github/workflows/docs.yml`** builds the site with `--strict` on each pull request that touches it, so a broken link fails there, and publishes it to GitHub Pages on each merge to `main`.
+
+To see it on your own computer:
+
+```bash
+python3 -m venv .venv-docs
+.venv-docs/bin/pip install -r requirements-docs.txt
+.venv-docs/bin/mkdocs serve --strict
+```
+
+Material for MkDocs gets only critical fixes until May 2027. Its successor, Zensical, reads `mkdocs.yml` but doesn't run MkDocs hooks yet (version 0.1.8), so moving needs another way to bring in the README.
 
 ## Design review (21 Dec 2026)
 
