@@ -1,6 +1,6 @@
 # Icon credits
 
-`icon.svg` and `icon.png` combine an original pie chart with the Model Context Protocol logo.
+`icon.svg`, `icon.png` and `social-preview.png` combine an original pie chart with the Model Context Protocol logo.
 
 The MCP logo comes from [`favicon.svg`](https://github.com/modelcontextprotocol/docs/blob/573dc60c2e7aab2605b29d0bf27194aa7b02e4fb/favicon.svg) in `modelcontextprotocol/docs`, used under the MIT License:
 
