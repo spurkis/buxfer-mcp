@@ -22,7 +22,7 @@ from test_website_deletes import Site as DeleteSite
 from test_website_tags_rules import RA, RF, Site as TagSite
 from test_website_repeats import LATER, NEW, Site as RepeatSite, repeat as repeat_item
 from test_sync import Site as SyncSite, account as sync_account
-from test_website_upload import CSV, OFX, Site as UploadSite, status_html
+from test_website_upload import CSV, OFX, DateSite, Site as UploadSite, status_html
 
 pytestmark = pytest.mark.usefixtures("allow_writes")
 
@@ -424,6 +424,21 @@ def csv_raw_date_format(x):
                         f'<input name="dateFormat" value="{escaped(x)}"></form>')
 
 
+def upload_date_question(x):
+    """A choice of the date format is Buxfer's text."""
+    site = DateSite((escaped(x), "DD/MM/YYYY"))
+    return site.call(account_id="11", content="x", file_name="s.qif")
+
+
+def upload_unknown_question(x):
+    site = UploadSite()
+
+    async def post_form_body(action, token, fields):
+        return {"status": "OK", "html": f'<form action="/w/upload"><input name="{escaped(x)}" value="1"></form>', "script": x}
+    site.post_form_body = post_form_body
+    return site.call(account_id="11", content=OFX, file_name="s.ofx")
+
+
 def upload_not_confirmed(x):
     def handle(request):
         page = '<form action="/w/upload/file"><input name="__authToken" value="t"></form>' if request.method == "GET" else x
@@ -660,7 +675,7 @@ SCENARIOS = [membership, accounts, tags, repeats, budgets, rules, transactions, 
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
-             upload_not_confirmed, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, change_repeat,
+             upload_not_confirmed, upload_date_question, upload_unknown_question, refused_tag, refused_transaction_tag, save_repeat, save_repeat_twin, change_repeat,
              change_repeat_warning, change_repeat_in_part, delete_repeat, skip_repeat,
              delete_repeat_warning, refused_repeat, calendar_date, budget_of_a_tag, no_budget, create_budget,
              create_budget_warning, create_budget_unread, second_budget, delete_budget, delete_budget_warning,

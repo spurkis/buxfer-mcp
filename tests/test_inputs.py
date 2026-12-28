@@ -189,6 +189,7 @@ def descriptions():
     ("save_rule", ["apply_to_past, which changes existing transactions, only when the person asked for that"]),
     ("save_transaction", ["not_duplicates only when they are different transfers"]),
     ("sync_accounts", ["only when the person asks for a sync, and only once", "Can't be undone", "After a ⚠️ don't call it again"]),
+    ("upload_statement", ["when the file doesn't show which is right, ask the person"]),
 ])
 def test_descriptions_keep_the_instructions_no_code_enforces(tool, says):
     """Nothing else stops an agent here, so shortening a description must not lose them."""
