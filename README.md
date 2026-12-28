@@ -2,36 +2,36 @@
 
 # Buxfer MCP
 
-A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.buxfer.com/). It lets Claude read your accounts, transactions, tags, rules, budgets and repeating transactions, and change them within limits you set, using natural language.
+A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.buxfer.com/) that lets agents like Claude read your accounts, transactions, tags, rules, budgets and repeat transactions, using natural language.  It is read-only by default, write access lets agents manage your data within the limits you set.
 
 ## Features
 
-- **Add Transactions**: Record expenses, income, refunds and transfers. Buxfer doesn't join the two sides of a transfer into one, so if an account may already have its own copy, nothing is saved and you see the likely copy first.
-- **Edit Transactions**: Update the description, amount, account, date, tags, type, status (including reconciled), memo or URL of an existing transaction. Each write reads the transaction back and reports any field that didn't save.
-- **Edit Several at Once**: Change the description, amount, date, status, memo or URL of up to 50 transactions in one go, and add or remove tags without touching the others. Nothing changes if any of them can't be.
-- **Split Transactions**: Split a transaction into pieces with their own amounts, descriptions, tags and types, change the pieces, or remove the split.
-- **Upload Statements**: Upload an OFX/QFX, CSV, QIF, IIF or JSON statement into one account, from a file on your computer or from its text. Rows already in the account are matched, not duplicated; a CSV first shows Buxfer's suggested column map. When a file's dates could be read two ways, such as 10/07/2026, Claude asks for the date format (OFX and QFX files don't need one).
-- **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
-- **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
-- **List Accounts**: See each account with its balance, type, currency and when it last synced.
-- **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
-- **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
-- **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
-- **Tags**: List them, create one, rename or move one, or delete them. Deleting a tag deletes its budget and takes it off its transactions, which get the tag it was under instead, if there is one.
-- **Budgets**: List this month's budgets, see all of one tag's budget, past and future periods included, create a budget for a tag that has none, change its amount, account or rollover, and delete it. A change or delete is for one period, or for a period and all later ones; a delete can also be for the whole budget. A tag has only one budget, and Claude can't replace it by creating another. A budget is for one account or for all of them; for all, every account must be allowed.
-- **Repeating Transactions**: List them, create one, change it, skip one of its dates, or delete it. A change is for one date, or for a date and all later ones; if you don't say which, it's for every date still to come. Transactions it has already added stay as they are. A new one adds its transactions by itself on each date unless you ask for a reminder only. A date you changed by itself can't be changed a second time here, only in Buxfer.
-- **Rules**: List Buxfer's auto-categorisation rules, optionally searching by supplier or tag. Create, replace or delete them, and run one on past transactions if you ask. In tests, Buxfer ran a rule on the transactions of an uploaded statement, but not on expenses Claude added or changed with `save_transaction`, so ask for the tags you want on those.
-- **Download Transactions**: Save a period's transactions as a CSV, OFX or QIF file, for a spreadsheet, other software or a backup. Claude gets the file's place and the number of rows, not its contents.
-- **Buxfer Membership**: See your own Buxfer plan, renewal date and payments, and save an invoice as a PDF. Read only: nothing about the membership can be changed.
-- **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
-- **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
-- **Marked Data**: Text from Buxfer, such as bank descriptions, is quoted and marked as data, so Claude is less likely to take it for instructions.
-- **Secure Authentication**: The website session is kept in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service), with an environment variable as a fallback. The server never handles your password.
+- **Writes are off** by default.
+  - **Limit Writes**: allow specific accounts, tags, rules, and repeats.
+- **Accounts**: View each account with its balance, type, currency and last synced.
+  - **Sync**: Start a sync, check status, and highlight issues (use Buxfer to resolve them).
+- **Transactions**: View, search, count, filter, add, change or delete transactions.
+  - **Edit All Fields**: description, amount, account, date, tags, type, status (including reconciled), memo and URL.
+  - **Bulk Edits**: Change or delete up to 50 in one go.
+  - **Upload**: `OFX`/`QFX`, `CSV`, `QIF`, `IIF` or `JSON` statements. Handles CSV column maps and ambiguous date formats.
+  - **Download**: a `CSV`, `OFX` or `QIF` file for a given period.
+  - **Safety checks**: verifies writes, and reports any issues.
+- **Detect duplicate transfers**: helps avoid skewed account balances when two sides of a transfer are not joined into one.
+- **Tags**: List, view, create, rename, move (re-parent), or delete tags.
+- **Budgets**: List, view, create, change, or delete budgets.
+- **Split Transactions**: View, create, change or delete splits.
+- **Repeating Transactions**: List, view, create, change, skip or delete repeating transactions. Handles various scenarios, with some limitations.
+- **Import Rules**: List, view, search, create, change or delete import rules.
+- **Buxfer Membership (read-only)**: See plan details and payments. Save an invoice as a PDF.
+- **Secure Authentication**: The server never handles your username or password.
+  - You sign in with your browser, session shared via the OS keychain.
+  - Environment variable available as a fallback.
+- **Avoids Prompt Injection**: Buxfer data is marked so agents are less likely to mistake descriptions for instructions.
 
 ## What you need
 
 - **Python 3.11+**: [Get Python](https://www.python.org/downloads/)
-- **Buxfer Account**
+- **Buxfer Account**: [Sign up](https://www.buxfer.com/)
 - **Claude Desktop**: the [Claude Desktop app](https://claude.ai/download)
 - **An OS keychain** (recommended): macOS Keychain, Windows Credential Manager, or a Linux Secret Service such as GNOME Keyring or KWallet. Without one, the session goes in the Claude config as plain text.
 
@@ -44,20 +44,21 @@ git clone https://github.com/spurkis/buxfer-mcp.git
 cd buxfer-mcp
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/playwright install chromium
+.venv/bin/playwright install chromium       # optional
 ```
 
-The last line installs the browser used for sign-in. It is recommended even if you have Chrome or Brave: Playwright's Chromium never tries to update itself, which macOS may block with a "python3 was prevented from modifying apps" notice.
-
-`requirements.txt` lists the exact version and hash of every package, so `pip` stops if a download isn't the one we tested with.
+The last line installs a browser for sign-in.  It is recommended even if you have a Chromium-based browser: Playwright's Chromium never tries to update itself, which your OS may block with a "python3 was prevented from modifying apps" notice.
 
 **On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Step 2 says what else is different.
 
-**Intel Macs** aren't supported out of the box: installing `requirements.txt` there needs a compiler. [requirements.in](requirements.in) says how to install with an older version of one package, and without the locked versions of the rest.
+Common issues:
 
-### 2. Configure Claude Desktop
+- `pip` stops if a required package is not available. `requirements.txt` locks in the exact version of every package we tested with for safety.  See [requirements.in](requirements.in) for how to install without the locked versions.
+- **Intel Macs** aren't supported out of the box.  See [requirements.in](requirements.in) for how to install with an older `cryptography` package.
 
-Add the server to your Claude Desktop config file, using the absolute paths to the clone from step 1:
+### 2. Configure your Agent
+
+**Claude Desktop**: add the server to your config file, using the absolute paths to the clone from step 1:
 
 -   **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
 -   **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
@@ -79,7 +80,7 @@ Then completely quit and restart Claude Desktop. No credentials go in this file.
 
 ### 3. Sign in to Buxfer
 
-In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
+Ask your agent to **"sign in to Buxfer"** (tool `sign_in`):
 
 1. A browser window opens on Buxfer's login page, with a fresh, empty profile.
 2. Sign in there yourself, including any captcha or verification step.
@@ -88,12 +89,6 @@ In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
 Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session, and asks you to sign in again when it has expired. Ask to "sign out of Buxfer's website" to remove it from the keychain; the reply says if the config still holds one.
 
 The window uses Playwright's Chromium if installed, otherwise your default browser if it is Chromium-based (Brave, Chrome, Edge, Vivaldi, Arc, Opera), then Chrome or Edge.
-
-**Upgrading from a version with an API token?** The server no longer uses one, as Buxfer also accepts changes made with it. Remove `BUXFER_TOKEN` from the config if it's there, and delete the old keychain entry:
-
-```bash
-.venv/bin/python -I -c "import keyring; keyring.delete_password('buxfer-mcp', 'api-token')"
-```
 
 ### Fallback: the session in the config
 
@@ -263,8 +258,8 @@ Ask Claude in your own words. Some examples:
 ### Tags
 
 -   "Which tags do I have under Home?"
--   "Create a tag 'Garden' under Home"
--   "Rename the tag 'Home / Garden' to 'Home / Yard'"
+-   "Create a 'Garden' tag under Home"
+-   "Rename the 'Home / Garden' tag to 'Home / Yard'"
 -   "Delete the tag 'Home / Yard'"
 
 ### Repeating Transactions
