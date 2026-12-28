@@ -249,6 +249,7 @@ Agents vary, so one pass is a sanity check, not proof.
 ## Not yet tested live
 
 - Investment and IOU transactions (`investmentType`, `iouType`, `paidBy`, `paidFor`, `loanedBy`, `borrowedBy`, `settlePaidBy`, `settlePaidFor`, `p-name-N`/`p-amount-N`, `s-name-N`/`s-amount-N`, `isEvenSplit`). Out of scope.
+- When Buxfer's rules run, beyond [what was tried](website-api.md#rules-website): on a bank sync, on manual entry on Buxfer's website, on a CSV, IIF or JSON upload, on `edit_transactions`, on a saved income or transfer, with actions other than adding a tag, or more than a few minutes after a save.
 - Unicode and HTML in transaction text fields (tag names are tested), amounts with more than 2 decimal places, and dates in other formats.
 - Whether a JSON or OFX statement can bring in transactions as Reconciled (QIF and IIF don't: see [website-api.md](website-api.md)). With `BUXFER_ALLOW_RECONCILE=no` the server only compares counts, and doesn't look inside files.
 - `/split/delete?tid=` (the split dialog's Delete Transaction).
