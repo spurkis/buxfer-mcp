@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" alt="Buxfer MCP icon" width="96" align="right">
 
-# Buxfer MCP Server
+# Buxfer MCP
 
 A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.buxfer.com/). It lets Claude read your accounts, transactions, tags, rules, budgets and repeating transactions, and change them within limits you set, using natural language.
 
@@ -13,7 +13,7 @@ A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.bu
 - **Upload Statements**: Upload an OFX/QFX, CSV, QIF, IIF or JSON statement into one account, from a file on your computer or from its text. Rows already in the account are matched, not duplicated; a CSV first shows Buxfer's suggested column map. When a file's dates could be read two ways, such as 10/07/2026, Claude asks for the date format (OFX and QFX files don't need one).
 - **Delete Transactions**: Delete one or more transactions by id (up to 50 at a time). Nothing is deleted if any of them can't be; deleting several asks you to confirm in Claude's own dialog where the app supports it. Buxfer can restore deleted transactions for 45 days.
 - **Write Policy**: Writes are off until you turn them on, and then only reach the accounts you allow.
-- **List Accounts**: View all your Buxfer accounts with current balances and sync status.
+- **List Accounts**: See each account with its balance, type, currency and when it last synced.
 - **Sync Accounts**: Start a sync of all your linked accounts with your banks, see how far it is, and see which accounts need you, with the reason. A sync takes minutes, so Claude starts it and checks later. Bank sign-ins stay with you, in Buxfer.
 - **List Transactions**: Query your transaction history with powerful filters (date, tag, account, status), with each one's memo, currency, split and attachment flags. Long lists come in parts, each saying where the next one starts.
 - **Count Transactions**: Count by status, and by account, for example to see what still needs reconciling.
@@ -26,14 +26,14 @@ A Model Context Protocol (MCP) server for bookkeeping in [Buxfer](https://www.bu
 - **Website Sign-in**: Claude can open a Buxfer sign-in window for you; you sign in yourself and the session is kept in your OS keychain.
 - **Raw Output**: Get Buxfer's own JSON for transactions, with every field and complete values.
 - **Marked Data**: Text from Buxfer, such as bank descriptions, is quoted and marked as data, so Claude is less likely to take it for instructions.
-- **Secure Authentication**: The API token and website session are kept in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service), with environment variables as a fallback. The server never handles your password.
+- **Secure Authentication**: The website session is kept in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service), with an environment variable as a fallback. The server never handles your password.
 
-## Prerequisites
+## What you need
 
 - **Python 3.11+**: [Get Python](https://www.python.org/downloads/)
 - **Buxfer Account**
 - **Claude Desktop**: the [Claude Desktop app](https://claude.ai/download)
-- **An OS keychain** (recommended): macOS Keychain, Windows Credential Manager, or a Linux Secret Service such as GNOME Keyring or KWallet. Without one, credentials go in the Claude config as plain text.
+- **An OS keychain** (recommended): macOS Keychain, Windows Credential Manager, or a Linux Secret Service such as GNOME Keyring or KWallet. Without one, the session goes in the Claude config as plain text.
 
 ## Installation
 
@@ -51,7 +51,7 @@ The last line installs the browser used for sign-in. It is recommended even if y
 
 `requirements.txt` lists the exact version and hash of every package, so `pip` stops if a download isn't the one we tested with.
 
-**On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Steps 2 and 4 say what else is different.
+**On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Step 2 says what else is different.
 
 **Intel Macs** aren't supported out of the box: installing `requirements.txt` there needs a compiler. [requirements.in](requirements.in) says how to install with an older version of one package, and without the locked versions of the rest.
 
@@ -83,59 +83,33 @@ In Claude, ask to **"sign in to Buxfer"** (tool `sign_in`):
 
 1. A browser window opens on Buxfer's login page, with a fresh, empty profile.
 2. Sign in there yourself, including any captcha or verification step.
-3. The window closes and the website session is saved in your OS keychain. Claude's reply says which browser was used, and whether your API token (step 4) works.
+3. The window closes and the website session is saved in your OS keychain. Claude's reply says which browser was used.
 
-Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session. When it expires, the reads listed in step 4 fall back to the API token if you saved one, and everything else asks you to sign in again. Ask to "sign out of Buxfer's website" to remove it from the keychain; the reply says if the config still holds one.
+Your password is never read or stored by the server, and the session never passes through Claude. Every tool uses the website session, and asks you to sign in again when it has expired. Ask to "sign out of Buxfer's website" to remove it from the keychain; the reply says if the config still holds one.
 
 The window uses Playwright's Chromium if installed, otherwise your default browser if it is Chromium-based (Brave, Chrome, Edge, Vivaldi, Arc, Opera), then Chrome or Edge.
 
-### 4. Save your API token (optional, once)
-
-You don't need this while you're signed in. The token is a backup for when the website session has expired or is missing. This server only reads with it: it lists accounts, transactions, tags and this month's budgets through Buxfer's public API, which has fewer fields. Anything that changes your data needs the website session. Buxfer only issues one in exchange for your email and password, so the sign-in window can't get it for you. Run this once; it asks for your password without showing it, and saves only the token in your keychain. Keep the token as safe as your password: Buxfer itself also accepts changes made with it. (`-I` makes Python ignore any files in the current folder that are named like its own modules.)
-
-**Warning:** this command sends your Buxfer email and password to Buxfer. Run it only in your own terminal, never through Claude or another agent, and don't paste your password into a chat.
+**Upgrading from a version with an API token?** The server no longer uses one, as Buxfer also accepts changes made with it. Remove `BUXFER_TOKEN` from the config if it's there, and delete the old keychain entry:
 
 ```bash
-.venv/bin/python -I -c '
-import getpass, httpx, keyring
-email = input("Buxfer email: ")
-r = httpx.post("https://www.buxfer.com/api/login",
-               data={"email": email, "password": getpass.getpass("Buxfer password: ")})
-token = r.json().get("response", {}).get("token")
-if token:
-    keyring.set_password("buxfer-mcp", "api-token", token)
-    print("Token saved to the keychain.")
-else:
-    print("Login failed:", r.json().get("error", r.text))
-'
+.venv/bin/python -I -c "import keyring; keyring.delete_password('buxfer-mcp', 'api-token')"
 ```
 
-On Windows, save the lines between the two `'` in a file, such as `save_token.py`, and run `.venv\Scripts\python -I save_token.py`. The quotes above are for macOS and Linux shells.
-
-If you already have a token, save it directly instead:
-
-```bash
-.venv/bin/python -I -c "import getpass, keyring; keyring.set_password('buxfer-mcp', 'api-token', getpass.getpass('Buxfer API token: '))"
-```
-
-No restart needed: the server reads the keychain on every call, so a saved, changed or deleted token takes effect at once. Ask Claude to "sign in to Buxfer" again to check it: the reply should say "API token OK (from the OS keyring)".
-
-### Fallback: credentials in the config
+### Fallback: the session in the config
 
 Use this only on a machine without a keychain (for example a Linux server without GNOME Keyring or KWallet). Add an `env` block to the server's entry in the Claude config:
 
 ```json
 "env": {
-  "BUXFER_TOKEN": "your API token",
   "BUXFER_SESSION_COOKIE": "the Cookie header from a signed-in buxfer.com session"
 }
 ```
 
-Both are stored in plain text, and the server logs a warning when it uses them. If a keychain becomes available later, the server copies `BUXFER_TOKEN` into it on start, and you can delete the line. The keychain always wins over the config. Changes to the config take effect only after restarting Claude Desktop.
+It is stored in plain text, and the server logs a warning when it uses it. The keychain always wins over the config. Changes to the config take effect only after restarting Claude Desktop.
 
 See [docs/website-api.md](docs/website-api.md) for how Buxfer's website API works, and [docs/design.md](docs/design.md) for the design.
 
-### 5. Allow writes (optional)
+### 4. Allow writes (optional)
 
 Writes are **off** by default: Claude can read your Buxfer data but not change it. To let it make changes, add an `env` block to the server's entry in the Claude Desktop config (step 2):
 
@@ -250,33 +224,35 @@ Each transaction is now on one line, and every tool refuses arguments it doesn't
 
 **Transfers (December 2026).** When changing a transfer on the website, `save_transaction` now keeps the side that you don't pass; before, changing only `to_account_id` emptied the source. It refuses `account_id` there: use `from_account_id` or `to_account_id`. It also stops before a likely duplicate: see Add Transactions above.
 
-**Saving needs the website (December 2026).** `save_transaction` no longer saves with only an API token. Without a website session it saves nothing and asks you to sign in. The token still works for the reads in Installation step 4.
+**Saving needs the website (December 2026).** `save_transaction` no longer saves with only an API token. Without a website session it saves nothing and asks you to sign in.
+
+**No API token (December 2026).** Reads no longer fall back to Buxfer's public API when the website session has expired: every tool asks you to sign in again. See "Upgrading from a version with an API token" in Installation step 3.
 
 ## Usage
 
-Once installed, you can interact with your Buxfer data using natural language in Claude.
+Ask Claude in your own words. Some examples:
 
-### Managing Accounts
+### Accounts
 
--   "Show me all my Buxfer accounts"
--   "What is the balance of my Checking account?"
--   "List my accounts and their last sync times"
+-   "What are my Buxfer accounts?"
+-   "How much is in Checking right now?"
+-   "When did each account last sync?"
 -   "Sync my accounts"
 -   "Is the sync done, and which accounts need me to sign in to the bank?"
 
-### Adding Transactions
+### New transactions
 
--   "Add a $50 grocery expense to my Cash account"
--   "Record a $2000 paycheck as income to my Checking account"
--   "Log a $30 lunch expense with tag 'dining'"
--   "Add a pending transfer of $500 from Savings to Checking"
+-   "I spent $42.10 on groceries from Cash today"
+-   "Salary of $3,100 came into Checking on the 28th"
+-   "Add a $18 expense for coffee beans, tagged 'Food / Coffee'"
+-   "Move $250 from Savings to Checking, marked pending"
 
-### Editing Transactions
+### Changing transactions
 
--   "Change the description of transaction 12345 to 'Team lunch'"
--   "Update transaction 12345 to type income"
--   "Add the tag 'travel' to transaction 12345"
--   "Mark transaction 12345 as cleared"
+-   "Call transaction 12345 'Client dinner' instead"
+-   "Transaction 12345 was a refund, not an expense"
+-   "Tag transaction 12345 as 'Travel'"
+-   "Transaction 12345 has cleared"
 -   "Set the memo of transaction 12345 to the receipt link"
 -   "Add the tag 'travel' to transactions 12345, 12346 and 12347"
 -   "Split transaction 12345 into $60 for repairs and $40 for supplies"
@@ -336,12 +312,12 @@ Give a period; without an account, it takes every account. The file goes in your
 
 An invoice goes in your Downloads folder unless you name another. It never replaces a file. The PDF is printed with the browser used for sign-in; without one, Buxfer's web page is saved instead. It looks as it does on Buxfer's website; if its logo or styles can't be loaded, Claude says so.
 
-### Viewing Transactions
+### Finding transactions
 
--   "Show me my recent transactions"
--   "List all expenses from last month"
--   "Find all transactions tagged 'travel' from January 2024"
--   "Show me pending transactions in my Credit Card account"
+-   "What went through my accounts this week?"
+-   "Which expenses did I have in November?"
+-   "Everything tagged 'Travel' in March 2025"
+-   "Which Credit Card transactions are still pending?"
 -   "Show last month's utility transactions with their memos"
 -   "Show last week's transactions as raw JSON"
 -   "How many transactions need reconciling in each account?"
@@ -350,34 +326,32 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 
 | Problem | Solution |
 | :--- | :--- |
-| **Server not showing up** | Restart Claude Desktop. Check `claude_desktop_config.json` syntax. Verify the `command` and `args` paths are absolute and correct. |
-| **"No Buxfer API token"** | Save the token in the keychain (Installation step 4), or set `BUXFER_TOKEN` in the config. |
-| **"API token was refused"** | The token has expired or was revoked: repeat Installation step 4. |
-| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Every change needs it, and most reads. A few reads can use the API token instead, if saved (Installation step 4). |
-| **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 5), then restart Claude Desktop. |
+| **Claude doesn't list the Buxfer tools** | Quit Claude Desktop fully and open it again. If they're still missing, check that `claude_desktop_config.json` is valid JSON and that both paths in it are absolute and point at your clone. |
+| **"Not signed in to Buxfer's website"** | Ask Claude to sign in to Buxfer (`sign_in`). Every tool needs it. |
+| **"Buxfer writes are off"** / **"Writes to account … aren't allowed"** | Set `BUXFER_WRITES` and `BUXFER_WRITE_ACCOUNTS` (Installation step 4), then restart Claude Desktop. |
 | **"Adding or removing these tags on a transaction isn't allowed"** | The tag isn't in `BUXFER_WRITE_TAGS`. Add it there and restart Claude Desktop, or use another tag. |
 | **"Deleting anything in Buxfer is turned off"** / **"Setting a status to Reconciled is turned off"** | `BUXFER_ALLOW_DELETE` or `BUXFER_ALLOW_RECONCILE` is `no`. Do it in Buxfer, or change the setting and restart Claude Desktop. |
-| **"The Buxfer server's settings have a mistake"** | Correct the setting it names in the server's `env` block (Installation step 5), then restart Claude Desktop. |
+| **"The Buxfer server's settings have a mistake"** | Correct the setting it names in the server's `env` block (Installation step 4), then restart Claude Desktop. |
 | **"Couldn't open a browser"** | The message lists why each browser failed. Run `.venv/bin/playwright install chromium`. |
 | **"Buxfer is busy or wants fewer requests"** | Wait as long as the message says, then try again. If it was a save, check in Buxfer first whether it went through. |
-| **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` / `BUXFER_TOKEN` in the config. |
+| **"No OS keyring is available"** | Install a keychain service (Linux: GNOME Keyring or KWallet), or set `BUXFER_SESSION_COOKIE` in the config. |
 | **macOS: "python3 was prevented from modifying apps"** | An installed browser tried to update itself during sign-in; nothing was changed. Install Playwright's Chromium to avoid it. |
-| **Connection Refused** | Check your internet connection. |
-| **Module not found** | Ensure dependencies are installed (`pip install -r requirements.txt`) into the Python interpreter referenced by `command`. |
+| **Buxfer can't be reached** | Check that this computer is online and can open buxfer.com in a browser. |
+| **`ModuleNotFoundError` in Claude's log** | The `command` in the config must be the Python inside `.venv`, where step 1 installed the packages. Run that step's install line again if needed. |
 
 ## Security
 
--   **Token Safety**: Your Buxfer token and website session are sensitive. Never share them or commit them to version control.
--   **Local Storage**: Both are kept in your OS keychain when available; otherwise only in your local Claude configuration, as plain text.
--   **Keychain limits**: Other programs running as you may be able to read your token and session. [Details](docs/design.md#credentials).
+-   **The session**: Anyone with your website session can use your Buxfer account until it expires. Never share it or commit it to version control.
+-   **Where it's kept**: In your OS keychain when there is one; otherwise only in your local Claude configuration, as plain text.
+-   **Keychain limits**: Other programs running as you may be able to read the session. [Details](docs/design.md#credentials).
 -   **No Passwords**: The server never reads or stores your Buxfer password. You type it into Buxfer's own page.
 -   **Text written by others**: Anyone who pays or bills you can put words in a transaction, and Claude reads them. The server marks that text as data, but a clever message could still mislead Claude. When working with Buxfer, turn off other tools you don't need, and don't choose "Always allow" for tools that write, send or save files. That goes for `sync_accounts` too: nothing limits how many syncs it starts, one after another, and repeated failed sign-ins could lock a bank login. [Details](docs/threat-model.md).
 -   **Saved files**: A transactions file holds your financial records, and a membership invoice your name and email address. Neither is encrypted, and each stays until you delete it, so think before saving one in a shared or synced folder. A bank description that starts with `=` can run as a formula in a spreadsheet; Claude's answer warns when a CSV has such cells.
 -   **Log of writes**: Ids and field names only, unless you turn values on. See [The log of writes](#the-log-of-writes).
--   **HTTPS**: All communication with Buxfer is encrypted via HTTPS.
+-   **HTTPS only**: Every request goes to `https://www.buxfer.com`, with the certificate checked.
 -   **Code and dependency checks**: CodeQL, Bandit, zizmor (GitHub Actions) and Cisco Skill Scanner (this repo's agent skills) scan every pull request, and Dependabot proposes dependency updates. Every package the server installs, those it brings in included, is pinned to an exact version and hash.
 
-## Running Tests
+## Tests
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
@@ -386,17 +360,21 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 
 The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfer_mcp/tools/`. `buxfer_server.py` at the root only starts the server; `CLAUDE.md` describes the layout.
 
-## Technical Details
+## Built with
 
 -   **Language**: Python 3.11+
 -   **Framework**: MCP Python SDK 2.x (`MCPServer`)
--   **Transport**: stdio
--   **APIs**: Buxfer's website API (website session) for every read and write. Its public API (token) is the fallback for a few reads (Installation step 4)
+-   **Talks to Claude over**: stdio
+-   **Buxfer**: its website API, with the website session, for every read and write
 -   **Credentials**: `keyring`
 -   **Sign-in window**: Playwright
 
 ## License
 
-This project is for personal use. Use at your own discretion.
+[MIT](LICENSE).
+
+Inspired by [vic7ord1st/Buxfer-MCP-Server](https://github.com/vic7ord1st/Buxfer-MCP-Server) and [brianliston/buxfer](https://github.com/brianliston/buxfer).
+
+**History:** this repo began as a fork of those two projects, which have no licence. Commits before the one that added the LICENSE file contain some of their code, which isn't covered by this project's licence. The code from that commit on is this project's own.
 
 The server icon includes the Model Context Protocol logo (MIT License); see `assets/NOTICE.md`. `assets/social-preview.png` is the repo's GitHub social preview image.

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from buxfer_mcp import app, apix, credentials, formatting, listing, server, writes
+from buxfer_mcp import app, apix, formatting, listing, server, writes
 
 from support import ahead, answering, call, create, far_site, signed_in
 
@@ -25,18 +25,17 @@ def row(i, **extra):
 
 
 class Site:
-    """Buxfer with the given rows, on the website (10 a page) and the public API (100 a page)."""
+    """Buxfer's website with the given rows, 10 a page."""
 
-    def __init__(self, rows=(), others=(), session="s=1", token="", total=3):
-        self.rows, self.others, self.session, self.token, self.total = list(rows), list(others), session, token, total
+    def __init__(self, rows=(), others=(), session="s=1", total=3):
+        self.rows, self.others, self.session, self.total = list(rows), list(others), session, total
         self.asked = []   # where each page of transactions started
         self.requests = []
-        self.counted = True  # whether the public API gives its total
 
     async def handle(self, request):
         path, query = request.url.path, request.url.params
         self.requests.append((path, dict(query)))
-        if not path.startswith("/api/") and self.session == "expired":
+        if self.session == "expired":
             return httpx.Response(302, request=request)
         # Without keywords, Buxfer leaves future rows out, whatever the dates
         rows = [r for r in self.rows if "keywords" in query or r.get("date", "") <= datetime.date.today().isoformat()]
@@ -45,23 +44,14 @@ class Site:
             assert at % 10 == 1
             self.asked.append(at)
             body = {"items": rows[at - 1:at + 9]}
-        elif path == "/api/transactions":
-            page = int(query.get("page", 1))
-            self.asked.append(page)
-            found = [{**r, "type": r["transactionType"], "amount": 4, "accountName": "Sample", "tags": ""}
-                     for r in self.rows[(page - 1) * 100:page * 100]]
-            body = {"response": {"status": "OK", **({"numTransactions": len(self.rows)} if self.counted else {}), "transactions": found}}
         elif path == "/a/transactions":
             body = {"status": "OK", "html": f"1 - 1 of {self.total or len(rows)}"}
-        elif path == "/api/tags":
-            body = {"response": {"status": "OK", "tags": self.others}}
         else:
             body = {"items": self.others, "numTotalItems": len(self.others)}
         return httpx.Response(200, json=body)
 
     def call(self, tool, **args):
-        return call(tool, args, [answering(self.handle), signed_in(self.session),
-                                 patch.object(credentials, "get_token", return_value=self.token)])
+        return call(tool, args, [answering(self.handle), signed_in(self.session)])
 
     def follow(self, tool, **args):
         """Every answer, following start to the end."""
@@ -78,15 +68,14 @@ class Site:
 # --- checks 10 to 12: size and start ---
 
 @pytest.mark.parametrize("raw", [False, True])
-@pytest.mark.parametrize("session, token, page", [("s=1", "", 10), ("", "t", 100), ("expired", "t", 100)])
-def test_a_long_list_is_cut_and_start_reaches_every_row_once(session, token, page, raw):
+def test_a_long_list_is_cut_and_start_reaches_every_row_once(raw):
     """Checks 10 and 11."""
-    site = Site([row(i, memo=MEMO, extraInfo=MEMO) for i in range(1, 501)], session=session, token=token)
+    site = Site([row(i, memo=MEMO, extraInfo=MEMO) for i in range(1, 501)])
     asked, ids = [], []
     for text in site.follow("list_transactions", limit="500", raw=raw):
         if raw:
-            got = json.loads(text)  # one JSON object, also with the note about an expired session
-            assert list(got)[0] == "notice" and ("has expired" in str(got["notes"])) is (session == "expired")
+            got = json.loads(text)  # one JSON object
+            assert list(got)[0] == "notice"
             shown = [t["id"] for t in got["transactions"]]
             assert got["returned"] == len(shown) and got["more"] is bool(got["next_start"])
         else:
@@ -94,20 +83,19 @@ def test_a_long_list_is_cut_and_start_reaches_every_row_once(session, token, pag
         # It stopped at the page that filled the answer: the one with the first row that didn't fit
         pages, asked = site.asked[len(asked):], list(site.asked)
         after = shown[-1]  # 0-based, the next one
-        assert pages[-1] == (after // 10 * 10 + 1 if page == 10 else min(after // 100 + 1, 5))
+        assert pages[-1] == after // 10 * 10 + 1
         ids += shown
     assert ids == list(range(1, 501)) and len(set(asked)) > 1
 
 
-@pytest.mark.parametrize("tool, item, token", [
-    ("list_tags", lambda i: {"id": i, "name": f"Parent / {i} " + "x" * 90, "parentId": 1}, ""),
-    ("list_tags", lambda i: {"id": i, "name": f"Parent / {i} " + "x" * 90, "parentId": 1}, "t"),
-    ("list_rules", lambda i: {"id": i, "data": {"filters": [{"filter": "description", "matchType": "phrase", "value": "x" * 90}]}}, ""),
-    ("list_repeats", lambda i: {"id": i, "description": "x" * 90, "amount": 1, "periodUnit": "month", "tags": []}, "")])
+@pytest.mark.parametrize("tool, item", [
+    ("list_tags", lambda i: {"id": i, "name": f"Parent / {i} " + "x" * 90, "parentId": 1}),
+    ("list_rules", lambda i: {"id": i, "data": {"filters": [{"filter": "description", "matchType": "phrase", "value": "x" * 90}]}}),
+    ("list_repeats", lambda i: {"id": i, "description": "x" * 90, "amount": 1, "periodUnit": "month", "tags": []})])
 @pytest.mark.parametrize("search", ["", "XX"])
-def test_the_other_lists_are_cut_too(tool, item, token, search):
+def test_the_other_lists_are_cut_too(tool, item, search):
     """Check 10."""
-    site = Site(others=[item(i) for i in range(1, 1001)], session="" if token else "s=1", token=token)
+    site = Site(others=[item(i) for i in range(1, 1001)])
     answers = list(site.follow(tool, search=search))
     ids = [int(i) for text in answers for i in re.findall(r"(?:ID: |Rule )(\d+)", text)]
     ids = [i for i in ids if i != 1] if tool == "list_tags" else ids[1:]  # 1 is also every tag's parent
@@ -140,9 +128,8 @@ def test_start_within_a_website_page():
     assert "36 to 45; there may be more: ask again with start=46" in text
 
 
-@pytest.mark.parametrize("session, token", [("s=1", ""), ("", "t")])
-def test_the_end_of_the_list(session, token):
-    site = Site([row(i) for i in range(1, 16)], session=session, token=token)
+def test_the_end_of_the_list():
+    site = Site([row(i) for i in range(1, 16)])
     text, _ = site.call("list_transactions")
     assert "1 to 15\n" in text and "ask again" not in text
     text, _ = site.call("list_transactions", start=16)
@@ -162,36 +149,13 @@ def test_bad_start_and_limit_are_refused_and_a_large_limit_is_capped():
     assert len(site.asked) <= 50
 
 
-def test_a_start_from_the_website_may_not_fit_the_public_api():
-    """The website's list has forecast rows, which the public API's (we assume) doesn't."""
-    real = [row(i) for i in range(1, 141)]
-    site = Site([row(1000 + i, isForecastTransaction=True) for i in range(20)] + real, token="t")
-    text, _ = site.call("list_transactions")
-    assert "1 to 50 (30 shown; 20 left out" in text and "start=51" in text
-    site.rows, site.session = real, "expired"
-    text, _ = site.call("list_transactions", start=51)  # 31 to 50 would be skipped
-    assert "has expired" in text and "begin again at start=1" in text
-    notes = json.loads(site.call("list_transactions", start=51, raw=True)[0])["notes"]
-    assert "begin again at start=1" in str(notes)
-    assert "begin again" not in site.call("list_transactions")[0]
-    site.others = [{"id": i, "name": f"Tag {i}"} for i in range(1, 9)]
-    assert "begin again at start=1" in site.call("list_tags", start=5)[0]
-
-
-def test_a_public_page_without_a_total_does_not_end_the_list():
-    site = Site([row(i) for i in range(1, 251)], session="", token="t")
-    site.counted = False
-    ids = [i for text in site.follow("list_transactions", limit="100") for i in re.findall(r"^(\d+) \| 2026", text, re.M)]
-    assert ids == [str(i) for i in range(1, 251)]
-
-
 @pytest.mark.parametrize("raw", [False, True])
 def test_our_own_words_fit_in_the_limit_too(raw):
     """Small rows fill the room closely; every note is there."""
     rows = [{"id": i, "transactionType": "expense"} for i in range(1, 2001)]
-    site = Site(rows, session="expired", token="t")
+    site = Site(rows)
     text, _ = site.call("list_transactions", raw=raw, start=2, limit="500", start_date="2026-01-01", untagged=True)
-    assert "begin again" in text and "dated after today" in text
+    assert "dated after today" in text
     assert len(text) <= listing.MAX_ANSWER and (not raw or len(text) > listing.MAX_ANSWER - listing.RESERVED)
 
 
@@ -200,9 +164,8 @@ def test_our_own_words_fit_in_the_limit_too(raw):
 SIZE = "size limit"
 
 
-@pytest.mark.parametrize("session, token", [("s=1", ""), ("", "t")])
-def test_a_list_cut_for_size_says_why(session, token):
-    site = Site([row(i, memo=MEMO) for i in range(1, 501)], session=session, token=token)
+def test_a_list_cut_for_size_says_why():
+    site = Site([row(i, memo=MEMO) for i in range(1, 501)])
     answers = list(site.follow("list_transactions", limit="500"))
     assert all(SIZE in text for text in answers[:-1]) and SIZE not in answers[-1]
     got = [json.loads(text) for text in site.follow("list_transactions", limit="500", raw=True)]
@@ -232,9 +195,8 @@ def test_the_other_lists_say_why_they_were_cut(search):
 
 # --- check 13: rows left out ---
 
-@pytest.mark.parametrize("session, token", [("s=1", ""), ("", "t")])
-def test_none_found_yet_is_not_none_found(session, token):
-    site = Site([row(i, transactionType="loan" if i == 60 else "expense") for i in range(1, 121)], session=session, token=token)
+def test_none_found_yet_is_not_none_found():
+    site = Site([row(i, transactionType="loan" if i == 60 else "expense") for i in range(1, 121)])
     text, _ = site.call("list_transactions", transaction_type="loan")
     assert "None of the 50 transactions checked (1 to 50) fit" in text and "up to 500" in text and "start=51" in text and "No transactions" not in text
     text, _ = site.call("list_transactions", transaction_type="loan", start=51)
@@ -275,11 +237,10 @@ def test_a_whole_line():
 # --- check 15: counting (the numbers themselves are in test_website_reads.py) ---
 
 @pytest.mark.parametrize("session", ["", "expired"])
-def test_counting_needs_the_website_and_never_uses_the_public_api(session):
-    site = Site(session=session, token="t")
+def test_counting_needs_the_website(session):
+    site = Site(session=session)
     text, is_error = site.call("count_transactions")
     assert is_error and text.startswith("🔒") and "sign_in" in text
-    assert not [path for path, _ in site.requests if path.startswith("/api/")]
 
 
 def test_counting_takes_the_same_filters_as_listing():
@@ -314,7 +275,7 @@ def test_a_removed_argument_says_what_to_use(name, value, instead):
 @pytest.mark.usefixtures("allow_writes")
 @pytest.mark.parametrize("tool", sorted(app.ARGUMENTS))
 def test_every_tool_refuses_a_made_up_argument(tool):
-    site = Site(token="t")
+    site = Site()
     text, is_error = site.call(tool, made_up=1, **{"bad\nname": "secret"})
     assert is_error and text.startswith("❌") and 'made_up, "bad name"' in text and "nothing was done" in text
     assert "secret" not in text and site.requests == []
@@ -346,9 +307,6 @@ def test_the_note_about_future_transactions(args, noted):
                 assert ("dated after today" in text) is noted
             got = json.loads(site.call("list_transactions", raw=True, **args)[0])
             assert ("dated after today" in str(got["notes"])) is noted
-        if "keywords" not in args:
-            text, _ = Site([row(1)], session="", token="t").call("list_transactions", **args)
-            assert ("dated after today" in text) is noted
 
 
 @pytest.mark.parametrize("dates", [{}, {"start_date": ahead(0), "end_date": ahead(7)}])

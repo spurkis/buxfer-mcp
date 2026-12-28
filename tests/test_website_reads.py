@@ -1,16 +1,13 @@
-"""Reads on the website session, with the public API as the fallback."""
+"""Reads on the website session."""
 import datetime
 import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from buxfer_mcp import apix, credentials, public_api, tools
+from buxfer_mcp import apix, tools
 
 from support import patched, run, signed_in
-
-pytestmark = pytest.mark.usefixtures("api_token")
-
 
 ACCOUNTS = [
     {"id": 11, "name": "Everyday Chequing", "typeName": "Checking", "bank": {"name": "Some Bank"},
@@ -35,9 +32,7 @@ def web_item(i, **extra):
 # === routing ===
 
 def test_accounts_from_website_when_signed_in():
-    public = AsyncMock(side_effect=AssertionError("public API used"))
-    with patched(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS)),
-                 patch.object(public_api, "make_buxfer_request", public)):
+    with patched(signed_in(), patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
         out = run(tools.accounts.list_accounts())
     assert '"Everyday Chequing" (bank: "Some Bank")' in out
     assert "Balance: 1,234.50\n" in out and "Last Synced: 2026-12-18" in out
@@ -46,35 +41,16 @@ def test_accounts_from_website_when_signed_in():
     assert out.endswith("_Source: Buxfer website_")
 
 
-def test_expired_session_falls_back_to_public_with_note():
-    public = {"response": {"accounts": [{"id": 1, "name": "Checking", "bank": "Bank", "balance": 1}]}}
-    with patched(signed_in(), patch.object(apix, "fetch_items", AsyncMock(side_effect=apix.SessionError("expired"))),
-                 patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public))):
-        out = run(tools.accounts.list_accounts())
-    assert out.startswith("ℹ️ The Buxfer website session has expired")
-    assert '"Checking" (bank: "Bank")' in out
-    assert out.endswith("_Source: Buxfer public API_")
-
-
-def test_expired_session_without_token_asks_to_sign_in():
-    with patched(signed_in(), patch.object(credentials, "get_token", return_value=""), patch.object(apix, "fetch_items", AsyncMock(side_effect=apix.SessionError("Session expired. Ask Claude to sign in with sign_in."))) ):
+def test_expired_session_asks_to_sign_in():
+    with patched(signed_in(), patch.object(apix, "fetch_items", AsyncMock(side_effect=apix.SessionError("Session expired. Ask Claude to sign in with sign_in."))) ):
         out = run(tools.tags.list_tags())
     assert out.startswith("🔒") and "sign_in" in out
 
 
-def test_no_session_no_token_asks_to_sign_in():
-    with signed_in(""), \
-         patch.object(credentials, "get_token", return_value=""):
+def test_no_session_asks_to_sign_in():
+    with signed_in(""):
         out = run(tools.budgets.list_budgets())
     assert out.startswith("🔒") and "sign_in" in out
-
-
-def test_no_session_uses_public_api():
-    public = {"response": {"tags": [{"id": 9, "name": "Food", "parentId": -1}]}}
-    with signed_in(""), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
-        out = run(tools.tags.list_tags())
-    assert '• "Food"' in out
 
 
 # === tags, budgets, repeats ===
@@ -285,8 +261,7 @@ def test_count_refuses_types_it_cannot_filter():
 
 
 def test_count_needs_the_website():
-    with patched(signed_in(""),
-                 patch.object(credentials, "get_token", return_value="t")):
+    with patched(signed_in("")):
         out = run(tools.transactions.count_transactions())
     assert out.startswith("🔒") and "sign_in" in out
 

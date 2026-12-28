@@ -17,7 +17,7 @@ import os
 
 import platformdirs
 
-logger = logging.getLogger("buxfer-server")
+logger = logging.getLogger("buxfer-mcp")
 
 _entry = contextvars.ContextVar("buxfer_audit_entry", default=None)
 

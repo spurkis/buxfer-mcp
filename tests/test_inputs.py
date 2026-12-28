@@ -144,11 +144,11 @@ def test_a_list_item_never_becomes_two_or_none(tool, args):
 def test_limit_left_out_is_the_default(value):
     seen = []
 
-    async def record(website, public, start=1):
-        seen.append(website)
+    async def record(work, doing, nothing=""):
+        seen.append(work)
         return "✅"
 
-    with patch.object(tools.transactions, "website_or_public", record):
+    with patch.object(tools.transactions, "signed_in", record):
         text, is_error = call("list_transactions", {"limit": value})
     assert not is_error and seen, text
 

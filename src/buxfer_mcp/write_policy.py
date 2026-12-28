@@ -25,7 +25,8 @@ ALLOW_RECONCILE, ALLOW_DELETE = SWITCHES = ("BUXFER_ALLOW_RECONCILE", "BUXFER_AL
 SETTINGS = ("BUXFER_WRITES", *LIMITS, *SWITCHES)
 PREFIXES = ("BUXFER_WRITE", "BUXFER_ALLOW")
 KNOWN = (*SETTINGS, "BUXFER_BULK_MAX_WITHOUT_DIALOG", "BUXFER_AUDIT_LOG", "BUXFER_AUDIT_LOG_VALUES", "BUXFER_REQUEST_DELAY",
-         "BUXFER_TOKEN", "BUXFER_SESSION_COOKIE")  # every setting of the server
+         "BUXFER_SESSION_COOKIE",
+         "BUXFER_TOKEN")  # every setting of the server; BUXFER_TOKEN is no longer used, and main() and sign_in say so
 TYPOS = 2  # letters added, left out or changed that still make a name a misspelled setting
 HOW_TO = "see the README, 'Allow writes'"
 

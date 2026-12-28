@@ -1,4 +1,4 @@
-"""One gate for every request to Buxfer, website and public API alike. See docs/design.md, "Request pacing".
+"""One gate for every request to Buxfer. See docs/design.md, "Request pacing".
 
 Requests go one at a time, with a short gap after each. When Buxfer answers "too many requests" (429) or
 "unavailable" (503), the whole gate pauses. Reads are then sent again; a write never is.
@@ -18,7 +18,7 @@ import httpx
 
 from . import audit
 
-logger = logging.getLogger("buxfer-server")
+logger = logging.getLogger("buxfer-mcp")
 
 READ_DELAY = 0.1    # seconds after a read
 WRITE_DELAY = 0.5   # seconds after a write (any POST)

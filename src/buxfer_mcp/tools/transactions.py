@@ -3,12 +3,11 @@ import asyncio
 import calendar
 import datetime
 
-from .. import apix, audit, inputs, listing, public_api, transfers, write_policy, writes
+from .. import apix, audit, inputs, listing, transfers, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
-from ..formatting import Problem, answer, explain, failure, filters_line, ident, quote, word
+from ..formatting import Problem, answer, explain, failure, filters_line, format_transaction, ident, quote, word
 from ..inputs import joined, number_text
-from ..public_api import format_transaction
-from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, web_txn, website_or_public, with_source
+from ..website import AMOUNT_MATCHES, MATCH_TYPES, find_by_name, signed_in, web_txn, with_source
 from ..writes import MEMO_MAX, STATUS_CODES, check_amount, check_policy, check_tags, check_transactions, compare, date_note, diffs_note, parse_ids, readback, snapshot, web_date
 
 # --- transactions ---
@@ -156,8 +155,6 @@ async def web_counts(f, by_account=False):
     return answer(head + "\n\n" + "\n".join(table), (), "" if by_account else "Add by_account=true for a row per account.",
                   future_note(f))
 
-WEB_ONLY_FILTERS = ("keywords", "amount", "include_forecast")
-
 @tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY, removed={
     "summary": "is now the tool count_transactions",
     "by_account": "is now an argument of the tool count_transactions",
@@ -179,11 +176,11 @@ async def list_transactions(
         amount_match: inputs.about(inputs.AmountMatch, "Default =") = "",
         include_forecast: inputs.about(bool, "true adds Buxfer's forecast: future repeats within 30 days") = False,
         limit: inputs.about(inputs.whole(DEFAULT_LIMIT), "How many to look through, at most 500; fewer when the answer is full") = DEFAULT_LIMIT,
-        start: inputs.about(int, "The first record wanted. When there may be more, the answer gives the next one; begin again at 1 if the answer's source changes") = 1,
+        start: inputs.about(int, "The first record wanted. When there may be more, the answer gives the next one") = 1,
         raw: inputs.about(bool, "true returns Buxfer's JSON, which keeps a memo's line breaks") = False,
 ) -> str:
-    """Find Buxfer transactions, one per line. To count them, use count_transactions. Saved transactions with a future date are left out, whatever the dates asked for: only keywords find them. Without a website session (sign_in) it may answer from the public API, which has no keyword, amount or forecast options and no memo."""
-    logger.info("Fetching transactions")
+    """Find Buxfer transactions, one per line. To count them, use count_transactions. Saved transactions with a future date are left out, whatever the dates asked for: only keywords find them."""
+    logger.info("Listing transactions")
     f = dict(account_id=account_id, account_name=account_name, tag_name=tag_name, start_date=start_date,
              end_date=end_date, month=month, status=status, transaction_type=transaction_type,
              untagged=untagged, keywords=keywords, match_type=match_type, amount=number_text(amount),
@@ -200,14 +197,7 @@ async def list_transactions(
     async def website():
         return await web_transactions(f, start, most, raw, include_forecast, notes)
 
-    async def public():
-        used = [k for k in WEB_ONLY_FILTERS if {**f, "include_forecast": include_forecast}[k]]
-        if used:
-            return f"🔒 {', '.join(used)} need Buxfer's website. {apix.SIGN_IN_MESSAGE}"
-        return await public_api.public_tx_transactions(account_id, account_name, tag_name, start_date, end_date, month,
-                                                       status, transaction_type, untagged, start, most, raw, notes)
-
-    return await website_or_public(website, public, start)
+    return await signed_in(website, "listing transactions")
 
 @tool(name="count_transactions", title="Count transactions", annotations=READ_ONLY)
 async def count_transactions(
@@ -302,7 +292,7 @@ async def website_set_transaction(a, not_duplicates=()):
     account_id = a["account_id"]
     if a["account_name"]:
         if tid:
-            return "❌ Error: account_name only applies when creating; pass account_id to move a transaction"
+            return "❌ Error: account_name is only for a new transaction; to move one to another account, give account_id"
         account_id = str(find_by_name(await apix.fetch_items("accounts"), a["account_name"], "account"))
 
     if tid:
@@ -321,7 +311,7 @@ async def website_set_transaction(a, not_duplicates=()):
         if wanted.get("status") == "reconciled":
             write_policy.check_reconcile([before.get("status")])
         if not wanted and not new_accounts:
-            return "❌ Error: Provide at least one field to change"
+            return "❌ Error: Nothing to change: give at least one field"
         token, action, fields = await apix.get_form("/transaction/edit", {"id": tid})
         if str(fields.get("parentTid")) != str(tid):
             raise apix.BuxferError("Buxfer's edit form is for a different transaction; nothing was changed")
@@ -331,9 +321,9 @@ async def website_set_transaction(a, not_duplicates=()):
     else:
         ttype = wanted.get("type", "expense")
         if not wanted.get("description"):
-            return "❌ Error: Description is required"
+            return "❌ Error: A new transaction needs a description"
         if not wanted.get("amount"):
-            return "❌ Error: Amount is required"
+            return "❌ Error: A new transaction needs an amount"
         if ttype == "transfer":
             if not (a["from_account_id"] or a["to_account_id"] or account_id):
                 return "❌ Error: A transfer needs from_account_id and/or to_account_id"

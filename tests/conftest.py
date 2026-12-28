@@ -56,12 +56,6 @@ def allow_writes(monkeypatch):
 
 
 @pytest.fixture
-def api_token(monkeypatch):
-    """A token for the public API, which reads fall back to without a website session."""
-    monkeypatch.setenv("BUXFER_TOKEN", "test-token")
-
-
-@pytest.fixture
 def write_checked():
     """As if the write policy had been checked, for tests that call the website client without a tool."""
     token = write_policy._checked.set(True)

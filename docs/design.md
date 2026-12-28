@@ -12,14 +12,14 @@ Fields: `amount`, `date`, `description`, `tags`, `status`, `type`, `accountId`, 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 1.1 | Create | `save_transaction` (website) | ✅ `transaction_add` <br> ❌ no `memo` or `url`; `status` Cleared or Pending only | ✅ `/w/transaction/add`: all fields <br> ❌ the new id is not returned; the two sides of a transfer aren't joined |
-| ✅ | 1.2 | Read | `list_transactions` (website; public API as the fallback), `count_transactions` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 on the first page, up to 50 on later ones, with no page-size option and no total; the list page, `/a/transactions`, has the total |
+| ✅ | 1.2 | Read | `list_transactions`, `count_transactions` (website) | ✅ `transactions` <br> ❌ no `memo`, `url`, `currency` or `isSplit` | ✅ `/apix/transactions`, `/apix/transaction?id=`: all fields except `url` <br> ❌ a split’s parent errors on `/apix/transaction` <br> ⚠️ 10 on the first page, up to 50 on later ones, with no page-size option and no total; the list page, `/a/transactions`, has the total |
 | ✅ | 1.3 | Update | `save_transaction` with `transaction_id` (website) | ✅ `transaction_edit` <br> ❌ no `memo` or `url`; `status` `Cleared` or `Pending` only | ✅ edit form (`/w/transaction/add` with `parentTid`): all fields |
 | ✅ | 1.3.1 | Bulk Update | `edit_transactions` (website) | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=edit`: only fields given change; `tagsToAdd`/`tagsToRemove` |
 | ✅ | 1.4 | Delete | `delete_transactions` (website) | ✅ `transaction_delete` | ✅ `/w/transaction/delete` (restorable for 45 days) |
 | ✅ | 1.4.1 | Bulk Delete | `delete_transactions` (website): one at a time, not with the bulk action | ❌ | ✅ `/w/transaction/bulk/action` with `actionName=delete` <br> ⚠️ no confirmation step (but restorable for 45 days) |
 | ✅ | 1.5 | Split | `split_transaction`, `unsplit_transaction` (website) | ❌ | ✅ `/w/transaction/split` to create/update ✅ `/w/split/remove` to remove <br> ❌ some fields can’t be edited after split: to change `memo`/`url`, remove splits, edit, re-split |
 | ✅ | 1.6 | Search: Text | `list_transactions`, `count_transactions`: `keywords`, `match_type` (website) | ❌ | ✅ `/apix/transactions` with `keywords` and `keywords-matchType` (contains any word, phrase, equals, starts with, wildcard); searches `description` and `memo` |
-| ✅ | 1.7 | Search: Filters | `list_transactions`, `count_transactions`: account, tag or untagged, dates or month, status, type, amount (website) <br> ⚠️ `list_transactions` falls back to the public API, without the amount filter | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
+| ✅ | 1.7 | Search: Filters | `list_transactions`, `count_transactions`: account, tag or untagged, dates or month, status, type, amount (website) | ✅ `accountId`, `tagId`, `startDate`, `endDate`, `status`, `budgetId`, `contactId`, `groupId` (or the matching `...Name`) | ✅ `/apix/transactions`: `accountId`, `tagId` (`0` = untagged), `transactionType`, `status` (incl. `reconciled`), `amount` with `amount-matchType` (=, >, >=, <, <=), `startDate`, `endDate` <br> ⚠️ unknown parameters (e.g. `tagName`) are ignored, not refused |
 | ✅ | 1.8 | Upload (OFX, CSV, QIF, IIF, JSON) | `upload_statement` (website) | ❓ `upload_statement` <br> ⚠️ takes the statement’s text, not a file <br> ❓ OFX and CSV untested | ✅ `/w/upload/file`, then `/w/upload`: OFX, CSV, QIF, IIF, JSON; rows already in the account are matched, not duplicated <br> ⚠️ CSV needs a column map, and can’t set `status` or account |
 
 ### 2. Repeating Transactions (reminders)
@@ -50,7 +50,7 @@ Fields: `name` (full path), `relativeName`, `parentId`
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 4.1 | Create | `save_tag` (website) | ❌ | ✅ `/w/tag/add` <br> ❌ `/` accepted inside a name (reads like nesting); name cut at the first emoji |
-| ✅ | 4.2 | Read | `list_tags` (website; public API as the fallback) | ✅ `tags` | ✅ `/apix/tags` |
+| ✅ | 4.2 | Read | `list_tags` (website) | ✅ `tags` | ✅ `/apix/tags` |
 | ✅ | 4.3 | Update | `save_tag` with `new_name` (website) | ❌ | ✅ `/w/tag/edit`: `name` and parent |
 | ✅ | 4.4 | Delete | `delete_tags` (website) | ❌ | ✅ `/w/tag/delete` <br> ❌ also removes the tag from its transactions, or replaces it with the tag it was under, and deletes its budgets |
 | ✅ | 4.5 | Bulk Delete | `delete_tags` (website): up to 50, one at a time | ❌ | ❌ |
@@ -61,7 +61,7 @@ Fields: `name`, `displayName`, `topLevelId`, `amounts` (`budgeted`, `activity`, 
 | In? |  #  | Capability | Today | Public API | Website API |
 | --- | --- | ---------- | ----- | ---------- | ----------- |
 | ✅ | 5.1 | Create | `save_budget` (website) | ❌ | ✅ `/w/budget/save` (end of a 5-step wizard): all fields, plus `periodUnit`, `startDate`, `accountId`, `isRolledOver` <br> ❌ replaces the tag’s budget without a warning; the new id is not returned |
-| ✅ | 5.2 | Read | `list_budgets` (website; this month's falls back to the public API) | ✅ `budgets` | ✅ `/apix/budgets`: this month’s amounts <br> ✅ `/budget/edit?tagId=`: one tag’s budget, past and future |
+| ✅ | 5.2 | Read | `list_budgets` (website) | ✅ `budgets` | ✅ `/apix/budgets`: this month’s amounts <br> ✅ `/budget/edit?tagId=`: one tag’s budget, past and future |
 | ✅ | 5.3 | Update | `save_budget` (website) | ❌ | ✅ `/w/budget/save` with `budgetId`: all fields, for one period or all future ones <br> ❌ fails unless `isRolledOver` is sent, and the form doesn’t show when it’s on |
 | ✅ | 5.4 | Delete | `delete_budget` (website) | ❌ | ✅ `/w/budget/delete`: one period, all future ones or everything <br> ❌ can’t be undone |
 
@@ -136,9 +136,9 @@ Because the public API only supports a small subset of actions users need. Linki
 2. **User’s data is handled securely**, to minimise the risk of data loss or abuse.
    1. **Never store a username or password.** No code in this repo reads them, nor writes them to the keychain, config, disk or logs. Instead, rely on Buxfer’s login behaviour and trusted 3rd party browser behaviour. Tests check every output for a planted password.
    2. **Force HTTPS**, so all requests are encrypted.
-   3. **Credentials live in the OS keychain by default.** That means the website `session` and API `token`, on macOS, Windows and Linux via the `keyring` library.
+   3. **Credentials live in the OS keychain by default.** That means the website `session`, on macOS, Windows and Linux via the `keyring` library.
    4. **Credentials in environment variables is a fallback option**, and the server logs a warning whenever it uses one as plain-text is less secure. This includes the Claude config.
-   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The API token is an optional backup for when there is no valid session, fetched by a short snippet in the README that the person runs, not by the server. It reads the password at a hidden prompt, sends it to Buxfer’s `/api/login` over HTTPS and saves only the token in the keychain. The password never reaches a file, the shell history, the process list, Claude or the server. The README warns what the snippet does, and to run it only in one's own terminal, never through an agent. It also has a command for anyone who already has a token.
+   5. **The server never handles passwords.** The person types their password only into Buxfer’s own page, in the sign-in window. The server doesn't use Buxfer's API token either: Buxfer issues one only for the email and password, and it can change data with none of this server's checks, so the risk outweighed a fallback for a few reads.
 3. **The user experience is simple.**
    1. **Avoid manual steps**, so users can get started without deep tech skills.
    2. **Prefer browser-based sign-in**, for a familiar experience.
@@ -146,23 +146,23 @@ Because the public API only supports a small subset of actions users need. Linki
    4. **No command line or config** editing on the default path.
 4. **Optional extras are available.**
    1. **Optional commands and config are well documented**, for people who need or prefer specific controls. The README gives exact commands.
-5. **The website API is the default,** and the public API is a fallback for reads only, because it supports a small subset of what users need.
-   - **Writes need the website.** `save_transaction` could once save through the public API, but without the checks a website save has: one save at a time, the look for a copy of a transfer, all the write limits, and the read-back. So this server changes nothing with a token alone: the tool saves nothing and asks for `sign_in`, and `make_buxfer_request` refuses anything but a GET. That is a limit of this server, not of the token, which still gives access to the account ([threat model](threat-model.md)). Bringing it back with the same checks is [issue 77](https://github.com/spurkis/buxfer-mcp/issues/77).
-   - The answer of a tool that can use either API says which it used, to keep users and agents informed. `raw=true` is the exception: its JSON names the public API only when an expired session was the reason for using it.
+5. **The website API is the only one used,** because the public API supports a small subset of what users need.
+   - **The public API fallback was removed (December 2026).** It let four reads answer with an API token when the session had expired. The token can also change data, with none of the checks a website save has, so keeping it saved was a risk for little gain, and the fallback held the last code from the projects this one was forked from. Every tool now asks for `sign_in` when there is no valid session.
+   - Answers still end by naming their source, the website, to keep users and agents informed.
 
 ## Reads
 
 **Decisions:**
 
-1. **Signed in, every read uses the website API.** The public API is used only when there is no session, or it has expired and a token is saved; the answer then says so.
+1. **Every read uses the website API,** and asks for `sign_in` when there is no valid session.
 2. **Transactions are fetched 10 to 50 per request** (the website's own pages: 10 on the first, up to 50 on later ones), one request at a time (see Request pacing). A call looks through up to 50 by default and 500 at most, and says when there are more.
-   - **An answer has a size limit, and `start` goes on from there** (`listing.py`): [ADR 0002](ADR/0002-safer-shorter-reads.md#3-transactions-on-one-line-and-a-size-limit). `limit` counts rows looked through as `start` does, on both APIs, including the rows we leave out.
+   - **An answer has a size limit, and `start` goes on from there** (`listing.py`): [ADR 0002](ADR/0002-safer-shorter-reads.md#3-transactions-on-one-line-and-a-size-limit). `limit` counts rows looked through as `start` does, including the rows we leave out.
 3. **Buxfer's 30-day forecast is left out** of transaction lists unless asked for.
 4. **Counts come from the list page's total.** `/apix` gives no totals, but the website's own list page (`/a/transactions`, HTML) shows "1 - 100 of N". `count_transactions` reads only that N, one request per status (and per account with `by_account=true`), and scrapes no rows. Listings stay on `/apix` JSON.
 
 ## Request pacing
 
-Apps can run read-only tools at the same time, so tools that each paced themselves would still add up to a burst. Every request to Buxfer, website and public API alike, therefore goes through one shared gate (`pacing.py`).
+Apps can run read-only tools at the same time, so tools that each paced themselves would still add up to a burst. Every request to Buxfer therefore goes through one shared gate (`pacing.py`).
 
 - **One at a time.** The gate stays closed while a request is out, then for 0.1 s after a read or 0.5 s after a write. `BUXFER_REQUEST_DELAY` can lengthen that gap, for example for live tests, but never shorten it. It stops at 5 seconds: a save takes seven or more requests, several of them after Buxfer has it, and an app that stopped waiting would show a saved transaction as a failure. The cost: a slow request holds up the others.
 - **A stalled request can't hold everyone up for long.** Each has 30 seconds from start to finish (a file upload has 120), as `httpx`'s own timeout restarts whenever a byte arrives. A save that runs out of time may have gone through, and says so. A request waits at most 60 seconds behind others, then gives up unsent, and a write says that it wasn't sent.
@@ -208,7 +208,7 @@ Each safeguard is described once: here, or in the ADR that decided it, which thi
 - **Never save twice.** Once Buxfer has accepted a write, anything that goes wrong while reading it back (an expired session, a timeout) is a warning that says not to send it again and where to look. When Buxfer gives no clear answer to the write itself, the error says it may have gone through. For a new transaction both say to search by keyword, as a list without keywords leaves out future ones; or to list its date, when Buxfer couldn't search for its description.
 - **Say why a record is locked.** Buxfer still gives a deleted transaction's record, locked like a piece of a split. So before refusing, the server asks for its edit form, which says that it was deleted (`writes.why_locked`).
 - **Say what is already gone.** A bulk delete that stops part-way lists what it deleted, and a split that can't be made again says the old one was removed and what its pieces were.
-- **Nothing private in the server's own log.** `httpx` logs request addresses, which can hold the API token or a description, so its logging is limited to warnings.
+- **Nothing private in the server's own log.** `httpx` logs request addresses, which can hold a description, so its logging is limited to warnings.
 - **With accounts limited, a statement file must be for one account** (`statements.py`). The file is checked before it's sent, and Buxfer is told the format it was checked as, never `auto`. An OFX file may hold one account's statement, and no account of a transfer's other side. A QIF file may hold only a bank, cash or credit card list with the fields for date, amount, payee, memo, number, cleared, address and category, with no square brackets anywhere, and no category with another account's name. A CSV's columns can't hold an account. Refused are IIF, whose rows name their accounts, and JSON, whose format isn't known, and any text in UTF-16 or with unusual control characters. The checks name the QIF fields and OFX account tags that may be there, so any other is refused.
 - **Only statement files are uploaded.** `upload_statement` takes `.ofx`, `.qfx`, `.csv`, `.qif`, `.iif` and `.json` files (a link's target is checked too). Which folders to read from is up to the calling agent.
 - **An upload counts as done only when Buxfer says so.** Buxfer can answer `OK` with a question instead, and import nothing ([website-api.md](website-api.md#uploading-a-statement-website)). When the days and months of a file's dates could be swapped, `upload_statement` answers year, month, day for an OFX or QFX file, as the format fixes that order, and its answer says so. For any other file it returns Buxfer's choices and imports nothing until it's called with `date_format`, as a wrong guess would save wrong dates. Only Buxfer's success message counts: after any other question, an error, or a reply without that message, it answers ⚠️ that the import isn't confirmed. A `date_format` is refused for OFX and QFX, and the answer says when Buxfer didn't ask for it.
@@ -278,22 +278,16 @@ Who allows a write, and how that is remembered, must not depend on what the mode
 
 ## Sign-in and credentials
 
-How the principles above are built today. The website session is the main credential; the API token is the optional backup.
+How the principles above are built today. The website session is the only credential.
 
 ### Credentials
 
-There are two independent credentials:
+The website session is used by every tool. It is obtained by signing in on buxfer.com, and stored in the OS keyring, else in `BUXFER_SESSION_COOKIE`.
 
-| | API token | Website session |
-|---|---|---|
-| Used by | without a valid session: `list_accounts`, `list_transactions`, `list_tags` and `list_budgets` without `tag` (public API) | every tool when signed in (website API) |
-| Obtained by | `POST /api/login` with email and password | signing in on buxfer.com |
-| Stored in | OS keyring, else `BUXFER_TOKEN` | OS keyring, else `BUXFER_SESSION_COOKIE` |
-
-- **Keyring:** Python's `keyring` library (macOS Keychain, Windows Credential Manager, Linux Secret Service). Service name `buxfer-mcp`, entries `api-token` and `web-session`.
-- **What the keyring protects:** credentials at rest, out of plain-text files. It isn't a boundary against code running as the same user. macOS grants access per item and program, and the program is the Python interpreter, so any script it runs can read these entries without a prompt ([keyring's security notes](https://github.com/jaraco/keyring/#security-considerations)). Windows Credential Manager lets the user's own processes read generic credentials ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/secauthn/kinds-of-credentials)), and GNOME Keyring lets any of them read an unlocked keyring ([GNOME's FAQ](https://wiki.gnome.org/Projects/GnomeKeyring/SecurityFAQ)). KWallet hasn't been checked. The write limits bind this server only, not code that uses the token or session itself.
+- **Keyring:** Python's `keyring` library (macOS Keychain, Windows Credential Manager, Linux Secret Service). Service name `buxfer-mcp`, entry `web-session`. Older versions also kept an API token in `api-token`, which the README says how to delete.
+- **What the keyring protects:** credentials at rest, out of plain-text files. It isn't a boundary against code running as the same user. macOS grants access per item and program, and the program is the Python interpreter, so any script it runs can read these entries without a prompt ([keyring's security notes](https://github.com/jaraco/keyring/#security-considerations)). Windows Credential Manager lets the user's own processes read generic credentials ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/secauthn/kinds-of-credentials)), and GNOME Keyring lets any of them read an unlocked keyring ([GNOME's FAQ](https://wiki.gnome.org/Projects/GnomeKeyring/SecurityFAQ)). KWallet hasn't been checked. The write limits bind this server only, not code that uses the session itself.
 - **Lookup order:** keyring first, then the environment variable. Using an environment variable logs a warning that it is stored in plain text.
-- **Token migration:** on start, if `BUXFER_TOKEN` is set and the keyring has no token, the server copies it into the keyring and logs that the config line can be removed. Nothing is written back to the config.
+- **An old token in the config:** if `BUXFER_TOKEN` is still set, the server logs on start, and `sign_in` says, that it is no longer used and the line can be removed. Its value is never read.
 - **The password is never stored or read by this server.** The sign-in window lets the person type into Buxfer's own page; the server reads only the resulting cookies.
 
 ### Sign-in (`sign_in`)
@@ -311,8 +305,7 @@ A write tool by the connector naming standard: it creates or replaces the websit
 ### Graceful degradation
 
 - **Session:** everything uses the website API.
-- **No session (or expired), token saved:** `list_accounts`, `list_transactions`, `list_tags` and `list_budgets` use the public API and say so. Their website-only options (`keywords`, `amount` as a filter, `include_forecast`, one tag's budget) and every other tool, `save_transaction` and all other writes included, ask the person to sign in.
-- **Neither:** tools ask the person to sign in with `sign_in`.
+- **No session, or it has expired:** every tool asks the person to sign in with `sign_in`.
 - **No `keyring` or no OS keyring backend:** environment variables only.
 - **No `playwright`:** `sign_in` explains how to install it; everything else works.
 

@@ -16,18 +16,13 @@ from . import audit, pacing, write_policy
 from .formatting import failure, word
 from .version import __version__
 
-# Configure logging to stderr
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    stream=sys.stderr
-)
-logger = logging.getLogger("buxfer-server")
-# At INFO these log every request's address, which can hold the API token or a transaction's description
+# Log lines go to stderr, as stdout carries the MCP messages
+logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("buxfer-mcp")
+# At INFO these log every request's address, which can hold a transaction's description
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
-# Initialize MCP server - NO PROMPT PARAMETER!
 def server_icons():
     """The server's icon (assets/), as data URIs: an SVG, and a PNG for apps that don't draw SVG."""
     import base64

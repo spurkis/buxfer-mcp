@@ -3,9 +3,8 @@ from pydantic import Field
 
 from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, explain_sent, failure, fmt_amount, ident, name_of, quote
+from ..formatting import Problem, answer, explain_sent, failure, fmt_amount, format_transaction, ident, name_of, quote
 from ..inputs import joined, number_text
-from ..public_api import format_transaction
 from ..website import web_txn
 from ..writes import check_amount, check_tags, check_transactions, ids_of, txn_accounts
 

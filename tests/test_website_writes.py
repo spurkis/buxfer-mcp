@@ -278,8 +278,8 @@ def test_create_that_cannot_be_found_says_so(policy):
 def test_create_requires_fields(policy):
     policy("on", "all")
     site = FakeSite(None, web_txn())
-    assert "Description is required" in call(site, amount="1", account_id="11")
-    assert "Amount is required" in call(site, description="x", account_id="11")
+    assert "needs a description" in call(site, amount="1", account_id="11")
+    assert "needs an amount" in call(site, description="x", account_id="11")
     assert "account_id or account_name" in call(site, description="x", amount="1")
     assert "only for transfers" in call(site, description="x", amount="1", from_account_id="11")
 
@@ -288,7 +288,7 @@ def test_edit_requires_a_field_and_an_account_id(policy):
     policy("on", "all")
     site = FakeSite(web_txn(), web_txn())
     assert "at least one field" in call(site, transaction_id="7")
-    assert "account_name only applies when creating" in call(site, transaction_id="7", account_name="Everyday")
+    assert "account_name is only for a new transaction" in call(site, transaction_id="7", account_name="Everyday")
     assert site.posted is None
 
 

@@ -1,12 +1,11 @@
 """Tests for the keyring credentials, the website-API client and the tools that use them."""
 import json
-import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
-from buxfer_mcp import apix, credentials, public_api, tools
+from buxfer_mcp import apix, credentials, tools
 
 from support import run, signed_in
 
@@ -31,35 +30,38 @@ class FakeKeyring:
 # === credentials ===
 
 def test_keyring_wins_over_env(monkeypatch):
-    kr = FakeKeyring({("buxfer-mcp", "api-token"): "from-keyring"})
-    monkeypatch.setenv("BUXFER_TOKEN", "from-env")
+    kr = FakeKeyring({("buxfer-mcp", "web-session"): "from=keyring"})
+    monkeypatch.setenv("BUXFER_SESSION_COOKIE", "from=env")
     with patch.object(credentials, "keyring", kr):
-        assert credentials.get_token() == "from-keyring"
+        assert credentials.get_session() == "from=keyring"
+        assert credentials.session_source() == "keyring"
 
 
 def test_env_fallback_without_keyring(monkeypatch):
-    monkeypatch.setenv("BUXFER_TOKEN", "from-env")
-    monkeypatch.delenv("BUXFER_SESSION_COOKIE", raising=False)
+    monkeypatch.setenv("BUXFER_SESSION_COOKIE", "from=env")
     with patch.object(credentials, "keyring", None):
-        assert credentials.get_token() == "from-env"
-        assert credentials.get_session() == ""
+        assert credentials.get_session() == "from=env"
+        assert credentials.session_source() == "config"
 
 
 def test_broken_keyring_falls_back_to_env(monkeypatch):
     kr = MagicMock()
     kr.get_password.side_effect = RuntimeError("locked")
-    monkeypatch.setenv("BUXFER_TOKEN", "from-env")
+    monkeypatch.setenv("BUXFER_SESSION_COOKIE", "from=env")
     with patch.object(credentials, "keyring", kr):
-        assert credentials.get_token() == "from-env"
+        assert credentials.get_session() == "from=env"
 
 
-def test_token_migrates_once(monkeypatch):
-    kr = FakeKeyring()
-    monkeypatch.setenv("BUXFER_TOKEN", "from-env")
+def test_an_old_token_is_never_read(monkeypatch):
+    """The API token of older versions: the keyring entry is left alone, and only the setting's presence is checked."""
+    kr = MagicMock()
+    kr.get_password.return_value = None
+    monkeypatch.setenv("BUXFER_TOKEN", "made-up-token")
     with patch.object(credentials, "keyring", kr):
-        assert credentials.migrate_token_from_env() is True
-        assert kr.store[("buxfer-mcp", "api-token")] == "from-env"
-        assert credentials.migrate_token_from_env() is False  # already there
+        credentials.get_session()
+        tools.sign_in.old_token_note()
+    assert all(c.args[1] != "api-token" for c in kr.get_password.call_args_list)
+    assert not hasattr(credentials, "get_token")
 
 
 def test_session_set_and_clear():
@@ -171,21 +173,6 @@ def test_tx_rules_without_session_says_how_to_sign_in():
     assert "sign_in" in out
 
 
-# === token but no session: today's tools unchanged ===
-
-LISTING = {"response": {"numTransactions": 1, "transactions": [
-    {"id": 7, "description": "Acme Power Co", "date": "2026-11-05", "type": "expense",
-     "amount": 113, "accountName": "Everyday Chequing", "tags": "Home / Utilities / Electricity"}]}}
-
-
-def test_transactions_work_without_session(api_token):
-    with signed_in(""), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=LISTING)):
-        out = run(tools.transactions.list_transactions())
-    assert "Acme Power Co" in out
-    assert "Not signed in" not in out and "Ask Claude" not in out
-
-
 # === sign_in ===
 
 def test_set_session_clear():
@@ -200,8 +187,7 @@ def test_set_session_already_signed_in_skips_window():
     login = AsyncMock()
     with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(return_value=123)), \
-         patch.object(tools.sign_in, "run_login_script", login), \
-         patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
+         patch.object(tools.sign_in, "run_login_script", login):
         out = run(tools.sign_in.sign_in())
     assert "Already signed in" in out
     login.assert_not_called()
@@ -210,10 +196,9 @@ def test_set_session_already_signed_in_skips_window():
 def test_set_session_expired_opens_window():
     with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(side_effect=apix.SessionError("x"))), \
-         patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in"))), \
-         patch.object(tools.sign_in, "token_status", AsyncMock(return_value="token ok")):
+         patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in"))):
         out = run(tools.sign_in.sign_in())
-    assert out.startswith("✅ Signed in\n")
+    assert out.startswith("✅ Signed in")
 
 
 def test_run_login_script_parses_last_line(tmp_path):
@@ -231,72 +216,20 @@ def test_run_login_script_crash(tmp_path):
     assert not ok and "exit code 3" in message
 
 
-# === sign-in also reports the API token ===
+# === sign-in and an old API token ===
 
 def _signed_in():
     return patch.object(tools.sign_in, "run_login_script", AsyncMock(return_value=(True, "Signed in")))
 
 
-def test_set_session_reports_missing_token():
-    with signed_in(""), _signed_in(), \
-         patch.object(credentials, "token_source", return_value=""), \
-         patch.object(credentials, "get_token", return_value=""):
+def test_sign_in_says_nothing_of_a_token_without_one():
+    with signed_in(""), _signed_in():
         out = run(tools.sign_in.sign_in())
-    assert "No Buxfer API token" in out
+    assert "token" not in out.lower()
 
 
-def test_set_session_reports_keyring_token_ok():
-    with signed_in(""), _signed_in(), \
-         patch.object(credentials, "token_source", return_value="keyring"), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": {"tags": []}})):
+def test_sign_in_says_an_old_token_is_no_longer_used(monkeypatch):
+    monkeypatch.setenv("BUXFER_TOKEN", "made-up-token")
+    with signed_in(""), _signed_in():
         out = run(tools.sign_in.sign_in())
-    assert "API token OK (from the OS keyring)" in out
-
-
-def test_set_session_reports_plain_text_token():
-    with signed_in(""), _signed_in(), \
-         patch.object(credentials, "token_source", return_value="config"), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={})):
-        out = run(tools.sign_in.sign_in())
-    assert "plain text" in out
-
-
-def test_set_session_reports_refused_token():
-    with signed_in(""), _signed_in(), \
-         patch.object(credentials, "token_source", return_value="keyring"), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(side_effect=ValueError("ERROR: bad token"))):
-        out = run(tools.sign_in.sign_in())
-    assert "refused" in out and "bad token" not in out
-
-
-def test_token_source():
-    kr = FakeKeyring({("buxfer-mcp", "api-token"): "t"})
-    with patch.object(credentials, "keyring", kr):
-        assert credentials.token_source() == "keyring"
-    with patch.object(credentials, "keyring", None), patch.dict(os.environ, {"BUXFER_TOKEN": "t"}):
-        assert credentials.token_source() == "config"
-
-
-def test_token_read_on_every_request():
-    """Saving or deleting the token in the keyring applies without a restart."""
-    kr = FakeKeyring({})
-    seen = []
-
-    class Client:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def get(self, url, params=None):
-            seen.append(params["token"])
-            return httpx.Response(200, json={"response": {"status": "OK"}}, request=httpx.Request("GET", url))
-
-    with patch.object(credentials, "keyring", kr), patch.dict(os.environ, {}, clear=True), \
-         patch("httpx.AsyncClient", return_value=Client()):
-        with pytest.raises(ValueError):
-            run(public_api.make_buxfer_request("GET", "tags"))
-        kr.set_password("buxfer-mcp", "api-token", "new-token")
-        run(public_api.make_buxfer_request("GET", "tags"))
-    assert seen == ["new-token"]
+    assert out.startswith("✅ Signed in") and "BUXFER_TOKEN" in out and "no longer" in out and "made-up-token" not in out

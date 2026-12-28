@@ -17,14 +17,14 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 ## Rules
 
 **Private data**
-- Never read, store or log the Buxfer password, session cookie or token. The person types the password into Buxfer's own page.
+- Never read, store or log the Buxfer password or session cookie. The person types the password into Buxfer's own page.
 - This repo is public: no real names, ids, amounts or live URLs anywhere in it.
+- The code is MIT-licensed and the project's own. Commits before the licence hold code from the upstream projects (see "License" in README.md): don't copy from those commits or those projects.
 - Never log an exception's text, which may hold Buxfer's (`formatting.place` gives what may be logged).
 
 **Requests to Buxfer**
-- Website calls stay in `apix.py` and `pages/`, and public API calls in `public_api.py`. The public API only reads: don't add a write there without the checks a website save has.
+- Website calls stay in `apix.py` and `pages/`. The server doesn't use Buxfer's public API or its token: don't bring them back.
 - Every request goes through `pacing.read` or `pacing.write` (any POST). Never add a delay in a tool, and never send a write again.
-- A missing or expired website session must never break the reads that fall back to the public API.
 - Never open `/sync?accountId=`, which may start a sync, and never start a sync in a test without the maintainer's yes for that run.
 - Live tests write only to test accounts and test tags ([docs/testing.md](docs/testing.md#live-tests)).
 
@@ -67,7 +67,7 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 | `app.py` | the `MCPServer` object, the logger, the annotations (`READ_ONLY`, `WRITE`, `SAVES_FILE`, `SIGN_IN`) and `@tool`, which registers a tool, marks failures and writes the audit log. It refuses arguments a tool doesn't take |
 | `inputs.py` | the argument types |
 | `tools/` | one module per kind of Buxfer data: `accounts`, `sync`, `tags`, `budgets`, `repeats`, `transactions` (list, count, save), `bulk` (delete, bulk edit), `splits`, `upload`, `download`, `rules`, `membership`, `sign_in`. `__init__.py` sets the order apps list them in |
-| `website.py` | helpers for tools that use the website: `website_or_public` (the public API fallback), `signed_in` (runs a tool's work and turns errors into answers), name lookups |
+| `website.py` | helpers for tools that use the website: `signed_in` (runs a tool's work and turns errors into answers), name lookups |
 | `writes.py` | the lock, checks and confirmations that write tools share |
 | `write_policy.py` | the write limits, from the `BUXFER_WRITE…` and `BUXFER_ALLOW…` settings |
 | `statements.py` | with accounts limited, checks that nothing in a statement file can name another account |
@@ -75,12 +75,11 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 | `apix.py` | the website client: errors, the session, the requests that every page and form goes through, and the `/apix` reads. A request opens its client with `connect` and calls `check_signed_in` on the answer. Every form, and every page read with `site_request`, goes through `site_url`; the other requests use fixed paths or their own check. A new dialog's form address goes in `FORM_ACTIONS`, unless its caller checks it |
 | `pages/` | what is particular to one part of Buxfer's website, its requests and how its HTML is read: `repeats` (the calendar), `budgets`, `sync`, `upload`, `membership`, `export`, and `assets`, which fetches a page's stylesheets and images without the session, only from its `HOSTS`. Call them as `pages.budgets.…`. When Buxfer changes a page, start here |
 | `forms.py` | reads a form's fields, check boxes and choices from HTML. Buxfer's own dropdowns aren't `<select>`s |
-| `public_api.py` | the public API client. The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way |
 | `pacing.py` | the gate for every request: gaps, and back-off on 429 and 503 |
 | `formatting.py`, `listing.py` | how answers and long lists are written |
 | `audit.py` | the log of writes and saved files |
 | `files.py` | saving a file. `safe_html.py` reduces a web page to text and layout first, with the look that `pages/assets.py` got built in, `print_pdf.py` prints it as a PDF in its own process, and `exports.py` checks a transactions export |
-| `credentials.py` | the session and the token: OS keyring, else environment variables |
+| `credentials.py` | the session: OS keyring, else an environment variable |
 | `login.py`, `default_browser.py` | the sign-in window, run in its own process |
 | `fonts/` | Lato, the website's font, with its licence |
 | `version.py` | the version |
@@ -109,4 +108,4 @@ Dependencies go in `requirements.in`. Never edit `requirements.txt` by hand: it'
 
 ## Tests
 
-Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. Shared helpers are in `tests/support.py`; use them rather than copy one. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `pages.budgets.fetch_budget_entries`, `public_api.make_buxfer_request`, `writes.read_url`) rather than importing those names.
+Run `.venv/bin/python -m pytest tests/`. They never call Buxfer. Shared helpers are in `tests/support.py`; use them rather than copy one. They patch functions where they're defined, so call across modules through the module (`apix.fetch_items`, `pages.budgets.fetch_budget_entries`, `writes.read_url`) rather than importing those names.
