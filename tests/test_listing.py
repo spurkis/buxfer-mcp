@@ -151,8 +151,8 @@ def test_bad_start_and_limit_are_refused_and_a_large_limit_is_capped():
 
 @pytest.mark.parametrize("raw", [False, True])
 def test_our_own_words_fit_in_the_limit_too(raw):
-    """Small rows fill the room closely; every note is there."""
-    rows = [{"id": i, "transactionType": "expense"} for i in range(1, 2001)]
+    """Small rows fill the room closely; every note is there. 500 rows, the most a call looks through, overfill it."""
+    rows = [{"id": i, "transactionType": "expense", "description": "x" * 60} for i in range(1, 2001)]
     site = Site(rows)
     text, _ = site.call("list_transactions", raw=raw, start=2, limit="500", start_date="2026-01-01", untagged=True)
     assert "dated after today" in text

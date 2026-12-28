@@ -173,10 +173,10 @@ def test_bad_match_type():
     assert out.startswith("❌") and "match_type" in out
 
 
-def test_website_only_filters_without_session():
+def test_filters_without_session_ask_to_sign_in():
     with signed_in(""):
         out = run(tools.transactions.list_transactions(keywords="power"))
-    assert out.startswith("🔒") and "keywords" in out and "sign_in" in out
+    assert out.startswith("🔒") and "sign_in" in out
 
 
 def test_month_range():

@@ -218,7 +218,7 @@ def test_an_error_after_the_read_is_answered_and_logged_the_same_way(caplog):
 def test_a_crash_of_the_server_is_logged_by_place(caplog):
     with patch.object(server.mcp, "run", side_effect=ExceptionGroup(PRIVATE, [KeyError(PRIVATE)])), pytest.raises(SystemExit):
         server.main()
-    assert "Server error: KeyError" in caplog.text and PRIVATE not in caplog.text
+    assert "The server stopped: KeyError" in caplog.text and PRIVATE not in caplog.text
 
 
 def test_place_is_the_last_line_of_our_own_code():
