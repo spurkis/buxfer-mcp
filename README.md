@@ -371,7 +371,7 @@ The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfe
 
 ## License
 
-[MIT](LICENSE).
+[Apache License 2.0](LICENSE). See also [NOTICE](NOTICE).
 
 Inspired by [vic7ord1st/Buxfer-MCP-Server](https://github.com/vic7ord1st/Buxfer-MCP-Server) and [brianliston/buxfer](https://github.com/brianliston/buxfer).
 

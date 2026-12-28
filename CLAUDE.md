@@ -19,7 +19,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 **Private data**
 - Never read, store or log the Buxfer password or session cookie. The person types the password into Buxfer's own page.
 - This repo is public: no real names, ids, amounts or live URLs anywhere in it.
-- The code is MIT-licensed and the project's own. Commits before the licence hold code from the upstream projects (see "License" in README.md): don't copy from those commits or those projects.
+- The code is under the Apache License 2.0 and is the project's own. Commits before the licence hold code from the upstream projects (see "License" in README.md): don't copy from those commits or those projects.
 - Never log an exception's text, which may hold Buxfer's (`formatting.place` gives what may be logged).
 
 **Requests to Buxfer**

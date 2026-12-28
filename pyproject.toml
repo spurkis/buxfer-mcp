@@ -7,8 +7,8 @@ name = "buxfer-mcp"
 description = "MCP server for Buxfer: accounts, transactions, tags, budgets, rules and repeats"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT AND OFL-1.1"  # the code, and the Lato font in fonts/
-license-files = ["LICENSE", "src/buxfer_mcp/fonts/OFL.txt"]
+license = "Apache-2.0 AND OFL-1.1"  # the code, and the Lato font in fonts/
+license-files = ["LICENSE", "NOTICE", "src/buxfer_mcp/fonts/OFL.txt"]
 dynamic = ["version", "dependencies"]
 
 [project.scripts]
