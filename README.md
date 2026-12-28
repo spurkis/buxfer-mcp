@@ -397,6 +397,15 @@ The code is in `src/buxfer_mcp/`, with one module per kind of tool in `src/buxfe
 
 ## License
 
-This project is for personal use. Use at your own discretion.
+The code and docs written for this project are under the [MIT License](LICENSE).
+
+This project started from [brianliston/buxfer](https://github.com/brianliston/buxfer), which started from [vic7ord1st/Buxfer-MCP-Server](https://github.com/vic7ord1st/Buxfer-MCP-Server). Thanks to both authors. Neither repo has a licence, so **the MIT License here doesn't cover what still comes from them**:
+
+-   `src/buxfer_mcp/public_api.py`: the whole file
+-   `tests/test_server.py`: the whole file
+-   Short pieces elsewhere in `src/buxfer_mcp/`: the logging setup in `app.py`, a few lines of `server.py`, `fmt_amount` in `formatting.py`, and a few messages and log lines in `listing.py` and `tools/`
+-   `README.md`: parts of the text, such as some example prompts and headings
+
+The Lato font in `src/buxfer_mcp/fonts/` has its own licence, the [SIL Open Font License](src/buxfer_mcp/fonts/OFL.txt).
 
 The server icon includes the Model Context Protocol logo (MIT License); see `assets/NOTICE.md`. `assets/social-preview.png` is the repo's GitHub social preview image.

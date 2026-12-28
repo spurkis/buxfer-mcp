@@ -3,7 +3,7 @@ website session. It only reads: every write needs the website.
 
 Code that started from upstream (brianliston/buxfer, itself from
 vic7ord1st/Buxfer-MCP-Server) is kept together in this module, apart from the
-rest of the server.
+rest of the server. The MIT License in LICENSE doesn't cover this file: see "License" in README.md.
 """
 import json
 

@@ -75,7 +75,7 @@ The code is in `src/buxfer_mcp/`. `buxfer_server.py` at the root only starts the
 | `apix.py` | the website client: errors, the session, the requests that every page and form goes through, and the `/apix` reads. A request opens its client with `connect` and calls `check_signed_in` on the answer. Every form, and every page read with `site_request`, goes through `site_url`; the other requests use fixed paths or their own check. A new dialog's form address goes in `FORM_ACTIONS`, unless its caller checks it |
 | `pages/` | what is particular to one part of Buxfer's website, its requests and how its HTML is read: `repeats` (the calendar), `budgets`, `sync`, `upload`, `membership`, `export`, and `assets`, which fetches a page's stylesheets and images without the session, only from its `HOSTS`. Call them as `pages.budgets.…`. When Buxfer changes a page, start here |
 | `forms.py` | reads a form's fields, check boxes and choices from HTML. Buxfer's own dropdowns aren't `<select>`s |
-| `public_api.py` | the public API client. The code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here and nowhere else; keep it that way |
+| `public_api.py` | the public API client. Nearly all the code that still matches upstream (brianliston/buxfer, from vic7ord1st/Buxfer-MCP-Server) is here. The MIT licence doesn't cover it: the README's License section lists it and the few other pieces, so add none elsewhere, and update that list when one goes |
 | `pacing.py` | the gate for every request: gaps, and back-off on 429 and 503 |
 | `formatting.py`, `listing.py` | how answers and long lists are written |
 | `audit.py` | the log of writes and saved files |

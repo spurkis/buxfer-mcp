@@ -1,4 +1,8 @@
-"""Tests for server. Run with: python -m pytest tests/ -v"""
+"""Tests for server. Run with: python -m pytest tests/ -v
+
+Some of these tests come from upstream (brianliston/buxfer). The MIT License in LICENSE doesn't cover this file: see
+"License" in README.md.
+"""
 import json
 from unittest.mock import AsyncMock, patch
 
