@@ -158,6 +158,84 @@ def test_one_transaction_can_lose_its_last_tag():
     assert site.posts[0][1]["tagNames"] == "" and "⚠️" not in out
 
 
+def lines(out):
+    """{id: line} of an edit's answer."""
+    return {x[2:].split(":")[0]: x for x in out.splitlines() if x.startswith("• ")}
+
+
+def test_bulk_edit_shows_all_the_tags_each_has_afterwards():
+    site = Site([txn(7, tagNames=[]), txn(8, tagNames=["Other"])])
+    out = site.call(tools.bulk.edit_transactions, "7,8", tags_to_add="sample / child", ctx=fake_ctx()[0])
+    assert out.startswith("✅ Changed 2")
+    assert lines(out)["7"].endswith('| tags: "Sample / Child"')
+    assert lines(out)["8"].endswith('| tags: "Other", "Sample / Child"')
+
+
+@pytest.mark.parametrize("ids", ["7", "7,8"])
+def test_bulk_edit_says_when_no_tags_are_left(ids):
+    site = Site([txn(7), txn(8)])
+    out = site.call(tools.bulk.edit_transactions, ids, tags_to_remove="Other", ctx=fake_ctx()[0])
+    assert out.startswith("✅") and all(x.endswith("| no tags") for x in lines(out).values())
+
+
+def test_bulk_edit_shows_the_tags_buxfer_has_not_the_ones_asked_for():
+    site = Site([txn(7), txn(8)], apply=False)
+    out = site.call(tools.bulk.edit_transactions, "7,8", tags_to_add="Sample", ctx=fake_ctx()[0])
+    assert out.startswith("⚠️") and lines(out)["7"].endswith('| tags: "Other"')
+
+
+def test_no_tags_is_not_said_when_buxfer_leaves_the_tags_out():
+    assert tools.bulk.tags_line({}) == "tags: not given by Buxfer"
+
+
+def test_bulk_edit_shows_a_new_memo_and_url_once():
+    out = Site([txn(7)]).call(tools.bulk.edit_transactions, "7", memo="note", url="https://example.com")
+    assert 'New memo, where it saved: "note"' in out
+    assert 'New URL, where it saved: "https://example.com"' in out
+    out = Site([txn(7), txn(8)]).call(tools.bulk.edit_transactions, "7,8", memo="note", ctx=fake_ctx()[0])
+    assert out.count('"note"') == 1 and "URL" not in out
+    out = Site([txn(7)]).call(tools.bulk.edit_transactions, "7", tags_to_add="Sample")
+    assert "New memo" not in out and "URL" not in out
+
+
+def test_bulk_edit_does_not_show_a_memo_that_did_not_save():
+    out = Site([txn(7)], apply=False).call(tools.bulk.edit_transactions, "7", memo="note")
+    assert "New memo" not in out and 'memo: asked for "note"' in out
+
+
+def reading_back(site, tid, reply):
+    """The site, where reading transaction tid gives reply(its record) once the edit is sent."""
+    real = site.fetch_transaction
+
+    async def fetch_transaction(i):
+        t = await real(i)
+        return reply(t) if site.posts and str(i) == tid else t
+    site.fetch_transaction = fetch_transaction
+    return site
+
+
+def test_removing_a_tag_is_not_confirmed_when_buxfer_leaves_the_tags_out():
+    site = reading_back(Site([txn(7)]), "7", lambda t: {k: v for k, v in t.items() if k != "tagNames"})
+    out = site.call(tools.bulk.edit_transactions, "7", tags_to_remove="Other")
+    assert out.startswith("⚠️") and "removing them couldn't be checked" in out and "tags: not given by Buxfer" in out
+
+
+def test_bulk_edit_shows_which_transaction_kept_its_old_memo():
+    site = reading_back(Site([txn(7), txn(8)]), "8", lambda t: {**t, "memo": "old"})
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", ctx=fake_ctx()[0])
+    assert out.startswith("⚠️") and 'memo: asked for "note", Buxfer has "old"' in out
+    assert 'New memo, where it saved: "note"' in out
+
+
+def test_bulk_edit_shows_what_was_checked_before_a_read_back_failed():
+    def fail(t):
+        raise apix.BuxferError("Timed out")
+    site = reading_back(Site([txn(7), txn(8)]), "8", fail)
+    out = site.call(tools.bulk.edit_transactions, "7,8", memo="note", ctx=fake_ctx()[0])
+    assert out.startswith("⚠️ Buxfer accepted this") and lines(out)["7"].endswith('| tags: "Other"')
+    assert 'New memo, where it saved: "note"' in out
+
+
 def test_one_transaction_stops_if_the_form_is_for_another():
     site = Site([txn(7)], edit_tid="8")
     out = site.call(tools.bulk.edit_transactions, "7", memo="x")

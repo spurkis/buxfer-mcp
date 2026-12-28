@@ -257,7 +257,7 @@ def delete_stopped(x):
 
 
 def bulk_edit(x):
-    site = SplitSite([split_txn(i, description=x, status=x, tagNames=["Other"]) for i in (7, 8)], apply=False)
+    site = SplitSite([split_txn(i, description=x, status=x, tagNames=["Other", x]) for i in (7, 8)], apply=False)
     return site.call(tools.bulk.edit_transactions, "7,8", description="New", tags_to_remove="Other", tags_to_add="Sample")
 
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from .. import apix, audit, inputs, write_policy, writes
 from ..app import WRITE, logger, tool
-from ..formatting import Problem, answer, day, explain, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, word
+from ..formatting import Problem, answer, day, explain, explain_sent, failure, fmt_amount, format_txn_account, ident, name_of, quote, quote_memo, word
 from ..inputs import joined, number_text
 from ..website import web_txn, with_note
 from ..writes import BULK_MAX, DELETE_MAX, MEMO_MAX, STATUS_CODES, check_amount, check_tags, check_transactions, compare, date_note, ids_of, readback, snapshot, web_date
@@ -24,6 +24,12 @@ def delete_line(t):
     w = web_txn(t)
     return (f"• {ident(w['id'])}: {day(w.get('date'))} {name_of(w, 'description')} | {word(w.get('type'))} "
             f"{fmt_amount(w.get('amount'))} | {format_txn_account(w)} | {word(w.get('status'))}")
+
+def tags_line(t):
+    """All of a transaction's tags, each quoted as a tag's name may hold a comma."""
+    if t.get("tagNames") is None:
+        return "tags: not given by Buxfer"
+    return "tags: " + ", ".join(map(quote, t["tagNames"])) if t["tagNames"] else "no tags"
 
 def bulk_question(verb):
     return lambda found: f"{verb} these {len(found)} Buxfer transactions?"
@@ -218,27 +224,34 @@ async def website_bulk_edit(ids, a, ctx):
     audit.write(ids, changed, before={k: v for t in found for k, v in snapshot(t).items()})
     await apix.post_form(action, token, fields)
 
-    out, bad = [], 0
+    out, bad, same = [], 0, {}  # same: the new memo and URL, as read back
     for n, t in enumerate(found):
         try:
             after = await apix.fetch_transaction(str(t.get("id")))
             url = await writes.read_url(after.get("id")) if "url" in wanted else None
         except Exception as e:
             return note + writes.unchecked(e, f"Look at transaction {', '.join(ids[n:])} with list_transactions first.",
-                                           ["Checked:", *out] if out else (), date_note(wanted.get("date")))
-        diffs = [*compare(wanted, readback(after, url)).values(), *account_diffs(kept_accounts(t), after).values()]
+                                           ["Checked:", *out, *same.values()] if out else (), date_note(wanted.get("date")))
+        got = readback(after, url)
+        wrong = compare(wanted, got)
+        # Said once, as it's the same on every one: 50 long memos would make the answer too long
+        same.update({f: f"New {label}, where it saved: {show(got[f])}"
+                     for f, label, show in (("memo", "memo", quote_memo), ("url", "URL", quote)) if f in wanted and f not in wrong})
+        diffs = [*wrong.values(), *account_diffs(kept_accounts(t), after).values()]
         tags = tag_set(after)
         diffs += [f"tag {quote(x)} wasn't added" for x in add.split(",") if x and x.lower() not in tags]
         diffs += [f"tag {quote(x)} is still there" for x in remove.split(",") if x and x.lower() in tags]
+        if remove and after.get("tagNames") is None:
+            diffs.append("Buxfer didn't give the tags, so removing them couldn't be checked")
         audit.done(after=snapshot(after, url), matches=not diffs)
         if diffs:
             bad += 1
         status = writes.status_change(t, after)
-        out.append(delete_line(after) + (f" | {status}" if status else "") + "".join(f"\n  ⚠️ {d}" for d in diffs))
+        out.append(f"{delete_line(after)} | {tags_line(after)}" + (f" | {status}" if status else "") + "".join(f"\n  ⚠️ {d}" for d in diffs))
     head = f"✅ Changed {len(found)} transaction{'s' if len(found) != 1 else ''}"
     if bad:
         head = f"⚠️ Changed {len(found)} transactions, but {bad} didn't read back as asked"
-    return note + answer(f"{head} (website):", out, date_note(wanted.get("date")))
+    return note + answer(f"{head} (website):", [*out, *same.values()], date_note(wanted.get("date")))
 
 @tool(name="edit_transactions", title="Edit several transactions", annotations=WRITE)
 async def edit_transactions(
