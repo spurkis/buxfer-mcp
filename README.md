@@ -53,6 +53,8 @@ The last line installs the browser used for sign-in. It is recommended even if y
 
 **On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Steps 2 and 4 say what else is different.
 
+**Intel Macs** aren't supported out of the box: installing `requirements.txt` there needs a compiler. [requirements.in](requirements.in) says how to install with an older version of one package instead, and what that costs.
+
 ### 2. Configure Claude Desktop
 
 Add the server to your Claude Desktop config file, using the absolute paths to the clone from step 1:
