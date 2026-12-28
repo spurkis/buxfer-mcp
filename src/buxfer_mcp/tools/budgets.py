@@ -1,11 +1,11 @@
 """Budgets: list_budgets, save_budget and delete_budget. See docs/ADR/0005-budgets.md."""
 import datetime
 
-from .. import apix, audit, forms, inputs, pacing, pages, public_api, write_policy, writes
+from .. import apix, audit, forms, inputs, pacing, pages, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, explain_sent, fmt_amount, ident, name_of, place, quote
 from ..inputs import number_text
-from ..website import find_by_name, website_or_public
+from ..website import find_by_name, signed_in
 from ..writes import check_amount, web_date
 from .tags import find_tag, tags_by_name
 
@@ -27,7 +27,7 @@ def format_web_budget(b):
 async def web_budgets():
     budgeted, _ = await apix.fetch_budgets()
     if not budgeted:
-        return "ℹ️ No budgets found"
+        return "ℹ️ Buxfer shows no budgets for this period."
     return answer(f"📊 **Buxfer Budgets** ({len(budgeted)} total, this period)",
                   ["\n\n".join(format_web_budget(b) for b in budgeted)])
 
@@ -84,9 +84,9 @@ async def budget_of_tag(ref):
 @tool(name="list_budgets", title="List budgets", annotations=READ_ONLY)
 async def list_budgets(tag: inputs.about(str, "Full name or ID") = "") -> str:
     """Get Buxfer budgets for the current period: each budget's tag, amount budgeted, spent and available. With tag, get that tag's own budget instead, past and future: each entry's amount, how often, first and last period, rollover, type and account. A tag has at most one budget, made of one or more entries."""
-    logger.info("Fetching budgets list")
+    logger.info("Listing budgets")
     if not tag.strip():
-        return await website_or_public(web_budgets, public_api.public_tx_budgets)
+        return await signed_in(web_budgets, "listing budgets")
     return await writes.save(lambda: budget_of_tag(tag), "reading a budget")  # not while it's being changed
 
 # === WRITES (website only) ===

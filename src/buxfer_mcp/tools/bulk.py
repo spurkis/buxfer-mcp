@@ -193,7 +193,7 @@ async def website_bulk_edit(ids, a, ctx):
     if a["url"]:
         wanted["url"] = a["url"]
     if not wanted and not a["tags_to_add"] and not a["tags_to_remove"]:
-        return "❌ Error: Provide at least one field to change"
+        return "❌ Error: Nothing to change: give at least one field"
 
     add = remove = ""
     async def check():

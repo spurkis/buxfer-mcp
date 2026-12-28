@@ -3,12 +3,11 @@ and always what is already gone. Also what reaches the log."""
 import json
 import logging
 import urllib.parse
-from unittest.mock import patch
 
 import httpx
 import pytest
 
-from buxfer_mcp import apix, audit, credentials, tools
+from buxfer_mcp import apix, audit, tools
 
 from support import ahead, answering, call, signed_in, txn
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
@@ -61,8 +60,7 @@ class Buxfer:
 
     def call(self, name, args, days=0, session="s=1"):
         self.days = days
-        return call(name, args, [answering(self.handle), signed_in(session),
-                                 patch.object(credentials, "get_token", return_value="made-up-token")])
+        return call(name, args, [answering(self.handle), signed_in(session)])
 
 
 def test_the_fake_buxfer_saves():
@@ -86,12 +84,12 @@ def test_create_without_a_clear_answer_says_it_may_be_saved(log, how):
     text, is_error = site.create()
     assert is_error and "may or may not have gone through" in text and "before sending it again" in text
     assert "nothing was changed" not in text
-    assert len(site.rows) == 1 and site.public == 0  # no second save through the public API
+    assert len(site.rows) == 1 and site.public == 0  # no second save through another route
     assert log()[0]["result"] == "error"
 
 
 def test_without_a_session_nothing_is_sent(log):
-    """The API token is no way round the sign-in."""
+    """Nothing is saved without the sign-in."""
     site = Buxfer()
     text, is_error = site.create(session="")
     assert is_error and text.startswith("🔒 Nothing was saved.") and "sign_in" in text
@@ -119,15 +117,13 @@ def test_advice_after_a_create_is_to_search_by_keyword(fail_on, days):
     assert "without them, a list leaves out future transactions" in text
 
 
-@pytest.mark.parametrize("session, name, args", [
-    ("s=1", "save_transaction", None), ("", "list_tags", {})])
-def test_request_addresses_stay_out_of_the_log(caplog, session, name, args):
-    """They hold the description (a far-ahead lookup) and the API token."""
+def test_request_addresses_stay_out_of_the_log(caplog):
+    """They hold the description (a far-ahead lookup)."""
     with caplog.at_level(logging.INFO):
         site = Buxfer()
-        site.call(name, args, 60, session) if args is not None else site.create(60, session)
-    assert site.requests and any("keywords" in q or "token" in q for _, _, q in site.requests)
-    for secret in ("made-up-token", "Private", "keywords="):
+        site.create(60)
+    assert site.requests and any("keywords" in q for _, _, q in site.requests)
+    for secret in ("Private", "keywords="):
         assert secret not in caplog.text
 
 

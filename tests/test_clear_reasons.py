@@ -7,7 +7,7 @@ import httpx
 import pytest
 from mcp.shared.exceptions import MCPError
 
-from buxfer_mcp import apix, credentials, pages, public_api, server, tools, website, write_policy
+from buxfer_mcp import apix, credentials, pages, server, tools, website, write_policy
 from buxfer_mcp.app import ARGUMENTS, READ_ONLY, tool
 from buxfer_mcp.formatting import Problem, place
 
@@ -61,12 +61,10 @@ def test_a_server_problem_on_a_page_does_not_blame_the_session(buxfer):
     assert "expired" not in str(e.value) and "server had a problem" in str(e.value)
 
 
-def test_a_server_problem_does_not_fall_back_to_the_public_api(buxfer):
+def test_a_server_problem_is_not_a_sign_in_problem(buxfer):
     buxfer(502, "<html>Bad gateway</html>", "text/html")
-    public = AsyncMock(return_value="public")
-    with patch.object(credentials, "get_token", return_value="t"):
-        text = run(website.website_or_public(lambda: apix.fetch_items("tags"), public))
-    assert text.startswith("❌") and "HTTP 502" in text and not public.called
+    text = run(website.signed_in(lambda: apix.fetch_items("tags"), "listing tags"))
+    assert text.startswith("❌") and "HTTP 502" in text and "sign_in" not in text
 
 
 @pytest.mark.parametrize("ids", ["7", "7,8"])
@@ -106,8 +104,7 @@ def test_sign_in_opens_the_window_only_when_the_session_was_refused(error, opens
     login = AsyncMock(return_value=(True, "Signed in"))
     with signed_in(), \
          patch.object(apix, "session_user", AsyncMock(side_effect=error)), \
-         patch.object(tools.sign_in, "run_login_script", login), \
-         patch.object(tools.sign_in, "token_status", AsyncMock(return_value="")):
+         patch.object(tools.sign_in, "run_login_script", login):
         text = run(tools.sign_in.sign_in())
     assert login.called is opens and text.startswith("✅ Signed in" if opens else "❌ Couldn't check the Buxfer session")
 
@@ -156,7 +153,6 @@ def test_a_session_that_cannot_be_sent_opens_the_window(monkeypatch, bad):
     login = AsyncMock(return_value=(True, "Signed in"))
     for keyring, env in ((FakeKeyring({ENTRY: bad}), ""), (FakeKeyring(), bad)):
         monkeypatch.setattr(credentials, "keyring", keyring)
-        monkeypatch.setattr(credentials, "get_token", lambda: "")
         monkeypatch.setattr(tools.sign_in, "run_login_script", login)
         login.reset_mock()
         monkeypatch.setattr(credentials, "_env_get", lambda name: env)
@@ -219,21 +215,10 @@ def test_an_error_after_the_read_is_answered_and_logged_the_same_way(caplog):
     assert PRIVATE not in caplog.text and "Unexpected ValueError at tools/rules.py:" in caplog.text
 
 
-def test_public_api_errors_stay_out_of_the_log(caplog):
-    caplog.set_level(logging.DEBUG)
-    error = Problem("Buxfer's API returned an error", says=PRIVATE)
-    for problem in (error, ValueError(PRIVATE)):
-        with patch.object(credentials, "get_token", return_value="t"), \
-             patch.object(public_api, "make_buxfer_request", AsyncMock(side_effect=problem)):
-            for name in ("list_accounts", "list_tags", "list_transactions", "list_budgets"):
-                assert call_server(name, {})[1]
-    assert PRIVATE not in caplog.text
-
-
 def test_a_crash_of_the_server_is_logged_by_place(caplog):
     with patch.object(server.mcp, "run", side_effect=ExceptionGroup(PRIVATE, [KeyError(PRIVATE)])), pytest.raises(SystemExit):
         server.main()
-    assert "Server error: KeyError" in caplog.text and PRIVATE not in caplog.text
+    assert "The server stopped: KeyError" in caplog.text and PRIVATE not in caplog.text
 
 
 def test_place_is_the_last_line_of_our_own_code():

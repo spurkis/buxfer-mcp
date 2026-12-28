@@ -1,14 +1,13 @@
-"""Website sign-in: sign_in, and the API-token check it reports."""
+"""Website sign-in: sign_in."""
 import asyncio
 import json
 import os
 import sys
 
-from .. import apix, audit, credentials, inputs, pacing, public_api
+from .. import apix, audit, credentials, inputs
 from ..app import SIGN_IN, logger, tool
 from ..formatting import failure
 
-# Configuration
 LOGIN_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "login.py")
 LOGIN_TIMEOUT = 330  # seconds; the script itself gives up after 300
 
@@ -48,7 +47,7 @@ def cleared(result):
 
 @tool(name="sign_in", title="Sign in to Buxfer", annotations=SIGN_IN)
 async def sign_in(clear: inputs.about(bool, "true removes the saved session instead") = False) -> str:
-    """Sign in to Buxfer's website, which every other tool needs, except for a few reads that can fall back to an API token. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Waits up to 5 minutes for them. Also reports whether that API token, if there is one, works."""
+    """Sign in to Buxfer's website, which every other tool needs. Opens a browser window on the person's computer at Buxfer's login page; the person signs in there themselves (Claude never sees the password), and the session is saved in the OS keyring. Waits up to 5 minutes for them."""
     if clear:
         return cleared(credentials.clear_session())
 
@@ -72,22 +71,11 @@ async def sign_in(clear: inputs.about(bool, "true removes the saved session inst
         ok, message = await run_login_script()
         session_text = ("✅ " if ok else "❌ ") + message
 
-    return "\n".join((session_text, await token_status(), audit.status_line()))
+    return "\n".join(filter(None, (session_text, old_token_note(), audit.status_line())))
 
-TOKEN_HELP = "see the README, 'Save your API token'"
-
-async def token_status():
-    """One line on the API token (the public-API fallback): present, where from, and valid."""
-    source = credentials.token_source()
-    if not source:
-        return ("ℹ️ No Buxfer API token. That's fine while you're signed in: every tool uses the website session. "
-                f"The token is only a fallback for some reads when the session has expired ({TOKEN_HELP}).")
-    try:
-        await public_api.make_buxfer_request("GET", "tags")
-    except pacing.BusyError as e:  # says nothing about the token
-        return f"⚠️ Couldn't check the Buxfer API token: {e}"
-    except Exception:
-        return f"⚠️ The Buxfer API token was refused or couldn't be checked ({TOKEN_HELP})."
-    if source == "keyring":
-        return "✅ API token OK (from the OS keyring)."
-    return f"✅ API token OK, but it's in the Claude config as plain text ({TOKEN_HELP})."
+def old_token_note():
+    """A line when the config still sets the API token that older versions used, so the person can remove it."""
+    if not os.environ.get(credentials.OLD_TOKEN_ENV):
+        return ""
+    return (f"ℹ️ The app's config still sets {credentials.OLD_TOKEN_ENV}, which this server no longer uses. The person can "
+            "remove that line and restart the app.")

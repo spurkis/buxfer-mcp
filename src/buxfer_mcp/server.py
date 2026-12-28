@@ -1,8 +1,5 @@
-"""
-Simple Buxfer MCP Server - Manage your Buxfer transactions and accounts
-
-The tools are in tools/, one module per kind of Buxfer data; this module starts the server.
-"""
+"""Starts the Buxfer MCP server. The tools are in tools/, one module per kind of Buxfer data."""
+import os
 import sys
 
 from . import credentials, tools, write_policy
@@ -14,25 +11,24 @@ from .version import __version__
 __all__ = ["main", "mcp", "tools"]
 
 
-# === SERVER STARTUP ===
 def main():
     """Run the server on stdio (Claude Desktop starts it this way)."""
-    logger.info(f"Starting Buxfer MCP server {__version__}...")
-    
+    logger.info(f"Buxfer MCP {__version__} starting")
+
     problem = write_policy.settings_problem()
     if problem:
         logger.error(problem)  # every tool call answers with it too (app.Server)
-    
-    credentials.migrate_token_from_env()
-    if not credentials.get_token():
-        logger.info("No Buxfer API token - every tool needs the website session (reads have no fallback)")
+
+    if os.environ.get(credentials.OLD_TOKEN_ENV):
+        logger.warning(f"{credentials.OLD_TOKEN_ENV} is set, but the server no longer uses an API token: "
+                       "remove it from the app's config")
     if not credentials.get_session():
-        logger.info("No Buxfer website session - reads fall back to the public API; writes need sign_in")
-    
+        logger.info("Not signed in to Buxfer's website: every tool needs sign_in first")
+
     try:
-        mcp.run(transport='stdio')
+        mcp.run(transport="stdio")
     except Exception as e:
-        logger.error(f"Server error: {place(e)}")
+        logger.error(f"The server stopped: {place(e)}")
         sys.exit(1)
 
 if __name__ == "__main__":

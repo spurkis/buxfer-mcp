@@ -12,7 +12,7 @@ import re
 import secrets
 import unicodedata
 
-logger = logging.getLogger("buxfer-server")
+logger = logging.getLogger("buxfer-mcp")
 
 # === TEXT FROM BUXFER ===
 
@@ -129,24 +129,23 @@ def failure(error, mark="❌ Error:"):
 # === AMOUNTS AND ACCOUNTS ===
 
 def fmt_amount(value):
-    """Format a monetary value, tolerating string amounts from the API.
-
-    No currency symbol: the API does not say which currency an account is in.
-    """
+    """A money value with two decimals and a comma between thousands. Buxfer sometimes sends it as text, and never says
+    which currency, so no symbol is added."""
     try:
-        return f"{float(value):,.2f}"
+        number = float(value)
     except (TypeError, ValueError):
         return "N/A" if value in (None, "") else quote(value)
+    return f"{number:,.2f}"
 
 def signed_amount(txn):
-    """Amount as Buxfer's UI shows it: the API sends expenses unsigned, the UI shows them negative."""
-    amount = txn.get("amount", 0)
-    if txn.get("type") == "expense":
-        try:
-            return -float(amount)
-        except (TypeError, ValueError):
-            pass
-    return amount
+    """The amount with the sign Buxfer's pages give it: the API leaves an expense unsigned, the pages put a minus in
+    front of it."""
+    if txn.get("type") != "expense":
+        return txn.get("amount", 0)
+    try:
+        return -float(txn.get("amount", 0))
+    except (TypeError, ValueError):
+        return txn.get("amount", 0)
 
 def name_of(item, key="name"):
     """An item's name, quoted."""
@@ -182,6 +181,20 @@ def transaction_row(txn, detail=None):
     cells = [ident(txn.get("id")), day(txn.get("date")), word(txn.get("type")), amount, format_txn_account(txn),
              word(txn.get("status")), quote(txn["tags"]) if txn.get("tags") else "-", quote(txn.get("description") or "")]
     return " | ".join(cells + ([", ".join(extras)] if extras else []))
+
+def format_transaction(txn, detail=None):
+    """One transaction over three or four lines, for the answer to a save. txn has the shape web_txn gives; detail is
+    the website's own record, for the memo, currency and flags."""
+    where = [f"Account: {format_txn_account(txn)}"]
+    if txn.get("status"):
+        where.append(f"Status: {word(txn['status'])}")
+    if txn.get("tags"):
+        where.append(f"Tags: {quote(txn['tags'])}")
+    lines = (f"• {quote(txn.get('description') or '')} ({day(txn.get('date'))})",
+             f"  ID: {ident(txn.get('id'))}",
+             f"  Type: {word(txn.get('type'))} | Amount: {fmt_amount(signed_amount(txn))}",
+             "  " + " | ".join(where))
+    return "\n".join(lines) + (format_detail(detail) if detail else "")
 
 def format_detail(detail):
     """Extra lines from the website API: memo, currency, split and attachment flags."""

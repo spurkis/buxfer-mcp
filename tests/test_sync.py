@@ -4,13 +4,12 @@ import asyncio
 import json
 import urllib.parse
 from html import escape
-from unittest.mock import patch
 
 import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import audit, credentials, pacing, server
+from buxfer_mcp import audit, pacing, server
 from buxfer_mcp.tools import sync
 
 from support import answering, signed_in
@@ -525,7 +524,7 @@ def test_both_need_the_website(on):
         async def go():
             async with Client(server.mcp) as client:
                 return (await client.call_tool(name, {})).content[0].text
-        with signed_in(""), patch.object(credentials, "get_token", return_value="t"):
+        with signed_in(""):
             assert asyncio.run(go()).startswith("🔒")
         site.replies["/apix/accounts"] = site.replies["/sync/all/progress"] = lambda: httpx.Response(302)
         text, is_error = site.calls(name)[0]

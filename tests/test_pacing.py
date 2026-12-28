@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 import buxfer_mcp
-from buxfer_mcp import apix, audit, credentials, pacing, pages, public_api, tools, writes
+from buxfer_mcp import apix, audit, pacing, pages, tools, writes
 
 from support import CALLS, answering, call, patched, run, signed_in, txn
 from test_after_sending import Buxfer
@@ -499,20 +499,11 @@ def test_a_bulk_delete_stopped_at_the_gate_logs_not_sent(clock, allow_writes, lo
     assert log()[0]["ids"] == ["7", "8"] and log()[0]["result"] == "not sent"
 
 
-def test_sign_in_does_not_doubt_the_token_when_buxfer_is_busy(clock):
-    busy = AsyncMock(side_effect=pacing.BusyError(429, 60, sent=True, write=False))
-    with patch.object(credentials, "token_source", return_value="keyring"), \
-         patch.object(public_api, "make_buxfer_request", busy):
-        text = run(tools.sign_in.token_status())
-    assert "at least 60 s" in text and "refused" not in text and "README" not in text
-
-
 def busy_transport(sent, status=429, wait="300"):
     def handle(request):
         sent.append(request.url.path)
         return httpx.Response(status, headers={"retry-after": wait})
-    return [answering(handle), signed_in(),
-            patch.object(credentials, "get_token", return_value="made-up-token")]
+    return [answering(handle), signed_in()]
 
 
 @pytest.mark.parametrize("name, args", [
@@ -521,7 +512,7 @@ def busy_transport(sent, status=429, wait="300"):
     ("save_repeat", {"repeat_id": "7", "apply_to": "this_and_future", "amount": 1})])
 @pytest.mark.usefixtures("allow_writes")
 def test_every_tool_says_buxfer_is_busy_after_one_request(clock, name, args):
-    """Not "no such transaction", nor "sign in again", nor a try on the public API."""
+    """Not "no such transaction", nor "sign in again"."""
     sent = []
     text, is_error = call(name, args, busy_transport(sent))
     assert is_error and "at least 300 s" in text and "not found" not in text

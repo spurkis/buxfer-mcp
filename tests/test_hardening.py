@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from buxfer_mcp import apix, audit, credentials, public_api, tools, website, writes
+from buxfer_mcp import apix, audit, tools, website, writes
 
 from support import ahead, call, create, fake_ctx, far_site, FORM, signed_in, txn
 from test_website_bulk_split import Site as SplitSite, txn as split_txn
@@ -109,19 +109,17 @@ def edit_patches(after, posts):
         posts.append(fields)
         return ""
     return [signed_in(),
-            patch.object(credentials, "get_token", return_value="t"),
             patch.object(apix, "fetch_transaction", AsyncMock(side_effect=[txn(7), after])),
             patch.object(apix, "get_form", AsyncMock(return_value=("tok", "/w/transaction/add", {**FORM, "parentTid": "7"}))),
             patch.object(apix, "post_form", post_form)]
 
 
 def test_session_lost_after_a_save_never_saves_again():
-    posts, public = [], AsyncMock()
-    with patch.object(public_api, "make_buxfer_request", public):
-        text, is_error = call("save_transaction", {"transaction_id": "7", "description": "New"},
-                              edit_patches(apix.SessionError("expired"), posts))
+    posts = []
+    text, is_error = call("save_transaction", {"transaction_id": "7", "description": "New"},
+                          edit_patches(apix.SessionError("expired"), posts))
     assert not is_error and text.startswith("⚠️ Buxfer accepted this") and "Don't send it again" in text
-    assert len(posts) == 1 and not public.called
+    assert len(posts) == 1
 
 
 # --- audit log ---
@@ -333,4 +331,4 @@ def test_saves_run_one_at_a_time():
 def test_create_refuses_a_blank_description():
     posts, patches = far_site([])
     text, is_error = call("save_transaction", {"description": "  ", "amount": "4", "account_id": "11"}, patches)
-    assert is_error and "Description is required" in text and posts == []
+    assert is_error and "needs a description" in text and posts == []

@@ -1,17 +1,11 @@
-"""Buxfer credentials: OS keyring first, environment variables as a fallback.
-
-Two independent credentials:
-- API token (public API), keyring entry "api-token", env BUXFER_TOKEN
-- website session cookie header (website API), keyring entry "web-session",
-  env BUXFER_SESSION_COOKIE
-
-The password is never stored or read here.
+"""The Buxfer website session: the cookie header, kept in the OS keyring (service "buxfer-mcp", entry "web-session"),
+or else in BUXFER_SESSION_COOKIE. The password is never stored or read here.
 """
 import logging
 import os
 import re
 
-logger = logging.getLogger("buxfer-server")
+logger = logging.getLogger("buxfer-mcp")
 _warned = set()  # plain-text warnings already logged (credentials are read on every call)
 
 
@@ -23,10 +17,9 @@ def _env_get(name):
     return value
 
 SERVICE = "buxfer-mcp"
-TOKEN_ENTRY = "api-token"
 SESSION_ENTRY = "web-session"
-TOKEN_ENV = "BUXFER_TOKEN"
 SESSION_ENV = "BUXFER_SESSION_COOKIE"
+OLD_TOKEN_ENV = "BUXFER_TOKEN"  # the API token that older versions read: no longer used, only looked for to say so
 
 try:  # keyring is optional: without it we behave exactly as before (env only)
     import keyring
@@ -80,20 +73,6 @@ def keyring_available():
         return False
 
 
-def get_token():
-    token = _keyring_get(TOKEN_ENTRY)
-    if token:
-        return token
-    return _env_get(TOKEN_ENV)
-
-
-def token_source():
-    """Where the API token comes from: "keyring", "config" (environment) or ""."""
-    if _keyring_get(TOKEN_ENTRY):
-        return "keyring"
-    return "config" if os.environ.get(TOKEN_ENV) else ""
-
-
 def _sendable(cookie):
     """The cookie, or "" when it can't go in a request's header (a line break or a curly quote in it, say): it then
     counts as no session, so that signing in replaces it."""
@@ -137,16 +116,3 @@ def session_source():
     if _sendable(_keyring_get(SESSION_ENTRY)):
         return "keyring"
     return "config" if session_in_env() else ""
-
-
-def migrate_token_from_env():
-    """Copy BUXFER_TOKEN into the keyring once. Returns True if it was copied."""
-    env_token = os.environ.get(TOKEN_ENV, "")
-    if not env_token or not keyring_available():
-        return False
-    if _keyring_get(TOKEN_ENTRY):
-        return False
-    if _keyring_set(TOKEN_ENTRY, env_token):
-        logger.info(f"Copied {TOKEN_ENV} into the OS keyring; you can now remove it from the Claude config")
-        return True
-    return False

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from buxfer_mcp import credentials, files, listing, login, pacing, pages, print_pdf, safe_html
+from buxfer_mcp import files, listing, login, pacing, pages, print_pdf, safe_html
 from buxfer_mcp.pages import assets
 from buxfer_mcp.tools import membership
 
@@ -125,7 +125,7 @@ def test_a_long_list_is_cut_and_goes_on():
 @pytest.mark.parametrize("name, args", [("list_membership_payments", {}), ("download_membership_invoice", {"invoice_id": "1"})])
 def test_needs_the_website_session(name, args, tmp_path):
     args = {**args, "save_to": str(tmp_path)} if "invoice_id" in args else args
-    text, is_error = call(name, args, [patch.object(credentials, "get_token", return_value="t")])
+    text, is_error = call(name, args, [])
     assert is_error and text.startswith("🔒") and "sign_in" in text
     text, is_error = call(name, args, site(lambda r: httpx.Response(302, headers={"location": "/login"})))
     assert is_error and text.startswith("🔒") and "expired" in text

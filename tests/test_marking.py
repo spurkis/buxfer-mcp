@@ -13,7 +13,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from buxfer_mcp import apix, credentials, files, formatting, pages, public_api, server, tools, write_policy, writes
+from buxfer_mcp import apix, credentials, files, formatting, pages, server, tools, write_policy, writes
 from buxfer_mcp.tools import budgets as budget_tools, repeats as repeat_tools, splits as split_tools
 
 from support import CALLS, answering, call, fake_ctx, patched, run, signed_in, txn
@@ -61,11 +61,7 @@ def test_answers_are_text_only():
             for t in listed:
                 r = await client.call_tool(t.name, {"clear": True} if t.name == "sign_in" else CALLS[t.name])
                 assert r.structured_content is None and len(r.content) == 1, t.name
-    public = {"response": {"accounts": [{"id": 1, "name": "A"}], "tags": [{"id": 1, "name": "A"}],
-                           "budgets": [{"id": 1, "name": "A"}], "transactions": [{"id": 1, "description": "A"}]}}
-    with signed_in(""), patch.object(credentials, "get_token", return_value="t"), \
-         patch.object(credentials, "clear_session"), \
-         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value=public)):
+    with signed_in(""), patch.object(credentials, "clear_session"):
         run(go())
 
 
@@ -178,35 +174,6 @@ def summary(x):
                          patch.object(apix, "fetch_total", AsyncMock(return_value=3)),
                          patch.object(apix, "fetch_items", AsyncMock(return_value=[{"id": 11, "name": x}]))],
                         lambda: tools.transactions.count_transactions(by_account=True))
-
-
-def public(fn, response, **kwargs):
-    return with_patches([signed_in(""),
-                         patch.object(credentials, "get_token", return_value="t"),
-                         patch.object(public_api, "make_buxfer_request", AsyncMock(return_value={"response": response}))],
-                        lambda: fn(**kwargs))
-
-
-def public_txn(x):
-    return {"id": x, "description": x, "date": x, "type": x, "amount": x, "status": x, "tags": x, "accountName": x,
-            "extraInfo": x}
-
-
-def public_accounts(x):
-    return public(tools.accounts.list_accounts, {"accounts": [{"id": x, "name": x, "bank": x, "balance": x, "lastSynced": x}]})
-
-
-def public_tags(x):
-    return public(tools.tags.list_tags, {"tags": [{"id": x, "name": x, "parentId": x}]})
-
-
-def public_budgets(x):
-    return public(tools.budgets.list_budgets, {"budgets": [
-        {"id": x, "name": x, "limit": x, "remaining": x, "period": x, "currentPeriod": x, "tags": x}]})
-
-
-def public_transactions(x, **kwargs):
-    return public(tools.transactions.list_transactions, {"numTransactions": 300, "transactions": [public_txn(x)]}, **kwargs)
 
 
 def edit(x):
@@ -678,8 +645,7 @@ def invoice_without_its_look(x):
                         lambda: tools.membership.download_membership_invoice("7", f"{tempfile.gettempdir()}/a.html"))
 
 
-SCENARIOS = [membership, invoice_without_its_look, accounts, tags, repeats, budgets, rules, transactions, summary, public_accounts, public_tags, public_budgets,
-             public_transactions, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
+SCENARIOS = [membership, invoice_without_its_look, accounts, tags, repeats, budgets, rules, transactions, summary, edit, likely_copy, delete, delete_stopped, bulk_edit, split, split_again_refused, unsplit,
              rename_tag, delete_tags, delete_parent_tag, save_rule, delete_rules, rule_not_counted, upload, upload_status,
              csv_columns,
              csv_bad_format, bulk_edit_refused, rule_choice, csv_without_a_map, csv_raw_date_format,
@@ -702,13 +668,7 @@ def test_hostile_text_stays_in_its_quotes(scenario):
     assert hostile[0] == plain[0]
 
 
-def test_public_list_filtered_here_is_marked_too():
-    rows = [{**public_txn(HOSTILE), "type": "loan"}]
-    check_marked(public(tools.transactions.list_transactions, {"numTransactions": 1, "transactions": rows},
-                        transaction_type="loan"))
-
-
-@pytest.mark.parametrize("scenario", [transactions, public_transactions])
+@pytest.mark.parametrize("scenario", [transactions])
 def test_raw_json_is_whole_and_marked(scenario):
     text = scenario(HOSTILE * 20, raw=True).strip()
     data = json.loads(text)
@@ -755,7 +715,7 @@ def test_a_difference_that_quoting_hides_is_explained(asked, has, hidden):
 
 def test_a_missing_account_is_not_quoted_as_a_name():
     item = {k: v for k, v in web_item("x").items() if k != "account"}
-    assert "Account: Unknown |" in public_api.format_transaction(tools.transactions.web_txn(item), item)
+    assert "Account: Unknown |" in formatting.format_transaction(tools.transactions.web_txn(item), item)
 
 
 # --- Buxfer's own messages ---
@@ -770,14 +730,6 @@ def test_a_message_from_buxfer_is_marked(name):
                 {"status": "ERROR", "mesg": HOSTILE})
         return httpx.Response(200, json=body)
     text, is_error = call(name, CALLS[name], [answering(handle), signed_in()])
-    assert is_error and text.startswith("❌")
-    check_marked(text)
-
-
-def test_a_message_from_the_public_api_is_marked():
-    def handle(request):
-        return httpx.Response(200, json={"response": {"status": "ERROR: " + HOSTILE}})
-    text, is_error = call("list_tags", {}, [answering(handle), patch.object(credentials, "get_token", return_value="t")])
     assert is_error and text.startswith("❌")
     check_marked(text)
 

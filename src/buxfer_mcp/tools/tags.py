@@ -1,18 +1,17 @@
 """Tags: list_tags, save_tag and delete_tags."""
 from mcp.server.mcpserver import Context
 
-from .. import apix, audit, inputs, listing, public_api, write_policy, writes
+from .. import apix, audit, inputs, listing, write_policy, writes
 from ..app import READ_ONLY, WRITE, logger, tool
 from ..formatting import Problem, answer, ident, name_of, quote
 from ..inputs import joined
-from ..website import website_or_public, with_note
+from ..website import signed_in, with_note
 from ..writes import DELETE_MAX, SIDES, side_ids, split_refs
 
 def format_tag(tag):
     text = f"• {name_of(tag)}\n  ID: {ident(tag.get('id'))}"
-    parent_id = tag.get("parentId")
-    if parent_id and parent_id != -1:
-        text += f" | Parent ID: {ident(parent_id)}"
+    if tag.get("parentId") not in (None, "", 0, -1):  # -1 or nothing: a top-level tag
+        text += f" | Parent ID: {ident(tag['parentId'])}"
     return text
 
 def tag_line(tag):
@@ -24,17 +23,14 @@ async def list_tags(
         start: inputs.Start = 1,
 ) -> str:
     """Get Buxfer's transaction tags with their IDs and parent tags."""
-    logger.info("Fetching tags list")
+    logger.info("Listing tags")
     if start < 1:
         return listing.BAD_START
 
     async def website():
         return listing.tags(await apix.fetch_items("tags"), format_tag, search, start)
 
-    async def public():
-        return await public_api.public_tx_tags(search, start)
-
-    return await website_or_public(website, public, start)
+    return await signed_in(website, "listing tags")
 
 # === TAGS: create, rename/move, delete (website) ===
 
