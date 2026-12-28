@@ -11,6 +11,7 @@ An MCP server that reads and changes a person's Buxfer data: accounts, transacti
 | Unit, live and end-to-end tests | [docs/testing.md](docs/testing.md) |
 | Threats and accepted risks | [docs/threat-model.md](docs/threat-model.md) |
 | Roles and pull requests | [docs/workflow.md](docs/workflow.md) |
+| The project website, made from README.md and docs/ | [docs/design.md](docs/design.md#website) |
 
 A tool's arguments are in its own description and schema. Update the docs a change makes wrong in the same PR, this file included.
 

@@ -1,0 +1,4 @@
+# To build the project website (mkdocs.yml). requirements-docs.txt is made from this file. CI installs it on its own,
+# without requirements.txt, as the site needs none of the server's packages.
+mkdocs==1.6.1
+mkdocs-material==9.8.3

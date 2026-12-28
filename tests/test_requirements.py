@@ -19,7 +19,7 @@ def asked(name):
     return [line for line in (ROOT / f"{name}.in").read_text().splitlines() if line and line[0] not in "#-"]
 
 
-@pytest.mark.parametrize("name", ["requirements", "requirements-dev"])
+@pytest.mark.parametrize("name", ["requirements", "requirements-dev", "requirements-docs"])
 def test_every_package_is_locked_with_hashes(name):
     packages = locked(name)
     assert packages and all(packages.values())

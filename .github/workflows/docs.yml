@@ -1,0 +1,71 @@
+name: Website
+
+# Builds the project website (mkdocs.yml) on every pull request that could change it, so a broken link or page
+# fails there, and publishes it to GitHub Pages on each merge to main. Pages must be set to deploy from
+# GitHub Actions (Settings > Pages > Build and deployment > Source).
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - docs/**
+      - assets/**
+      - mkdocs.yml
+      - mkdocs_hooks.py
+      - requirements-docs.txt
+      - .github/workflows/docs.yml
+  pull_request:
+    paths: # the same as for push
+      - README.md
+      - docs/**
+      - assets/**
+      - mkdocs.yml
+      - mkdocs_hooks.py
+      - requirements-docs.txt
+      - .github/workflows/docs.yml
+  workflow_dispatch: # to publish again by hand
+
+permissions: {}
+
+concurrency: # one publish at a time, never cut short; a new push to a pull request stops its last build
+  group: website-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r requirements-docs.txt"
+      - run: mkdocs build --strict # strict: a broken link, missing page or bad anchor fails the build
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write # to publish
+      id-token: write # to prove to Pages that this run is the one publishing
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

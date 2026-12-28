@@ -1,0 +1,77 @@
+# The project website, built by MkDocs with the Material theme and published to GitHub Pages by
+# .github/workflows/docs.yml. Pages come from docs/, and the "Setup and use" page from README.md
+# (see mkdocs_hooks.py), so the site never holds a second copy of the docs.
+site_name: Buxfer MCP
+site_description: An MCP server that lets Claude and other agents read and keep your Buxfer books, read-only unless you allow writes.
+site_url: https://spurkis.github.io/buxfer-mcp/
+repo_url: https://github.com/spurkis/buxfer-mcp
+repo_name: spurkis/buxfer-mcp
+edit_uri: edit/main/docs/
+copyright: Copyright 2026 Steve Purkis. Code under the Apache License 2.0.
+
+docs_dir: docs
+hooks:
+  - mkdocs_hooks.py
+
+theme:
+  name: material
+  logo: assets/icon.svg # copied from the repo's assets/ by mkdocs_hooks.py
+  favicon: assets/icon.png
+  font: false # no requests to Google Fonts from the site
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.highlight
+
+nav:
+  - Home: index.md
+  - Setup and use: guide.md
+  - How it works:
+      - Design: design.md
+      - Threat model: threat-model.md
+      - Buxfer's website API: website-api.md
+      - Structured content: structured-content.md
+  - Contributing:
+      - Workflow: workflow.md
+      - Testing: testing.md
+      - Decisions: ADR/ # filled in by mkdocs_hooks.py with every ADR, in number order
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
