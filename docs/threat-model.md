@@ -80,10 +80,10 @@ Anyone who can send the person money, or who names a merchant, can put words in 
 - **C. The model sees the person's financial data.** That's the purpose. How the app and its provider handle it is between them and the person.
 - **D. A yes in the app is taken at its word.** The server can't tell a careful approval from a hasty one.
 - **E. Buxfer is trusted** to keep the account safe and to answer honestly.
-- **F. CodeQL doesn't follow data from tool arguments or Buxfer's answers, or our credentials** (threats 5 and 12). Those paths are checked by hand in the full review before a release, and in each PR's review. Custom models for CodeQL are [issue 96](https://github.com/spurkis/buxfer-mcp/issues/96).
+- **F. CodeQL doesn't follow data from tool arguments or Buxfer's answers, or our credentials** (threats 5, 12 and 14). Those paths are checked by hand in the full review before a release, and in each PR's review. Custom models for CodeQL are [issue 96](https://github.com/spurkis/buxfer-mcp/issues/96).
 
 ## What the scanners don't cover
 
-CodeQL scans for general mistakes, but doesn't see tool arguments or Buxfer's answers as untrusted, or our token and cookie as secrets. Bandit flags risky calls whatever their input, but doesn't follow data either. Accepted for the first release (risk F).
+CodeQL's limits are accepted risk F. Bandit flags risky calls whatever their input, but doesn't follow data either.
 
 Usual DAST tools attack a running web service, and this server isn't one: it talks to the app over stdio. Scanning Buxfer isn't ours to do. The equivalent here is hostile input from a fake Buxfer: ADR 0002's checks 2 to 6 (`tests/test_marking.py`), and random input to the text helper and the parsers (`tests/test_fuzz.py`).

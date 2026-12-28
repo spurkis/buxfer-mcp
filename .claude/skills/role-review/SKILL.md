@@ -15,7 +15,7 @@ Find what the author missed. Use a fresh thread that had no part in the design o
 2. Read the changed code along with its callers, looking for:
    - **Correctness:** edge cases, error paths, and anything the design asked for that is missing or extra.
    - **Write safety:** the policy check comes before every write, it fails closed, reads back, and can't save twice.
-   - **Security:** secrets or financial data in logs, errors or answers; Buxfer text reaching the model unmarked; file paths; new dependencies.
+   - **Security:** secrets or financial data in logs, errors or answers; Buxfer text reaching the model unmarked; file paths and request addresses; new dependencies.
    - **Fit:** the module boundaries in `CLAUDE.md`, needless complexity, docs that are now wrong.
    - **Privacy:** anything real in the diff or the commit messages.
 3. Try to disprove each finding before you report it. Run the code or a quick test when you can.
