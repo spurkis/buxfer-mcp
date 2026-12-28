@@ -16,6 +16,9 @@ buxfer-mcp = "buxfer_mcp.server:main"
 version = { attr = "buxfer_mcp.version.__version__" }
 dependencies = { file = ["requirements.in"] }
 
+[tool.setuptools.package-data]
+buxfer_mcp = ["fonts/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

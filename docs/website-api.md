@@ -242,6 +242,9 @@ Seen live 2026-12-25, on test accounts.
   - The table is in `div.UIMembershipPaymentList`. Dates look like `5 Jan 2026`, and a period like `5 Jan 2026 - 5 Jan 2027`. The currency is a short word in front of the number.
   - A refund has the type `Refund`, no minus sign, and no plan, period or invoice.
 - `GET /membership/invoice?id=<id>` returns a small printable HTML page (about 4.5 KB), not a PDF, with or without `__mode=async`. `div.invoiceInfoContainer` holds the number, dates and amount due; the page also has the person's name, email address and place.
+  - Its look is in one stylesheet, linked with a full address on Buxfer's CloudFront host. The path holds a version number that changes, so read the address from the page. Much of it hangs on the classes of `body`.
+  - The logo is a background image in the stylesheet (`.logoContainer`), with an `@2x` one for sharp screens, at an address relative to the stylesheet. The page has no `<img>`.
+  - The font is Lato, or Arial without it. No stylesheet has it, so a script probably loads it (not checked).
 - The page's other links change the account and are out of scope: `/membership/payment` (change plan), `/membership/cancel/confirm`, `/membership/payment/update`, gifts and `/invoice/settings`.
 
 ## Gotcha: Buxfer does not join transfers

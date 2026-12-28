@@ -1,16 +1,19 @@
 """Membership tools: the plan and payments, and an invoice saved as a file. All names and numbers are made up."""
 import asyncio
+import base64
 import json
 import os
 import socket
 import subprocess
 import sys
+import time
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
-from buxfer_mcp import credentials, files, listing, login, pages, print_pdf, safe_html
+from buxfer_mcp import credentials, files, listing, login, pacing, pages, print_pdf, safe_html
+from buxfer_mcp.pages import assets
 from buxfer_mcp.tools import membership
 
 from support import answering, call, signed_in
@@ -167,7 +170,7 @@ def test_a_saved_page_runs_and_loads_nothing_and_has_no_token(tmp_path):
     html = INVOICE.replace("</body>", bad + "</body>")
     download(lambda r: httpx.Response(200, html=html), save_to=str(tmp_path / "a.html"))
     saved = (tmp_path / "a.html").read_text("utf-8")
-    assert "planted" not in saved and "<form" not in saved and "<a" not in saved and "refresh" not in saved
+    assert "planted" not in saved and "<form" not in saved and "href" not in saved and "refresh" not in saved
     assert '<meta charset="utf-8">' in saved and "default-src 'none'" in saved
     assert "<p>Zo\u00eb &lt;b&gt;</p>" in saved and '<div class="a">x</div>' in saved and ".a{color:red}" in saved and "Site" in saved
 
@@ -214,6 +217,144 @@ def test_it_is_logged_without_the_path(tmp_path, monkeypatch):
     line = json.loads(text.splitlines()[0])
     assert (line["tool"], line["ids"], line["format"], line["result"]) == ("download_membership_invoice", ["901"], "pdf", "ok")
     assert "Private name" not in text
+
+
+# === the invoice's look ===
+
+CDN = "https://dm19v66mgwhwp.cloudfront.net"
+PNG = b"\x89PNG\r\n\x1a\nsample"
+CSS = (""".pageBody .logo { background-image: url(/media/logo.png) } .pageBody { font-family: "Lato", Arial } /* url(/media/comment.png) */
+@media only screen and (min-resolution: 1.3dppx) { .pageBody .logo { background-image: url("/media/logo@2x.png"); } }
+.elsewhere { background: url(/media/elsewhere.png) } input[type=text] { background: url('/media/input.png') }""")
+STYLED = ('<html><head><link rel="stylesheet" href="' + CDN + '/css-1/invoice.css"><link rel="icon" href="/media/icon.png"></head>'
+          '<body class="pageBody" onload="x"><div class="invoiceInfoContainer">INVOICE</div><div class="logo"></div></body></html>')
+
+
+def styled(css=CSS, image=lambda r: httpx.Response(200, content=PNG), page=STYLED):
+    def answer(r):
+        if r.url.path == "/membership/invoice":
+            return httpx.Response(200, html=page)
+        return httpx.Response(200, text=css) if r.url.path.endswith(".css") else image(r)
+    return answer
+
+
+def test_the_styles_logo_and_font_are_built_in(tmp_path):
+    sent = []
+    text, is_error = download(styled(), sent, save_to=str(tmp_path / "a.html"))
+    saved = (tmp_path / "a.html").read_text("utf-8")
+    assert not is_error and "couldn't be loaded" not in text
+    assert [str(r.url) for r in sent[1:]] == [f"{CDN}/css-1/invoice.css", f"{CDN}/media/logo.png", f"{CDN}/media/logo@2x.png"]
+    assert saved.count(assets.data_uri("image/png", PNG)) == 2 and saved.count("data:font/woff2;base64,") == 4
+    assert '<body class="pageBody">' in saved and "/media/" not in saved and "https:" not in saved
+
+
+def test_the_session_goes_only_to_buxfers_page(tmp_path):
+    sent = []
+    download(styled(page=STYLED + '<img src="/media/a.png">'), sent, save_to=str(tmp_path))
+    assert "planted-cookie" in sent[0].headers["cookie"] and len(sent) == 5
+    assert not any("cookie" in r.headers or "referer" in r.headers or "901" in str(r.url) for r in sent[1:])
+
+
+@pytest.mark.parametrize("address", [
+    "http://dm19v66mgwhwp.cloudfront.net/a.css", "https://example.com/a.css", "https://localhost/a.css", "//127.0.0.1/a.css",
+    "https://dm19v66mgwhwp.cloudfront.net:8443/a.css", "https://x@dm19v66mgwhwp.cloudfront.net/a.css",
+    "https://dm19v66mgwhwp.cloudfront.net.example.com/a.css", "file:///a.css", "https://[/a.css"])
+def test_no_other_host_is_asked(address, tmp_path):
+    sent = []
+    text, is_error = download(styled(page=INVOICE + f'<link rel="stylesheet" href="{address}">'), sent, save_to=str(tmp_path))
+    assert not is_error and len(sent) == 1
+    assert "1 of the page's style or image files couldn't be loaded" in text and text.count("Not loaded:") == 1
+
+
+def refuse(_request):
+    raise httpx.ConnectError("planted")
+
+
+@pytest.mark.parametrize("image", [
+    lambda r: httpx.Response(404), lambda r: httpx.Response(302, headers={"location": "https://example.com/"}),
+    lambda r: httpx.Response(200, html="<p>Sorry</p>"), lambda r: httpx.Response(200, content=b""), refuse,
+    lambda r: httpx.Response(200, content=PNG + b"x" * assets.MAX_BYTES)])
+def test_a_missing_logo_is_a_warning_and_the_invoice_is_saved(image, tmp_path):
+    text, is_error = download(styled(image=image), save_to=str(tmp_path / "a.html"))
+    saved = (tmp_path / "a.html").read_text("utf-8")
+    assert not is_error and "2 of the page's style or image files couldn't be loaded" in text
+    assert f'Not loaded: "{CDN[8:]}/media/logo.png"' in text and "planted" not in text
+    assert "INVOICE" in saved and "background-image: none" in saved
+
+
+@pytest.mark.parametrize("css, kept", [("<p>Sorry</p>", False), ("", False), ("@import 'more.css'; .logo { color: red }", True)])
+def test_a_stylesheet_that_is_not_whole_is_a_warning(css, kept, tmp_path):
+    text, is_error = download(styled(css), save_to=str(tmp_path / "a.html"))
+    assert not is_error and "1 of the page's style or image files couldn't be loaded" in text
+    assert ("color: red" in (tmp_path / "a.html").read_text("utf-8")) == kept
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_busy_file_host_is_asked_once_and_does_not_pause_buxfer(status, tmp_path):
+    sent = []
+    busy = styled(image=lambda r: httpx.Response(status, headers={"retry-after": "600"}))
+    text, is_error = download(busy, sent, save_to=str(tmp_path))
+    assert not is_error and "couldn't be loaded" in text and len(sent) == 4
+    assert pacing.gate._pause_until < 0 and not download(busy, save_to=str(tmp_path))[1]
+
+
+def test_a_hanging_file_host_is_given_up_on(tmp_path):
+    sent = []
+    async def hang(_request):
+        await asyncio.sleep(60)
+    page = STYLED + "".join(f'<img src="{CDN}/{i}.png">' for i in range(5))
+    start = time.monotonic()
+    with patch.object(assets, "TOTAL_TIMEOUT", 0.5):
+        text, is_error = download(styled(image=hang, page=page), sent, save_to=str(tmp_path))
+    assert time.monotonic() - start < 10 and len(sent) <= 4
+    assert not is_error and "7 of the page's style or image files" in text
+
+
+@pytest.mark.parametrize("address", ["https://u:planted@example.com/t.gif?email=planted#planted", "data:planted", "planted:x"])
+def test_only_a_missing_files_host_and_path_are_shown(address, tmp_path):
+    text, _ = download(styled(page=INVOICE + f'<img src="{address}">'), save_to=str(tmp_path))
+    assert "1 of the page's" in text and "Not loaded:" in text
+    assert text.count("planted") == (1 if address == "planted:x" else 0)  # a scheme is only a word
+
+
+@pytest.mark.parametrize("page, css", [
+    (STYLED + "<style>.logo { background: url(/media/x.png) }</style>", ""),
+    (STYLED + """<p style="background: url('/media/x.png')">a</p>""", ""),
+    (STYLED, '.logo { background: image-set("/media/x.png" type("image/png") 1x) }'),
+    (STYLED, 'DIV.logo { background: url("/media/x.png") }'), (STYLED, 'div { background: url("/media/x.png?a=(1) b") }')])
+def test_an_image_in_an_unusual_place_is_a_warning_too(page, css, tmp_path):
+    missing = lambda r: httpx.Response(404 if r.url.path == "/media/x.png" else 200, content=PNG)
+    text, is_error = download(styled(CSS + css, missing, page), save_to=str(tmp_path))
+    assert not is_error and "1 of the page's" in text and text.count("Not loaded:") == 1 and "/media/x.png" in text
+
+
+def test_styles_that_the_page_does_not_use_are_no_warning(tmp_path):
+    page = STYLED + '<style>.elsewhere { background: url(/media/x.png) }</style><p style="background: url(data:image/png,x)">a</p>'
+    text, _ = download(styled(CSS + "@media (width <= 600px) { p { color: red } }", page=page), save_to=str(tmp_path))
+    assert "couldn't be loaded" not in text
+
+
+def test_an_image_that_did_not_load_leaves_its_words():
+    assert "<body>a &lt;b&gt;</body>" in safe_html.safe_page('<img src="/x.png" alt="a &lt;b&gt;">', "T")
+
+
+def test_only_so_many_files_are_fetched(tmp_path):
+    sent = []
+    page = STYLED + "".join(f'<img src="/media/{i}.png">' for i in range(20))
+    text, _ = download(styled(page=page), sent, save_to=str(tmp_path))
+    assert len(sent) == 1 + assets.MAX_FILES and text.count("Not loaded:") == membership.MAX_MISSING
+
+
+def test_the_printed_invoice_has_its_font_and_logo(tmp_path):
+    """With a real browser, where there is one."""
+    pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    css = CSS.replace(".logo {", ".logo { width: 48px; height: 48px;")
+    text, is_error = call("download_membership_invoice", {"invoice_id": "901", "save_to": str(tmp_path)},
+                          site(styled(css, lambda r: httpx.Response(200, content=pixel))))
+    if "no browser" in text:
+        pytest.skip("no browser here")
+    pdf = (tmp_path / "buxfer-invoice-901.pdf").read_bytes()
+    assert not is_error and b"+Lato-Regular" in pdf and b"/Subtype /Image" in pdf
 
 
 # === printing ===

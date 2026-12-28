@@ -332,7 +332,7 @@ Give a period; without an account, it takes every account. The file goes in your
 - "When does my Buxfer membership renew?"
 - "Save my latest Buxfer invoice in my Documents folder."
 
-An invoice goes in your Downloads folder unless you name another. It never replaces a file. The PDF is printed with the browser used for sign-in; without one, Buxfer's web page is saved instead.
+An invoice goes in your Downloads folder unless you name another. It never replaces a file. The PDF is printed with the browser used for sign-in; without one, Buxfer's web page is saved instead. It looks as it does on Buxfer's website; if its logo or styles can't be loaded, Claude says so.
 
 ### Viewing Transactions
 

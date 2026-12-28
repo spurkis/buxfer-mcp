@@ -14,7 +14,9 @@ from buxfer_mcp import login
 
 NO_BROWSER = 3
 FAILED = 4
-MARGIN = "15mm"
+MARGIN = "10mm"
+SCALE = 0.75  # leaves room for the 980 px that Buxfer's invoice takes on a screen
+PAPER = "<style>html, body { background: white !important; }</style>"  # not the grey around the page on a screen
 # A proxy that isn't there, for every address: `offline` and `route` don't stop <object>, <embed> and refreshes from
 # opening a connection
 NO_NETWORK = ("--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>")
@@ -27,11 +29,12 @@ def print_page(p, html):
     except Exception:
         return None
     try:
-        context = browser.new_context(java_script_enabled=False, offline=True)
+        context = browser.new_context(java_script_enabled=False, offline=True, device_scale_factor=2)
         page = context.new_page()
         page.route("**/*", lambda route: route.abort())
-        page.set_content(html, wait_until="load", timeout=15000)
-        return page.pdf(format="Letter", print_background=True,
+        page.emulate_media(media="screen")  # Buxfer's styles are for the screen, sharp logo included
+        page.set_content(html + PAPER, wait_until="load", timeout=15000)
+        return page.pdf(format="Letter", print_background=True, scale=SCALE,
                         margin={side: MARGIN for side in ("top", "right", "bottom", "left")})
     finally:
         browser.close()

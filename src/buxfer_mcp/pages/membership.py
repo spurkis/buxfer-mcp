@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 from .. import apix, pacing
 from ..version import USER_AGENT
 
+INVOICE_URL = f"{apix.SITE}/membership/invoice"
 INVOICE_MAX = 2 * 1024 * 1024
 INVOICE_RE = re.compile(r'class="[^"]*\binvoiceInfoContainer\b')  # an error or sign-in page doesn't have it
 PAYMENT_COLUMNS = ("date", "type", "amount", "plan", "period", "method")
@@ -14,10 +15,9 @@ PAYMENT_COLUMNS = ("date", "type", "amount", "plan", "period", "method")
 async def fetch_invoice(invoice_id):
     """One invoice, as the web page (text) that Buxfer serves. Raises BuxferError for anything else."""
     cookie = apix.session_cookie()
-    path = "/membership/invoice"
     headers = {"cookie": cookie, "user-agent": USER_AGENT, "accept": "text/html"}
-    async with apix.connect(f"calling Buxfer {path}") as client:
-        r = await pacing.read(lambda: client.get(f"{apix.SITE}{path}", params={"id": invoice_id}, headers=headers))
+    async with apix.connect("calling Buxfer /membership/invoice") as client:
+        r = await pacing.read(lambda: client.get(INVOICE_URL, params={"id": invoice_id}, headers=headers))
     apix.check_signed_in(r)
     if "json" in r.headers.get("content-type", ""):
         try:
