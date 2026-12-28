@@ -53,7 +53,7 @@ The last line installs the browser used for sign-in. It is recommended even if y
 
 **On Windows,** the commands in this guide start with `.venv\Scripts\` instead of `.venv/bin/`. Steps 2 and 4 say what else is different.
 
-**Intel Macs** aren't supported out of the box: installing `requirements.txt` there needs a compiler. [requirements.in](requirements.in) says how to install with an older version of one package instead, and what that costs.
+**Intel Macs** aren't supported out of the box: installing `requirements.txt` there needs a compiler. [requirements.in](requirements.in) says how to install with an older version of one package, and without the locked versions of the rest.
 
 ### 2. Configure Claude Desktop
 
@@ -215,7 +215,7 @@ git pull
 .venv/bin/pip install -r requirements.txt
 ```
 
-Then restart Claude Desktop.
+On an Intel Mac, use the install command in [requirements.in](requirements.in) instead of the second line. Then restart Claude Desktop.
 
 **Renamed tools (December 2026).** The tools now have snake_case verb-noun names. If a skill, prompt or `allowed-tools` list names the old ones, update it:
 

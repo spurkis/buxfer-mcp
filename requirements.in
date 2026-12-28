@@ -9,4 +9,5 @@ playwright==1.66.0
 # Intel Macs aren't supported out of the box: cryptography, which mcp brings in, has no ready-made build for them from
 # version 49 on. To use 48, install from this file instead of requirements.txt:
 #   .venv/bin/pip install -r requirements.in "cryptography<49"
-# Version 48 has published security holes that won't be fixed: see "Dependencies" in docs/design.md.
+# Version 48 has published security holes that won't be fixed, and this install doesn't check hashes or use the locked
+# versions of the packages underneath: see "Dependencies" in docs/design.md.
