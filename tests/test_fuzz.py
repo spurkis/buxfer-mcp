@@ -217,11 +217,12 @@ class Kept(HTMLParser):
     """The tags and attributes in a page."""
     def __init__(self):
         super().__init__()
-        self.tags, self.attributes = set(), set()
+        self.tags, self.attributes, self.sources = set(), set(), set()
 
     def handle_starttag(self, tag, attrs):
         self.tags.add(tag)
         self.attributes |= {k for k, _ in attrs}
+        self.sources |= {v for k, v in attrs if k == "src"}
 
 
 @fuzz
@@ -229,7 +230,8 @@ class Kept(HTMLParser):
 def test_a_saved_page_has_nothing_that_runs_or_loads(page, title, css):
     try:
         wanted = safe_html.wanted(page)
-        saved = safe_html.safe_page(page, title, {a: css for a in wanted.stylesheets + wanted.images})
+        saved = safe_html.safe_page(page, title, {**{a: css for a in wanted.stylesheets},
+                                                  **{a: "data:" + css for a in wanted.images}})
     except formatting.Problem:
         return
     kept = Kept()
@@ -237,6 +239,7 @@ def test_a_saved_page_has_nothing_that_runs_or_loads(page, title, css):
     kept.close()
     assert kept.tags <= safe_html.TAGS | {"img", "html", "head", "meta", "title", "style", "body"}
     assert kept.attributes <= safe_html.ATTRIBUTES | {"charset", "http-equiv", "content", "media", "src", "alt", "height"}
+    assert all(s.startswith("data:") for s in kept.sources)
     head = f'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{safe_html.POLICY}">'
     assert saved.startswith(head)
 

@@ -24,6 +24,7 @@ class Wanted:
     """What a page loads from elsewhere, by its address in the page, and the names a stylesheet can call its parts."""
     stylesheets: list = field(default_factory=list)
     images: list = field(default_factory=list)
+    inline: list = field(default_factory=list)  # the CSS in the page itself
     names: set = field(default_factory=lambda: {"html", "body"})
 
 
@@ -56,6 +57,8 @@ class _Cleaner(HTMLParser):
     def _name(self, tag, attrs):
         a = dict(attrs)
         self.wanted.names |= {tag, f"#{a.get('id')}", *(f".{c}" for c in (a.get("class") or "").split())}
+        if a.get("style"):
+            self.wanted.inline.append(a["style"])
 
     def _stylesheet(self, a):
         rel, address = (a.get("rel") or "").lower().split(), a.get("href")
@@ -77,6 +80,8 @@ class _Cleaner(HTMLParser):
         if source:
             size = "".join(f' {k}="{escape(a[k])}"' for k in ("alt", "height") if a.get(k))
             self.body.append(f'<img{kept}{size} src="{escape(source)}">')
+        else:
+            self.body.append(escape(a.get("alt") or ""))
 
     def handle_startendtag(self, tag, attrs):
         if tag not in ("svg", "math"):  # a browser takes any other tag here as open, whatever its slash says
@@ -95,6 +100,7 @@ class _Cleaner(HTMLParser):
         if self._dropping:
             return
         if self._style:
+            self.wanted.inline.append(data)
             self.styles.append(data.replace("<", ""))  # nothing in it can end the style element
         else:
             self.body.append(escape(data))

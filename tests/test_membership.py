@@ -6,12 +6,13 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
-from buxfer_mcp import credentials, files, listing, login, pages, print_pdf, safe_html
+from buxfer_mcp import credentials, files, listing, login, pacing, pages, print_pdf, safe_html
 from buxfer_mcp.pages import assets
 from buxfer_mcp.tools import membership
 
@@ -277,7 +278,7 @@ def test_a_missing_logo_is_a_warning_and_the_invoice_is_saved(image, tmp_path):
     text, is_error = download(styled(image=image), save_to=str(tmp_path / "a.html"))
     saved = (tmp_path / "a.html").read_text("utf-8")
     assert not is_error and "2 of the page's style or image files couldn't be loaded" in text
-    assert f'Not loaded: "{CDN}/media/logo.png"' in text and "planted" not in text
+    assert f'Not loaded: "{CDN[8:]}/media/logo.png"' in text and "planted" not in text
     assert "INVOICE" in saved and "background-image: none" in saved
 
 
@@ -288,10 +289,53 @@ def test_a_stylesheet_that_is_not_whole_is_a_warning(css, kept, tmp_path):
     assert ("color: red" in (tmp_path / "a.html").read_text("utf-8")) == kept
 
 
-def test_a_busy_host_does_not_lose_the_invoice(tmp_path):
-    with patch.object(pages.assets.pacing, "MAX_WAIT", 0):
-        text, is_error = download(styled(image=lambda r: httpx.Response(503)), save_to=str(tmp_path))
-    assert not is_error and "couldn't be loaded" in text and len(list(tmp_path.iterdir())) == 1
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_busy_file_host_is_asked_once_and_does_not_pause_buxfer(status, tmp_path):
+    sent = []
+    busy = styled(image=lambda r: httpx.Response(status, headers={"retry-after": "600"}))
+    text, is_error = download(busy, sent, save_to=str(tmp_path))
+    assert not is_error and "couldn't be loaded" in text and len(sent) == 4
+    assert pacing.gate._pause_until < 0 and not download(busy, save_to=str(tmp_path))[1]
+
+
+def test_a_hanging_file_host_is_given_up_on(tmp_path):
+    sent = []
+    async def hang(_request):
+        await asyncio.sleep(60)
+    page = STYLED + "".join(f'<img src="{CDN}/{i}.png">' for i in range(5))
+    start = time.monotonic()
+    with patch.object(assets, "TOTAL_TIMEOUT", 0.5):
+        text, is_error = download(styled(image=hang, page=page), sent, save_to=str(tmp_path))
+    assert time.monotonic() - start < 10 and len(sent) <= 4
+    assert not is_error and "7 of the page's style or image files" in text
+
+
+@pytest.mark.parametrize("address", ["https://u:planted@example.com/t.gif?email=planted#planted", "data:planted", "planted:x"])
+def test_only_a_missing_files_host_and_path_are_shown(address, tmp_path):
+    text, _ = download(styled(page=INVOICE + f'<img src="{address}">'), save_to=str(tmp_path))
+    assert "1 of the page's" in text and "Not loaded:" in text
+    assert text.count("planted") == (1 if address == "planted:x" else 0)  # a scheme is only a word
+
+
+@pytest.mark.parametrize("page, css", [
+    (STYLED + "<style>.logo { background: url(/media/x.png) }</style>", ""),
+    (STYLED + """<p style="background: url('/media/x.png')">a</p>""", ""),
+    (STYLED, '.logo { background: image-set("/media/x.png" type("image/png") 1x) }'),
+    (STYLED, 'DIV.logo { background: url("/media/x.png") }'), (STYLED, 'div { background: url("/media/x.png?a=(1) b") }')])
+def test_an_image_in_an_unusual_place_is_a_warning_too(page, css, tmp_path):
+    missing = lambda r: httpx.Response(404 if r.url.path == "/media/x.png" else 200, content=PNG)
+    text, is_error = download(styled(CSS + css, missing, page), save_to=str(tmp_path))
+    assert not is_error and "1 of the page's" in text and text.count("Not loaded:") == 1 and "/media/x.png" in text
+
+
+def test_styles_that_the_page_does_not_use_are_no_warning(tmp_path):
+    page = STYLED + '<style>.elsewhere { background: url(/media/x.png) }</style><p style="background: url(data:image/png,x)">a</p>'
+    text, _ = download(styled(CSS + "@media (width <= 600px) { p { color: red } }", page=page), save_to=str(tmp_path))
+    assert "couldn't be loaded" not in text
+
+
+def test_an_image_that_did_not_load_leaves_its_words():
+    assert "<body>a &lt;b&gt;</body>" in safe_html.safe_page('<img src="/x.png" alt="a &lt;b&gt;">', "T")
 
 
 def test_only_so_many_files_are_fetched(tmp_path):

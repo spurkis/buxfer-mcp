@@ -139,16 +139,16 @@ class Gate:
         if gap > 0:
             await sleep(gap)
 
-    async def send(self, request, write, limit):
+    async def send(self, request, write, limit, elsewhere=False):
         """Send one request when its turn comes, and return the response. request: a coroutine function."""
         try:
-            return await self._send(request, write, limit)
+            return await self._send(request, write, limit, elsewhere)
         except BusyError as e:
             if write and not e.sent:
                 audit.held_back()
             raise
 
-    async def _send(self, request, write, limit):
+    async def _send(self, request, write, limit, elsewhere):
         call = _call.get() or Call()
         tries = 0
         while True:
@@ -164,6 +164,8 @@ class Gate:
                     raise httpx.ReadTimeout(f"No full answer in {limit} s") from None
                 finally:
                     self._next = clock() + request_delay(write)
+                if elsewhere:
+                    return response
                 if response.status_code not in BUSY_STATUSES:
                     self._busy = 0
                     return response
@@ -182,6 +184,12 @@ gate = Gate()
 
 async def read(request, limit=None):
     return await gate.send(request, write=False, limit=limit or REQUEST_LIMIT)
+
+
+async def read_elsewhere(request, limit=None):
+    """A read from a host that isn't Buxfer's own. It takes its turn, but a busy answer says nothing about Buxfer: it
+    comes back as it is, without a pause for other requests."""
+    return await gate.send(request, write=False, limit=limit or REQUEST_LIMIT, elsewhere=True)
 
 
 async def write(request, limit=None):
