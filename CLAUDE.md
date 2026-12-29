@@ -28,6 +28,7 @@ A tool's arguments are in its own description and schema. Update the docs a chan
 - Every request goes through `pacing.read` or `pacing.write` (any POST). Never add a delay in a tool, and never send a write again.
 - Never open `/sync?accountId=`, which may start a sync, and never start a sync in a test without the maintainer's yes for that run.
 - Live tests write only to test accounts and test tags ([docs/testing.md](docs/testing.md#live-tests)).
+- Never call a tool of any Buxfer server but `buxfer-test`, not even to read: another one may be the person's everyday server, open to real data. If `buxfer-test` isn't there, say so and stop. A hook refuses the others, but [it doesn't run in cloud threads](docs/testing.md#the-test-only-server), so there this rule is all there is.
 
 **Writes**
 - Run every write tool's work through `writes.save(work, doing)`. It holds the lock that makes saves run one at a time, and isn't re-entrant. Check arguments that need no request before it.

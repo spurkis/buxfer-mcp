@@ -72,6 +72,22 @@ Buxfer doesn't document its website API, so every route in [website-api.md](webs
 - **Nothing live in git:** no real ids, names, URLs or account details in code, tests, docs or commit messages. Unit tests use made-up ids.
 - **Test transactions stay** in the test accounts as read fixtures until the maintainer has them removed. End-to-end tests delete the ones they made, and only those.
 
+### The test-only server
+
+An agent working in this repo may have the maintainer's everyday Buxfer server at hand, with real accounts open to writes. So in this repo only one server may be used: `buxfer-test`, from [`.mcp.json`](https://github.com/spurkis/buxfer-mcp/blob/main/.mcp.json), whose limits allow writes to the test accounts and tags alone.
+
+- **The check:** a Claude Code hook (`.claude/hooks/buxfer_test_only.py`, set in `.claude/settings.json`) runs before every tool call to a server with "buxfer" in its name. It refuses any other server, and `buxfer-test` too when one of its limits is missing or allows more than test data. If the script itself fails, the call is refused.
+- **Commands and scripts:** `.claude/settings.json` also gives the account, tag and repeat limits to every command Claude Code runs here, with writes still off. A script that calls the tools' own code sets only `BUXFER_WRITES`.
+- **To set it up,** make `.venv` in the clone (the README says how), run `claude` there once, trust the folder and approve `buxfer-test`. Until the folder is trusted, Claude Code ignores the hook.
+- **For a run with narrower limits,** change the `env` block in `.mcp.json`, restart, and don't commit it. The hook accepts anything narrower.
+
+What it doesn't cover:
+
+- **Cloud threads of a Claude project.** They load `CLAUDE.md` but no hooks, and may reach the everyday server through the desktop app. There, only the rule in `CLAUDE.md` holds.
+- **Other folders and apps.** The hook runs only in Claude Code sessions started in the clone, so not in the end-to-end runs below, which bring their own limits.
+- **A server without "buxfer" in its name,** and a script that sends its own requests with the saved session or changes the limits it was given.
+- **Reads.** The test server can still list every real account.
+
 ### Limit the damage in the config
 
 Don't rely on the agent to keep to these rules. Set limits in the server's `env` block too, where the agent can't change them through the server (the README, "Allow writes", explains each one):
