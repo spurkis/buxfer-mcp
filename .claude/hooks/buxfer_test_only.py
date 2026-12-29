@@ -11,7 +11,7 @@ import json
 import pathlib
 import sys
 
-SERVER = "buxfer-test"
+SERVER = "buxfer-mcp-test"
 SCRIPT = pathlib.Path(__file__).resolve()
 CONFIG = SCRIPT.parents[2] / ".mcp.json"
 SETTINGS = SCRIPT.parents[1] / "settings.json"

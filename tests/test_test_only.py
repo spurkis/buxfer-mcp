@@ -12,10 +12,10 @@ from buxfer_mcp import write_policy
 
 ROOT = pathlib.Path(__file__).parents[1]
 SETTINGS = json.loads((ROOT / ".claude/settings.json").read_text("utf-8"))
-SERVER = json.loads((ROOT / ".mcp.json").read_text("utf-8"))["mcpServers"]["buxfer-test"]
+SERVER = json.loads((ROOT / ".mcp.json").read_text("utf-8"))["mcpServers"]["buxfer-mcp-test"]
 LIMITS = [*write_policy.LIMITS, "BUXFER_WRITES", "BUXFER_ALLOW_RECONCILE"]
 HOOK = ".claude/hooks/buxfer_test_only.py"
-PROJECT = {"mcp_server": {"name": "buxfer-test", "source": "project"}}
+PROJECT = {"mcp_server": {"name": "buxfer-mcp-test", "source": "project"}}
 
 
 def run_hook(tool, root=ROOT, server=PROJECT):
@@ -29,31 +29,31 @@ def with_env(tmp_path):
     def run(env):
         (tmp_path / ".claude/hooks").mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / HOOK, tmp_path / HOOK)
-        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"buxfer-test": {"env": env}}}), "utf-8")
-        return run_hook("mcp__buxfer-test__save_transaction", tmp_path)
+        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"buxfer-mcp-test": {"env": env}}}), "utf-8")
+        return run_hook("mcp__buxfer-mcp-test__save_transaction", tmp_path)
     return run
 
 
 def test_the_test_server_may_be_used():
-    assert run_hook("mcp__buxfer-test__save_transaction").returncode == 0
+    assert run_hook("mcp__buxfer-mcp-test__save_transaction").returncode == 0
 
 
 @pytest.mark.parametrize("tool", ["mcp__buxfer__list_accounts", "mcp__buxfer-mcp__save_transaction", "mcp__Buxfer__sign_in",
                                   "mcp__remote-devices__buxfer-mcp__delete_transactions",
-                                  "mcp__remote-devices__buxfer-test__list_accounts"])
+                                  "mcp__remote-devices__buxfer-mcp-test__list_accounts"])
 def test_any_other_buxfer_server_is_refused(tool):
     [entry] = SETTINGS["hooks"]["PreToolUse"]
     assert re.search(entry["matcher"], tool)  # so Claude Code runs the hook for it
     assert entry["hooks"][0]["onFailure"] == "block"
     done = run_hook(tool)
-    assert done.returncode == 2 and "only the `buxfer-test` server" in done.stderr
+    assert done.returncode == 2 and "only the `buxfer-mcp-test` server" in done.stderr
 
 
-@pytest.mark.parametrize("server", [{}, {"mcp_server": None}, {"mcp_server": {"name": "buxfer-test"}},
-                                    {"mcp_server": {"name": "buxfer-test", "source": "local"}},
-                                    {"mcp_server": {"name": "buxfer-test", "source": "dynamic"}}])
+@pytest.mark.parametrize("server", [{}, {"mcp_server": None}, {"mcp_server": {"name": "buxfer-mcp-test"}},
+                                    {"mcp_server": {"name": "buxfer-mcp-test", "source": "local"}},
+                                    {"mcp_server": {"name": "buxfer-mcp-test", "source": "dynamic"}}])
 def test_a_server_of_that_name_from_elsewhere_is_refused(server):
-    done = run_hook("mcp__buxfer-test__save_transaction", server=server)
+    done = run_hook("mcp__buxfer-mcp-test__save_transaction", server=server)
     assert done.returncode == 2 and "from .mcp.json" in done.stderr
 
 

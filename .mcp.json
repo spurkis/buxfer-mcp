@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "buxfer-test": {
+    "buxfer-mcp-test": {
       "command": "${CLAUDE_PROJECT_DIR:-.}/.venv/bin/python",
       "args": ["${CLAUDE_PROJECT_DIR:-.}/buxfer_server.py"],
       "env": {
