@@ -13,12 +13,14 @@ from buxfer_mcp import write_policy
 ROOT = pathlib.Path(__file__).parents[1]
 SETTINGS = json.loads((ROOT / ".claude/settings.json").read_text("utf-8"))
 SERVER = json.loads((ROOT / ".mcp.json").read_text("utf-8"))["mcpServers"]["buxfer-test"]
-LIMITS = [*write_policy.LIMITS, "BUXFER_WRITES"]
+LIMITS = [*write_policy.LIMITS, "BUXFER_WRITES", "BUXFER_ALLOW_RECONCILE"]
+HOOK = ".claude/hooks/buxfer_test_only.py"
+PROJECT = {"mcp_server": {"name": "buxfer-test", "source": "project"}}
 
 
-def run_hook(tool, root=ROOT):
-    return subprocess.run([sys.executable, root / ".claude/hooks/buxfer_test_only.py"], text=True, capture_output=True,
-                          input=json.dumps({"tool_name": tool, "tool_input": {}}))
+def run_hook(tool, root=ROOT, server=PROJECT):
+    return subprocess.run([sys.executable, root / HOOK], text=True, capture_output=True,
+                          input=json.dumps({"tool_name": tool, "tool_input": {}} | server))
 
 
 @pytest.fixture
@@ -26,7 +28,7 @@ def with_env(tmp_path):
     """Runs the hook in a copy of the repo whose test server has other settings."""
     def run(env):
         (tmp_path / ".claude/hooks").mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / ".claude/hooks/buxfer_test_only.py", tmp_path / ".claude/hooks")
+        shutil.copy(ROOT / HOOK, tmp_path / HOOK)
         (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"buxfer-test": {"env": env}}}), "utf-8")
         return run_hook("mcp__buxfer-test__save_transaction", tmp_path)
     return run
@@ -47,6 +49,32 @@ def test_any_other_buxfer_server_is_refused(tool):
     assert done.returncode == 2 and "only the `buxfer-test` server" in done.stderr
 
 
+@pytest.mark.parametrize("server", [{}, {"mcp_server": None}, {"mcp_server": {"name": "buxfer-test"}},
+                                    {"mcp_server": {"name": "buxfer-test", "source": "local"}},
+                                    {"mcp_server": {"name": "buxfer-test", "source": "dynamic"}}])
+def test_a_server_of_that_name_from_elsewhere_is_refused(server):
+    done = run_hook("mcp__buxfer-test__save_transaction", server=server)
+    assert done.returncode == 2 and "from .mcp.json" in done.stderr
+
+
+def test_installing_adds_the_hook_and_limits_and_keeps_other_settings(tmp_path):
+    (tmp_path / ".claude/hooks").mkdir(parents=True)
+    for file in (HOOK, ".claude/settings.json"):
+        shutil.copy(ROOT / file, tmp_path / file)
+    path = tmp_path / ".claude/settings.local.json"
+    other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}
+    path.write_text(json.dumps({"permissions": {"allow": ["Read"]}, "env": {"MINE": "1", "BUXFER_WRITE_ACCOUNTS": "all"},
+                                "hooks": {"PreToolUse": [other], "Stop": []}}), "utf-8")
+    for _ in range(2):  # a second time changes nothing
+        subprocess.run([sys.executable, tmp_path / HOOK, "--install"], check=True, capture_output=True)
+        local = json.loads(path.read_text("utf-8"))
+        assert local["permissions"] == {"allow": ["Read"]} and local["env"] == {"MINE": "1"} | SETTINGS["env"]
+        [first, ours] = local["hooks"]["PreToolUse"]
+        assert first == other and local["hooks"]["Stop"] == []
+        assert ours["matcher"] == SETTINGS["hooks"]["PreToolUse"][0]["matcher"]
+        assert ours["hooks"][0]["args"] == [str((tmp_path / HOOK).resolve())] and ours["hooks"][0]["onFailure"] == "block"
+
+
 @pytest.mark.parametrize("name", LIMITS)
 def test_a_limit_that_is_left_out_or_empty_is_refused(with_env, name):
     for env in ({k: v for k, v in SERVER["env"].items() if k != name}, SERVER["env"] | {name: " , "}):
@@ -58,7 +86,7 @@ def test_a_limit_that_is_left_out_or_empty_is_refused(with_env, name):
     ("BUXFER_WRITES", "on"), ("BUXFER_WRITES", "transactions, sync"),
     ("BUXFER_WRITE_ACCOUNTS", "all"), ("BUXFER_WRITE_ACCOUNTS", "Test *"), ("BUXFER_WRITE_ACCOUNTS", "Test Account A, Savings"),
     ("BUXFER_WRITE_TAGS", "*"), ("BUXFER_WRITE_TAGS", "Test*"), ("BUXFER_WRITE_TAGS", "Test, Food"),
-    ("BUXFER_WRITE_REPEATS", "*"), ("BUXFER_WRITE_REPEATS", "Test *, Rent")])
+    ("BUXFER_ALLOW_RECONCILE", "yes"), ("BUXFER_WRITE_REPEATS", "*"), ("BUXFER_WRITE_REPEATS", "Test *, Rent")])
 def test_a_limit_that_allows_more_than_test_data_is_refused(with_env, name, value):
     done = with_env(SERVER["env"] | {name: value})
     assert done.returncode == 2 and name in done.stderr
@@ -67,6 +95,7 @@ def test_a_limit_that_allows_more_than_test_data_is_refused(with_env, name, valu
 def test_a_narrower_limit_is_fine(with_env):
     assert with_env(SERVER["env"] | {"BUXFER_WRITES": "transactions", "BUXFER_WRITE_ACCOUNTS": "Test Account A",
                                      "BUXFER_WRITE_TAGS": "Test / Run *"}).returncode == 0
+    assert with_env(SERVER["env"] | {"BUXFER_WRITES": "off"}).returncode == 0
 
 
 def test_scripts_start_with_the_same_limits_and_writes_off(monkeypatch):
