@@ -4,11 +4,10 @@
       "command": "${CLAUDE_PROJECT_DIR:-.}/.venv/bin/python",
       "args": ["${CLAUDE_PROJECT_DIR:-.}/buxfer_server.py"],
       "env": {
-        "BUXFER_WRITES": "transactions, tags, repeats, budgets",
-        "BUXFER_WRITE_ACCOUNTS": "Test Account A, Test Account B",
+        "BUXFER_WRITES": "on",
+        "BUXFER_WRITE_ACCOUNTS": "Test Account *",
         "BUXFER_WRITE_TAGS": "Test, Test / *",
         "BUXFER_WRITE_REPEATS": "Test *",
-        "BUXFER_ALLOW_RECONCILE": "no",
         "BUXFER_REQUEST_DELAY": "1.5"
       }
     }

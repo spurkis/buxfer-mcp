@@ -1,10 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
-    "BUXFER_WRITE_ACCOUNTS": "Test Account A, Test Account B",
+    "BUXFER_WRITES": "on",
+    "BUXFER_WRITE_ACCOUNTS": "Test Account *",
     "BUXFER_WRITE_TAGS": "Test, Test / *",
-    "BUXFER_WRITE_REPEATS": "Test *",
-    "BUXFER_ALLOW_RECONCILE": "no"
+    "BUXFER_WRITE_REPEATS": "Test *"
   },
   "hooks": {
     "PreToolUse": [

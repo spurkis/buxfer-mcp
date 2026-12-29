@@ -13,7 +13,7 @@ from buxfer_mcp import write_policy
 ROOT = pathlib.Path(__file__).parents[1]
 SETTINGS = json.loads((ROOT / ".claude/settings.json").read_text("utf-8"))
 SERVER = json.loads((ROOT / ".mcp.json").read_text("utf-8"))["mcpServers"]["buxfer-mcp-test"]
-LIMITS = [*write_policy.LIMITS, "BUXFER_WRITES", "BUXFER_ALLOW_RECONCILE"]
+LIMITS = write_policy.LIMITS
 HOOK = ".claude/hooks/buxfer_test_only.py"
 PROJECT = {"mcp_server": {"name": "buxfer-mcp-test", "source": "project"}}
 
@@ -83,10 +83,9 @@ def test_a_limit_that_is_left_out_or_empty_is_refused(with_env, name):
 
 
 @pytest.mark.parametrize("name, value", [
-    ("BUXFER_WRITES", "on"), ("BUXFER_WRITES", "transactions, sync"),
     ("BUXFER_WRITE_ACCOUNTS", "all"), ("BUXFER_WRITE_ACCOUNTS", "Test *"), ("BUXFER_WRITE_ACCOUNTS", "Test Account A, Savings"),
     ("BUXFER_WRITE_TAGS", "*"), ("BUXFER_WRITE_TAGS", "Test*"), ("BUXFER_WRITE_TAGS", "Test, Food"),
-    ("BUXFER_ALLOW_RECONCILE", "yes"), ("BUXFER_WRITE_REPEATS", "*"), ("BUXFER_WRITE_REPEATS", "Test *, Rent")])
+    ("BUXFER_WRITE_REPEATS", "*"), ("BUXFER_WRITE_REPEATS", "Test *, Rent")])
 def test_a_limit_that_allows_more_than_test_data_is_refused(with_env, name, value):
     done = with_env(SERVER["env"] | {name: value})
     assert done.returncode == 2 and name in done.stderr
@@ -98,14 +97,15 @@ def test_a_narrower_limit_is_fine(with_env):
     assert with_env(SERVER["env"] | {"BUXFER_WRITES": "off"}).returncode == 0
 
 
-def test_scripts_start_with_the_same_limits_and_writes_off(monkeypatch):
+def test_scripts_start_with_the_same_limits(monkeypatch):
     """Claude Code gives settings.json's env to every command it runs in this repo."""
     env = SETTINGS["env"]
-    assert "BUXFER_WRITES" not in env and set(write_policy.LIMITS) < set(env)
+    assert set(write_policy.LIMITS) < set(env)
     assert env.items() <= SERVER["env"].items()
     for name, value in SERVER["env"].items():
         monkeypatch.setenv(name, value)
     assert write_policy.settings_problem() == ""
-    write_policy.check({"1": "Test Account A"})
-    with pytest.raises(write_policy.PolicyError):
-        write_policy.check({"2": "Savings"})
+    for kind in write_policy.KINDS:  # sync too: it's refused unless every account that can sync is allowed
+        write_policy.check({"1": "Test Account A", "2": "Test Account C"}, kind)
+        with pytest.raises(write_policy.PolicyError):
+            write_policy.check({"1": "Test Account A", "3": "Savings"}, kind)

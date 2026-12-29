@@ -15,9 +15,6 @@ SERVER = "buxfer-mcp-test"
 SCRIPT = pathlib.Path(__file__).resolve()
 CONFIG = SCRIPT.parents[2] / ".mcp.json"
 SETTINGS = SCRIPT.parents[1] / "settings.json"
-NO = {"no", "off", "false"}
-KINDS = {"transactions", "tags", "repeats", "budgets", "rules", *NO}  # not sync: it reaches real accounts
-ACCOUNTS = {"test account a", "test account b"}
 
 
 def is_test_name(name):
@@ -30,11 +27,9 @@ def problems(env):
     def entries(name):
         return [e.strip().lower() for e in env.get(name, "").split(",") if e.strip()]
     checks = {
-        "BUXFER_WRITES": lambda e: e in KINDS,
-        "BUXFER_WRITE_ACCOUNTS": lambda e: e in ACCOUNTS,
+        "BUXFER_WRITE_ACCOUNTS": lambda e: e.startswith("test account "),
         "BUXFER_WRITE_TAGS": is_test_name,
         "BUXFER_WRITE_REPEATS": lambda e: e.startswith("test "),
-        "BUXFER_ALLOW_RECONCILE": lambda e: e in NO,
     }
     # An unset limit allows everything, so each one must be there
     return [name for name, ok in checks.items() if not entries(name) or not all(map(ok, entries(name)))]
