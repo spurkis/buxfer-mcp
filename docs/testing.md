@@ -72,9 +72,29 @@ Buxfer doesn't document its website API, so every route in [website-api.md](webs
 - **Nothing live in git:** no real ids, names, URLs or account details in code, tests, docs or commit messages. Unit tests use made-up ids.
 - **Test transactions stay** in the test accounts as read fixtures until the maintainer has them removed. End-to-end tests delete the ones they made, and only those.
 
+### The test-only server
+
+An agent working in this repo may have the maintainer's everyday Buxfer server at hand, with real accounts open to writes. So in this repo only one server may be used: `buxfer-mcp-test`, from [`.mcp.json`](https://github.com/spurkis/buxfer-mcp/blob/main/.mcp.json), which can make every kind of write, reconciling included, but only in accounts named `Test Account …` and with the test tags.
+
+- **The check:** a Claude Code hook (`.claude/hooks/buxfer_test_only.py`, set in `.claude/settings.json`) runs before every tool call to a server with "buxfer" in its name. It refuses any other server, one named `buxfer-mcp-test` that isn't from `.mcp.json`, and the real one too when `.mcp.json` leaves out the account, tag or repeat limit, or lets one allow more than test data. If the script itself fails, the call is refused.
+- **Commands and scripts:** `.claude/settings.json` also gives the same settings to every command Claude Code runs here, so a script that calls the tools' own code has the same limits.
+- **To set it up,** make `.venv` in the clone (the README says how), run `claude` there once, trust the folder and approve `buxfer-mcp-test`. Until the folder is trusted, Claude Code ignores the hook. Then run `python3 .claude/hooks/buxfer_test_only.py --install`. It copies the hook and limits to `.claude/settings.local.json`, which stays out of git: Claude Code reads that file for sessions started in a subfolder too, but `.claude/settings.json` only at the clone's root. Run it again when `.claude/settings.json` changes. Claude Code must be 2.1.295 or later, as an older one lets a call through when the script fails.
+- **For a run with narrower limits,** change the `env` block in `.mcp.json`, restart Claude Code, and don't commit it. Restart again after putting it back. The hook accepts anything narrower. A sync is refused while a real account can sync, so a sync test needs its own config, as the end-to-end runs have.
+
+What it doesn't cover:
+
+- **Cloud threads of a Claude project.** They load `CLAUDE.md` but no hooks, and may reach the everyday server through the desktop app. There, only the rule in `CLAUDE.md` holds.
+- **A subfolder of a clone without `--install`.** Neither the hook nor the limits load there.
+- **A server that is already running.** The hook reads `.mcp.json`, but a server keeps the settings it started with, so restart after every change to that file, switching branches included.
+- **Other folders and apps.** The hook runs only in Claude Code sessions in the clone, so not in the end-to-end runs below, which bring their own limits.
+- **A server without "buxfer" in its name,** and a script that sends its own requests with the saved session or changes the limits it was given.
+- **Reads.** The test server can still list every real account.
+- **The account type.** The server doesn't check that it's `TEST`, so never give a real account a name that starts with `Test Account `.
+- **Transactions that Buxfer doesn't list.** Renaming or deleting a test tag also changes it on a future-dated or split transaction in a real account, so never put a test tag on a real transaction.
+
 ### Limit the damage in the config
 
-Don't rely on the agent to keep to these rules. Set limits in the server's `env` block too, where the agent can't change them through the server (the README, "Allow writes", explains each one):
+Don't rely on the agent to keep to these rules. `buxfer-mcp-test` has its limits already. For any other test config, such as the end-to-end runs', set limits in the server's `env` block too, where the agent can't change them through the server (the README, "Allow writes", explains each one):
 
 ```json
 "env": {
