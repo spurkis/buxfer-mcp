@@ -89,10 +89,12 @@ What it doesn't cover:
 - **Other folders and apps.** The hook runs only in Claude Code sessions in the clone, so not in the end-to-end runs below, which bring their own limits.
 - **A server without "buxfer" in its name,** and a script that sends its own requests with the saved session or changes the limits it was given.
 - **Reads.** The test server can still list every real account.
+- **The account type.** The server doesn't check that it's `TEST`, so never give a real account a name that starts with `Test Account `.
+- **Transactions that Buxfer doesn't list.** Renaming or deleting a test tag also changes it on a future-dated or split transaction in a real account, so never put a test tag on a real transaction.
 
 ### Limit the damage in the config
 
-Don't rely on the agent to keep to these rules. Set limits in the server's `env` block too, where the agent can't change them through the server (the README, "Allow writes", explains each one):
+Don't rely on the agent to keep to these rules. `buxfer-mcp-test` has its limits already. For any other test config, such as the end-to-end runs', set limits in the server's `env` block too, where the agent can't change them through the server (the README, "Allow writes", explains each one):
 
 ```json
 "env": {

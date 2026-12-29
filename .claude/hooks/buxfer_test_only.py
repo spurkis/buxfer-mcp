@@ -55,7 +55,8 @@ def install():
     path = SETTINGS.with_name("settings.local.json")
     local = json.loads(path.read_text("utf-8")) if path.exists() else {}
     shared = json.loads(SETTINGS.read_text("utf-8"))
-    local["env"] = local.get("env", {}) | shared["env"]
+    mine = {k: v for k, v in local.get("env", {}).items() if not k.startswith(("BUXFER_WRITE", "BUXFER_ALLOW"))}
+    local["env"] = mine | shared["env"]  # without limits from an earlier install that settings.json no longer has
     [entry] = shared["hooks"]["PreToolUse"]
     entry["hooks"][0]["args"] = [str(SCRIPT)]  # a session in a subfolder has another project folder
     others = [e for e in local.get("hooks", {}).get("PreToolUse", []) if SCRIPT.name not in json.dumps(e)]

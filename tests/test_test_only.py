@@ -63,7 +63,8 @@ def test_installing_adds_the_hook_and_limits_and_keeps_other_settings(tmp_path):
         shutil.copy(ROOT / file, tmp_path / file)
     path = tmp_path / ".claude/settings.local.json"
     other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}
-    path.write_text(json.dumps({"permissions": {"allow": ["Read"]}, "env": {"MINE": "1", "BUXFER_WRITE_ACCOUNTS": "all"},
+    path.write_text(json.dumps({"permissions": {"allow": ["Read"]}, "env": {"MINE": "1", "BUXFER_WRITE_ACCOUNTS": "all",
+                                                                              "BUXFER_ALLOW_RECONCILE": "no"},
                                 "hooks": {"PreToolUse": [other], "Stop": []}}), "utf-8")
     for _ in range(2):  # a second time changes nothing
         subprocess.run([sys.executable, tmp_path / HOOK, "--install"], check=True, capture_output=True)
