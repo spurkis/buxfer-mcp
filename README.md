@@ -297,6 +297,14 @@ An invoice goes in your Downloads folder unless you name another. It never repla
 | **Buxfer can't be reached** | Check that this computer is online and can open buxfer.com in a browser. |
 | **`ModuleNotFoundError` in Claude's log** | The `command` in the config must be the Python inside `.venv`, where step 1 installed the packages. Run that step's install line again if needed. |
 
+If none of these helps, [report it](#bugs-and-ideas).
+
+## Bugs and ideas
+
+Report bugs and suggest improvements on [GitHub](https://github.com/spurkis/buxfer-mcp/issues). For a bug, say what you asked, what happened and what you expected.
+
+Issues are public, so leave out names, account details, ids and amounts, and never include your Buxfer session. Check any answers, logs or screenshots before you paste them.
+
 ## Security
 
 -   **The session**: Anyone with your website session can use your Buxfer account until it expires. Never share it or commit it to version control.
