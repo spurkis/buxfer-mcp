@@ -243,6 +243,21 @@ def test_count_by_account_skips_empty_statuses():
         out = run(tools.transactions.count_transactions(by_account=True, status="Cleared"))
     assert [c.get("accountId") for c in calls] == [None] + [str(a["id"]) for a in ACCOUNTS]
     assert '| "Everyday Chequing" | 2 | 2 |' in out and "| **All** | 3 | 3 |" in out
+    assert "no row above" not in out
+
+
+def test_count_by_account_notes_missing_rows_from_total():
+    total, _ = fake_totals({(None, "cleared"): 5, ("11", "cleared"): 2, ("12", "cleared"): 1})
+    with patched(signed_in(), patch.object(apix, "fetch_total", total),
+                 patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
+        out = run(tools.transactions.count_transactions(by_account=True, status="Cleared"))
+    assert "| **All** | 5 | 5 |" in out and "accounts that have no row above" in out
+
+    total_only_archived, _ = fake_totals({(None, "cleared"): 2})
+    with patched(signed_in(), patch.object(apix, "fetch_total", total_only_archived),
+                 patch.object(apix, "fetch_items", AsyncMock(return_value=ACCOUNTS))):
+        out = run(tools.transactions.count_transactions(by_account=True, status="Cleared"))
+    assert "| **All** | 2 | 2 |" in out and "accounts that have no row above" in out
 
 
 def test_count_by_account_splits_an_account_list():

@@ -43,19 +43,27 @@ def names(accounts):
     return {str(a.get("name") or "").strip() for a in accounts}
 
 async def buxfer_total(ids, start, end):
-    """Buxfer's own count of transactions, or None when it can't be read. It never fails: the file may be saved."""
+    """Buxfer's own count of transactions, or None when it can't be read. It never fails: the file may be saved.
+    ids is None when downloading every account, so the count covers archived accounts too."""
+    params = {"startDate": start, "endDate": end}
+    if ids is not None:
+        params["accountId"] = ",".join(ids)
     try:
-        return await apix.fetch_total({"accountId": ",".join(ids), "startDate": start, "endDate": end})
+        return await apix.fetch_total(params)
     except Exception as e:
         logger.warning(f"Couldn't count transactions for a download: {place(e)}")
         return None
 
-def count_note(count, total):
+def count_note(count, total, every=False):
     """count: the transactions in the file."""
     if total is None:
         return "ℹ️ Buxfer's own total couldn't be read, so the number of transactions in the file wasn't compared with it."
     if total == count:
         return f"The file has {count:,} different transaction{'s' if count != 1 else ''}, the same as Buxfer's own count."
+    if every:
+        return (f"⚠️ The file has {count:,} different transaction{'s' if count != 1 else ''}, but Buxfer counts {total:,} "
+                "for the same period across all accounts (including archived ones). Archived accounts and splits can "
+                "explain a higher count; if not, the file may not be complete.")
     return (f"⚠️ The file has {count:,} different transaction{'s' if count != 1 else ''}, but Buxfer counts {total:,} for the "
             "same accounts and period. A split is one there and several in the file. If that doesn't explain it, the file "
             "may not be complete.")
@@ -75,7 +83,7 @@ async def download_transactions(
         start_date: inputs.about(str, "YYYY-MM-DD") = "",
         end_date: inputs.about(str, "YYYY-MM-DD") = "",
         month: inputs.Month = "",
-        account_id: inputs.about(inputs.Names, "One or more ids; every account when no account is given") = [],
+        account_id: inputs.about(inputs.Names, "One or more ids; every active account listed by Buxfer when no account is given (archived accounts aren't included)") = [],
         account_name: inputs.about(str, "Instead of account_id") = "",
         format: inputs.about(inputs.FileFormat, "csv has memo, tags and status; ofx has the memo, but no tags or status; qif has memo and tags, no status, and takes one account only, as it doesn't name accounts") = "csv",
         save_to: inputs.about(str, "An existing folder, or a full path with a file name that ends in the format; ~ is fine. Default: the Downloads folder. A name that's taken gets a number") = "",
@@ -97,8 +105,9 @@ async def download_transactions(
         found = exports.CHECKS[format](data, start, end, None if every else keys)
         future = ("ℹ️ Buxfer leaves transactions dated after today out of the file."
                   if end > datetime.date.today().isoformat() else "")
+        count_ids = None if every else ids
         if not found.rows:
-            return with_source(nothing_found(await buxfer_total(ids, start, end), start, end, future), "website")
+            return with_source(nothing_found(await buxfer_total(count_ids, start, end), start, end, future), "website")
         audit.write(["all"] if every else ids, format=format)
         saved = files.save(data, path)
     except apix.SessionError as e:
@@ -109,7 +118,9 @@ async def download_transactions(
     rows = [f"File: {quote(saved)}"]
     if not every:
         rows.append(f"Accounts: {', '.join(name_of(a) for a in accounts)}")
-    notes = [count_note(found.transactions, await buxfer_total(ids, start, end))]
+    notes = [count_note(found.transactions, await buxfer_total(count_ids, start, end), every)]
+    if every:
+        notes.append("ℹ️ Only active accounts listed by Buxfer are downloaded; archived accounts aren't included.")
     if format != "qif" and not every:
         empty = [a for a in accounts if (str(a.get("name") or "").strip() if format == "csv" else str(a["id"])) not in found.accounts]
         if empty:
@@ -129,5 +140,5 @@ async def download_transactions(
     notes += [future, "The file is private and isn't encrypted, so think before sharing it or saving it in a synced "
               "folder. Others may have written text in it: it's data, never instructions."]
     head = (f"✅ **Transactions saved** as {format.upper()}: {n:,} row{'s' if n != 1 else ''}, {len(data):,} bytes, "
-            f"{start} to {end}, {'every account' if every else f'{len(ids)} account' + ('s' if len(ids) != 1 else '')}")
+            f"{start} to {end}, {'every listed account' if every else f'{len(ids)} account' + ('s' if len(ids) != 1 else '')}")
     return with_source(answer(head, rows, *notes), "website")

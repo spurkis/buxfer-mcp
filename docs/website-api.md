@@ -238,7 +238,7 @@ Seen live 2026-12-25, on test accounts.
 - **CSV:** `ID, Date, Description, Currency, Amount, Type, Tags, Account, Status, Memo, IOU`; UTF-8 without a BOM, newest first, dates `YYYY-MM-DD`, accounts by name only, an empty memo is one space. **An empty IOU is left out with its comma,** so such a row has 10 cells under 11 headings; a row with an IOU wasn't seen. Quotes and commas in text are written the usual CSV way. A description that starts with `=` comes as it is. TSV is the same in UTF-16.
 - **OFX:** version 1 (value tags aren't closed), one statement per account with Buxfer's account id in `ACCTID`. `DTPOSTED` is `YYYYMMDD000000[-8:PST]`, with an offset that varies. `FITID` is the date and the transaction id joined (`YYYYMMDD<id>`), so a changed date changes it. The header says US-ASCII but the text is UTF-8. It has the memo, but no tags or status. The statement with a transfer's other half also gives that account's balance.
 - **QIF:** one `!Type:Bank` line, dates as `D2025-06-15`, the memo, tags as the category, no status, nothing that names an account.
-- **Not tried:** more than about 25 rows, a blank `accountId`, and accounts that aren't of type `TEST`.
+- **Not tried:** more than about 25 rows, a blank `accountId`, an archived account's id, and accounts that aren't of type `TEST`. `/apix/accounts` lists only active accounts, so `download_transactions` with no account asks for those ids only and omits archived accounts, while `GET /a/transactions` without `accountId` counts archived accounts too (issue #108).
 
 ## Membership (website, read only)
 
