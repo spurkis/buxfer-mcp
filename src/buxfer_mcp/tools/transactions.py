@@ -148,12 +148,18 @@ async def web_counts(f, by_account=False):
         table.append(f"| {quote(name)} | " + " | ".join(f"{row.get(st, 0):,}" for st in statuses)
                      + f" | {sum(row.values()):,} |")
     table.append("| **All** | " + " | ".join(f"{totals[st]:,}" for st in statuses) + f" | {sum(totals.values()):,} |")
+    missing_row = by_account and any(
+        sum(row.get(st, 0) for row in rows.values()) < totals[st] for st in statuses
+    )
+    missing_note = ("ℹ️ All includes transactions from accounts that have no row above (for example, archived accounts)."
+                    if missing_row else "")
     if rows:
         return answer(head, table, "A transfer between two accounts counts under each account, but once in All.",
-                      future_note(f))
+                      missing_note, future_note(f))
     # Without names, the table holds only our own words and counts
-    return answer(head + "\n\n" + "\n".join(table), (), "" if by_account else "Add by_account=true for a row per account.",
-                  future_note(f))
+    return answer(head + "\n\n" + "\n".join(table), (),
+                  "" if by_account else "Add by_account=true for a row per account.",
+                  missing_note, future_note(f))
 
 @tool(name="list_transactions", title="Find transactions", annotations=READ_ONLY, removed={
     "summary": "is now the tool count_transactions",

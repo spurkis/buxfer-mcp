@@ -276,11 +276,28 @@ def test_counts_that_differ_and_a_count_that_fails(folder):
     """Check 8."""
     text, _ = Buxfer(total=5).download()
     assert "The file has 1 different transaction, but Buxfer counts 5" in text and "split" in text
+    assert "Archived accounts" in text and "archived accounts aren't included" in text
     transfer = HEAD + row() + row(account="Beta")
     assert "the same as Buxfer's own count" in Buxfer(transfer).download(account_id=["11"])[0]
     assert "1 different transaction, but Buxfer counts 2" in Buxfer(transfer, total=2).download(account_id=["11"])[0]
     text, is_error = Buxfer(answers={"/a/transactions": lambda r: httpx.Response(302)}).download()
     assert not is_error and "couldn't be read" in text and "File: " in text
+
+
+def test_every_account_download_counts_all_and_notes_archived_omission(folder):
+    site = Buxfer(total=3)
+    text, is_error = site.download()
+    assert not is_error and "every listed account" in text
+    assert "archived accounts aren't included" in text
+    total_req = [r for r in site.sent if r.url.path == "/a/transactions"][0]
+    assert "accountId" not in total_req.url.params
+    assert "across all accounts (including archived ones)" in text
+
+    site = Buxfer(total=1)
+    text, is_error = site.download(account_id=["11"])
+    assert not is_error and "archived accounts aren't included" not in text
+    total_req = [r for r in site.sent if r.url.path == "/a/transactions"][0]
+    assert total_req.url.params["accountId"] == "11"
 
 
 def test_nothing_to_save(folder):
